@@ -10,7 +10,7 @@ const roleGroups = groups + "isAssignableToRole eq true"
 const locations = "identity/conditionalAccess/namedLocations"
 const strengths = "identity/conditionalAccess/authenticationStrength/policies"
 const terms = "identityGovernance/termsOfUse/agreements"
-const roles = "roleManagement/directory/roleDefinitions?$select=id,displayName,isBuiltIn,isEnabled"
+const roles = "roleManagement/directory/roleDefinitions?$select=id,displayName,isBuiltIn,isEnabled,templateId"
 const entitlement = "identityGovernance/entitlementManagement/"
 const crossTenant = "policies/crossTenantAccessPolicy/"
 
@@ -33,7 +33,7 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
       const headers: Record<string, string> = { "Accept-Language": "en-US" }
       if (path.startsWith(groups)) headers.ConsistencyLevel = "eventual"
       request = reader.list(path, { headers })
-      if ([roleGroups, locations, strengths, terms].includes(path)) reads.set(path, request)
+      if ([roleGroups, locations, strengths, terms, roles].includes(path)) reads.set(path, request)
     }
     return request
   }
@@ -66,7 +66,11 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
   }
 
   section("ConditionalAccessPolicies", "Conditional Access policies", async result => {
-    const policies = await reader.list("identity/conditionalAccess/policies", { version: "v1.0" })
+    // v1.0 can omit token protection, continuous access evaluation and other
+    // controls. Do not retry with a schema that silently drops restrictions.
+    const policies = await reader.list("identity/conditionalAccess/policies", {
+      version: "beta", headers: { Prefer: "include-unknown-enum-members" },
+    })
     if (!policies.length) return
     const snapshots = new Map([["ConditionalAccessPolicies", policies]])
     const ids = new Set<string>()
@@ -92,10 +96,13 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
     }
     if (resolved.length !== ids.size) warn(result)
     snapshots.set("Groups", resolved)
-    const references = { NamedLocations: locations, AuthenticationStrengths: strengths, TermsOfUseAgreements: terms }
+    const references = { NamedLocations: locations, AuthenticationStrengths: strengths, TermsOfUseAgreements: terms, DirectoryRoleTemplates: roles }
     for (const [folder, path] of Object.entries(references)) {
       try {
-        snapshots.set(folder, await list(path))
+        const rows = await list(path)
+        // Conditional Access targets built-in role templates, not tenant roles.
+        snapshots.set(folder, path !== roles ? rows : rows.filter(row => row.isBuiltIn === true)
+          .map(row => ({ id: row.templateId ?? row.id ?? null, displayName: row.displayName ?? null })))
       } catch {
         // The corresponding section reports the failure. Keep policy IDs visible.
         signal.throwIfAborted()
@@ -242,6 +249,44 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
     isMemberManagementRestricted: "Restricted management",
   })
   singleton("SecurityDefaults", "Security defaults", "policies/identitySecurityDefaultsEnforcementPolicy", { isEnabled: "Enabled" })
+  section("AuthenticationMethodsPolicy", "Authentication methods policy", async result => {
+    const policy = await reader.get("policies/authenticationMethodsPolicy")
+    const item = add(result, policy, {
+      policyMigrationState: "Migration state", "registrationEnforcement.authenticationMethodsRegistrationCampaign.state": "Registration campaign",
+      "systemCredentialPreferences.state": "System-preferred authentication", "reportSuspiciousActivitySettings.state": "Report suspicious activity",
+    }, result.label, result.folder)
+    if (!item || !Array.isArray(policy.authenticationMethodConfigurations)) return warn(result)
+    if (policy["authenticationMethodConfigurations@odata.nextLink"]) warn(result)
+    for (const raw of policy.authenticationMethodConfigurations) {
+      const method = record(raw)
+      const id = typeof method?.id === "string" && safe(method.id)
+      const state = typeof method?.state === "string" && safe(method.state)
+      if (!id || !state) { warn(result); continue }
+      item.fields.push({ label: id, value: state })
+      for (const [key, label] of [["includeTargets", "Included targets"], ["excludeTargets", "Excluded targets"]] as const) {
+        const targets = method?.[key]
+        if (targets == null) continue
+        if (Array.isArray(targets)) item.fields.push({ label: id + " · " + label, value: String(targets.length) })
+        else warn(result)
+      }
+    }
+  })
+  section("AuthorizationPolicy", "Authorization policy", async result => {
+    // The beta endpoint returns a collection. v1.0 returns the tenant singleton.
+    const policy = await reader.get("policies/authorizationPolicy", { version: "v1.0" })
+    const item = add(result, policy, {
+      allowInvitesFrom: "Who can invite guests", guestUserRoleId: "Guest role ID",
+      allowedToSignUpEmailBasedSubscriptions: "Email subscription sign-up", allowedToUseSSPR: "Self-service password reset",
+      allowEmailVerifiedUsersToJoinOrganization: "Allow email-verified users to join", blockMsolPowerShell: "Block MSOnline PowerShell",
+      "defaultUserRolePermissions.allowedToCreateApps": "Users can register applications",
+      "defaultUserRolePermissions.allowedToCreateSecurityGroups": "Users can create security groups",
+      "defaultUserRolePermissions.allowedToCreateTenants": "Users can create tenants",
+      "defaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice": "Users can read BitLocker keys for owned devices",
+      "defaultUserRolePermissions.allowedToReadOtherUsers": "Users can read other users",
+      "defaultUserRolePermissions.permissionGrantPoliciesAssigned[]": "Assigned permission grant policies (count)",
+    }, result.label, result.folder)
+    if (!item?.fields.length || !policy.allowInvitesFrom || !record(policy.defaultUserRolePermissions)) warn(result)
+  })
   inventory("SubscribedSkus", "License subscriptions", "subscribedSkus", {
     capabilityStatus: "Status", consumedUnits: "Consumed", "prepaidUnits.enabled": "Enabled", "prepaidUnits.suspended": "Suspended",
     "prepaidUnits.warning": "In warning state", "servicePlans[]": "Service plan count",

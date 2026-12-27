@@ -96,7 +96,8 @@ export class LiveDocumentation {
     return { handle, collectedAt, sections: preview }
   }
 
-  async save(handle: string, indexes: unknown, requested: unknown, signal: AbortSignal) {
+  async save(handle: string, indexes: unknown, requested: unknown, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
+    let signal = cancellation
     const ticket = this.current
     if (!ticket || ticket.handle !== handle) throw expired()
     const { document, count } = ticket
@@ -131,6 +132,8 @@ export class LiveDocumentation {
     try {
       const path = await this.io.destination(`${title}-configuration-${tenantId}-${document.collectedAt.slice(0, 10)}.${format}`, format)
       if (!path) { record("cancelled"); return { saved: false } }
+      // Choosing a destination consumes collection lifetime but no processing time.
+      signal = startProcessing()
       const { plan } = await verify()
       const branding = allows(plan, "pdfBranding") ? await deps.pdfBranding?.(tenantId) : undefined
       const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)

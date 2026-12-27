@@ -21,7 +21,9 @@ Desktop uses your selection from the loaded collection. It does not read the set
 ## Coverage and warnings
 
 * **Microsoft Intune** includes Settings Catalog and endpoint security policies, device configuration, compliance, Windows updates, apps and app protection, enrollment, script settings, roles and assignments.
-* **Microsoft Entra ID** includes Conditional Access, named locations, authentication strengths, directory roles, app registrations, enterprise applications, access reviews, privileged role schedules, domains and cross-tenant access settings. The enterprise application list omits default Microsoft services.
+* **Microsoft Entra ID** includes Conditional Access, named locations, authentication strengths, authentication methods, guest invitation and default user permissions, directory roles, app registrations, enterprise applications, access reviews, privileged role schedules, domains and cross-tenant access settings. The enterprise application list omits default Microsoft services.
+
+Conditional Access uses the Microsoft Graph beta endpoint to include controls such as token protection and continuous access evaluation. If role definitions are available, role targets include their names and IDs. The authentication methods policy shows the state of each method and counts of included and excluded targets. Reading that policy requires `Policy.Read.AuthenticationMethod` or another permission that grants access.
 
 Coverage depends on the connection's [Microsoft Graph permissions](/security/permissions/) and the signed-in administrator's access. Some configurations show only selected fields, counts or IDs. **Complete** refers to the supported fields in a section. **Partial** means details are missing or unsupported. **Unavailable** means Desktop could not read the section. An empty result after a failed read does not establish that the tenant has no configurations in that section.
 

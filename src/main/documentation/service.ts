@@ -138,11 +138,15 @@ export class DocumentationService {
     })
   }
 
-  private async running<T>(key: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private running<T>(key: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.withJob(key, (_, startProcessing) => run(startProcessing()))
+  }
+
+  private async withJob<T>(key: string, run: (signal: AbortSignal, startProcessing: () => AbortSignal) => Promise<T>): Promise<T> {
     if (this.jobs.has(key) || this.jobs.size >= 3) throw new DocumentationError("Another report is being prepared. Try again.")
     const job = new AbortController()
     this.jobs.set(key, job)
-    try { return await run(AbortSignal.any([job.signal, AbortSignal.timeout(600_000)])) }
+    try { return await run(job.signal, () => AbortSignal.any([job.signal, AbortSignal.timeout(600_000)])) }
     finally { this.jobs.delete(key) }
   }
 
@@ -182,7 +186,8 @@ export class DocumentationService {
   }
 
   exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
-    return this.running(one.parse(job), signal => this.live.save(one.parse(handle), indexes, format, signal))
+    return this.withJob(one.parse(job), (signal, startProcessing) =>
+      this.live.save(one.parse(handle), indexes, format, signal, startProcessing))
   }
 
   async preview(input: unknown, job: string) {

@@ -101,6 +101,72 @@ it("validates the workload and tenant before reading and keeps collected data sc
   expect(destination).not.toHaveBeenCalled()
 })
 
+function timedDialog(minutes: number) {
+  const context = fixture()
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] })
+  // Node's native AbortSignal.timeout uses internal timers outside the fake clock.
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(new DOMException("Processing timed out", "TimeoutError")), ms)
+    return controller.signal
+  })
+  onTestFinished(() => {
+    timeout.mockRestore()
+    vi.useRealTimers()
+  })
+  context.deps.now = () => new Date()
+  context.destination.mockImplementation(async name => {
+    vi.advanceTimersByTime(minutes * 60_000)
+    return join(context.dir, name)
+  })
+  return context
+}
+
+it.each(["pdf", "docx"])("allows an eleven-minute dialog before processing a live %s", async format => {
+  const { service, output } = timedDialog(11)
+  const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
+  await expect(service.exportLive(preview.handle, [0], format, randomUUID())).resolves.toEqual({ saved: true })
+  if (format === "pdf") expect(output().toString()).toBe("%PDF-test")
+  else expect(await (await JSZip.loadAsync(output())).file("word/document.xml")!.async("string")).toContain("MFA for all")
+})
+
+it("expires the collection after thirty minutes even with the dialog open", async () => {
+  const { service, dir, printPdf } = timedDialog(30)
+  const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
+  await expect(service.exportLive(preview.handle, [0], "pdf", randomUUID())).rejects.toThrow(/expired/)
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+})
+
+it("keeps the job reserved and cancellable while choosing a destination", async () => {
+  const { service, destination, dir, printPdf } = timedDialog(11)
+  const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  const save = () => service.exportLive(preview.handle, [0], "pdf", job)
+  destination.mockImplementationOnce(async name => {
+    vi.advanceTimersByTime(11 * 60_000)
+    await expect(save()).rejects.toThrow(/Another report/)
+    service.cancel(job)
+    return join(dir, name)
+  })
+  await expect(save()).rejects.toMatchObject({ name: "AbortError" })
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+  await expect(save()).resolves.toEqual({ saved: true })
+})
+
+it("aborts live processing ten minutes after the destination is chosen", async () => {
+  const { service, dir, printPdf } = timedDialog(11)
+  const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
+  printPdf.mockImplementationOnce(async () => {
+    vi.advanceTimersByTime(10 * 60_000)
+    return Buffer.from("%PDF-test")
+  })
+  await expect(service.exportLive(preview.handle, [0], "pdf", randomUUID())).rejects.toMatchObject({ name: "TimeoutError" })
+  expect(printPdf).toHaveBeenCalledOnce()
+  expect(readdirSync(dir)).toEqual([])
+})
+
 it.each(["actor", "plan", "cancel"])("rechecks %s during the live save dialog and leaves no file", async change => {
   const { service, deps, destination, dir } = fixture()
   const preview = await service.collect(TENANT_A, ["entra"], randomUUID())

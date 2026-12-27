@@ -70,7 +70,7 @@ function references(input: Input) {
   return {
     Groups: from("Groups"), Locations: from("NamedLocations"), Strength: from("AuthenticationStrengths"),
     Terms: from("TermsOfUseAgreements"), Context: from("AuthenticationContexts"), Filters: from("AssignmentFilters"),
-    Assignments: input.groupNames, Apps: from("Apps"),
+    Assignments: input.groupNames, Apps: from("Apps"), RoleTemplates: from("DirectoryRoleTemplates"),
   }
 }
 type References = ReturnType<typeof references>
@@ -107,8 +107,9 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       warn(incomplete)
       return "Identifier not captured"
     }
-    const reference = names === roles || names === apps
-    const resolved = text(names?.get(lookupKey(target)), true)
+    const roleName = names === roles ? refs.RoleTemplates.get(lookupKey(target)) : undefined
+    const reference = (names === roles && !roleName) || names === apps
+    const resolved = text(roleName || names?.get(lookupKey(target)), true)
     return resolved ? `${resolved} (${target}${reference ? ", reference name v1" : ""})` : `${target} (name not captured)`
   }
   const paths = inventoryFields.get(folder)?.split(" ") ?? []
@@ -230,6 +231,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       signInFrequency: ["type", "value", "frequencyInterval", "authenticationType"],
       persistentBrowser: ["mode"], cloudAppSecurity: ["cloudAppSecurityType"],
       applicationEnforcedRestrictions: [], secureSignInSession: [], continuousAccessEvaluation: ["mode"],
+      globalSecureAccessFilteringProfile: ["profileId"],
     }
     const session = container(source.sessionControls, "disableResilienceDefaults " + Object.keys(controls).join(" "))
     if (!conditions || (!grant && !session) || !["enabled", "disabled", REPORT_ONLY].includes(id(source.state))) unsupported()
@@ -305,7 +307,10 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       for (const property of properties) {
         const label = humanize(property === "cloudAppSecurityType" ? property : control + "." + property)
         const value = setting[property]
-        if (property !== "value") option(label, value)
+        if (property === "profileId") {
+          if (isGuid(value)) field(label, value)
+          else if (setting.isEnabled || value != null) unsupported()
+        } else if (property !== "value") option(label, value)
         else if (typeof value === "number" && Number.isSafeInteger(value)) field(label, String(value))
         else if (value != null) unsupported()
       }
