@@ -4895,6 +4895,7 @@
       "thisGroupOrAudience": "Deze groep of doelgroep is al geselecteerd.",
       "abandonedReview": "Controle afgebroken. Open een nieuw voorbeeld.",
       "cisManualSetting": "Instelling ‘{{1}}’ is gewijzigd of kan niet betrouwbaar worden gekoppeld. Herstel deze handmatig in Intune.",
+      "cisReconcileUndo": "Controleer eerst het resultaat van het ongedaan maken.",
       "cisUndoneRetry": "Deze wijziging is ongedaan gemaakt. Plan de wijziging opnieuw voordat u deze toepast.",
       "cisAlreadyDeleted": "‘{{1}}’ is al verwijderd.",
       "cisUnverifiedCreation": "Het maken is niet geverifieerd. Zoek in Intune naar beleid ‘{{1}}’ voordat u het handmatig verwijdert.",

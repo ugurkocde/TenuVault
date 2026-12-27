@@ -4895,6 +4895,7 @@
       "thisGroupOrAudience": "This group or audience is already targeted.",
       "abandonedReview": "Abandoned review. Open a new preview.",
       "cisManualSetting": "Setting \"{{1}}\" changed or cannot be matched safely. Restore it manually in Intune.",
+      "cisReconcileUndo": "Reconcile the undo first.",
       "cisUndoneRetry": "This change was undone. Plan again before applying it.",
       "cisAlreadyDeleted": "\"{{1}}\" is already deleted.",
       "cisUnverifiedCreation": "Creation was not verified. Check Intune for policy \"{{1}}\" before deleting it manually.",

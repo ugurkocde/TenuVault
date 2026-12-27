@@ -96,7 +96,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   steps?: string
 }) {
   const names = ["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
-    "group collection", "broad refusals and lost response", "assignments and guarded delete", "template"] as const
+    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "template"] as const
   const selection = steps === undefined ? null : new Set(steps.split(",").map(name => name.trim()))
   if (selection) for (const name of selection) check(names.some(valid => valid === name), "Unknown lab step. Choose from " + names.join(", "))
   const requests: { kind: string; ms: number }[] = []
@@ -190,7 +190,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
         scoped.add(result.body.id)
         run.record(catalog, result.body.id)
       }
-      if (loseResponse && creating) { loseResponse = false; throw new Error("Simulated response loss") }
+      if (loseResponse && (creating || method === "PUT")) { loseResponse = false; throw new Error("Simulated response loss") }
     }
     return result
   }
@@ -295,7 +295,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
     await verify(changeSet)
     return changeSet as ChangeSetRecord
   }
-  const undo = async (id: string, between?: () => Promise<void>, partial = false) => {
+  const undo = async (id: string, between?: () => Promise<void>, expected: "partial" | "uncertain" | "applied" = "applied") => {
     const preview = await post("rollback-preview", { id })
     check(!preview.acknowledgement, "Unexpected change to a created policy")
     check(!JSON.stringify(preview.operations).includes("changed since the fix"), "Untouched fix flagged as edited")
@@ -305,7 +305,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
     await between?.()
     const result = await post("rollback-apply", { id, confirm: true, contentHash }, between ? 409 : 200)
     if (!between) {
-      check(result.changeSet.status === (partial ? "partial" : "applied"), "Unexpected Undo result")
+      check(result.changeSet.status === expected, "Unexpected Undo result")
       await verify(result.changeSet)
     }
     return result.changeSet
@@ -374,7 +374,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
           if (mode === "blocked") await edit(target, [setting(email, "1")])
           if (mode === "partial") {
             refuseUpdate = true
-            await undo(id, undefined, true)
+            await undo(id, undefined, "partial")
             await edit(target, [setting(archive, "1"), setting(email, "1")])
           }
           const preview = await post("rollback-preview", { id })
@@ -421,6 +421,32 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
         await undo(groupFix)
         await expectGroup(false, 3)
         await remove(catalog, groupPolicy)
+      })
+      await step("double lost response", async () => {
+        const target = await seed(policy("double-loss", original))
+        const restored = async () => {
+          const settings = (await live(target)).settings as Item[]
+          return settings.length === original.length && original.every(expected => settings.some(actual =>
+            rootMatches(expected.settingInstance!, actual.settingInstance!)))
+        }
+        const request = await review(await plan(desired))
+        loseResponse = true
+        const lost = await post("fix", request)
+        check(!loseResponse && lost.changeSet.status === "uncertain", "Expected an uncertain replacement")
+        await verify(lost.changeSet)
+        loseResponse = true
+        const rollback = await undo(request.id, undefined, "uncertain")
+        check(!loseResponse && await restored(), "Undo did not restore the original settings")
+        const start = requests.length
+        const refused = await post("retry", request, 409)
+        check(refused.error.includes("Reconcile the undo first"), "Missing Undo guidance")
+        check(await restored(), "Retry repeated the replacement")
+        const reconciled = await post("rollback-apply", { id: request.id, contentHash: rollback.contentHash, confirm: true })
+        check(reconciled.changeSet.status === "applied", "Undo could not reconcile")
+        await verify(reconciled.changeSet)
+        await post("retry", request, 409)
+        check(!requests.slice(start).some(row => row.kind === "PUT policy"), "Retry sent another write")
+        await remove(catalog, target)
       })
       await step("broad refusals and lost response", async () => {
         const pack = policy("retry", [setting(archive, "1")])

@@ -897,7 +897,19 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     if (record.preChange && !recovery && record.origin.workflow === "cis-remediation") {
       // Refuse before reconciliation can turn an undone, uncertain write
       // back into a fresh PUT. The tenant write lock covers this check.
-      const undone = verifiedUndos(deps, tenant, record)
+      const priorUndos = rollbackAttempts(deps, tenant, record)
+      const unresolved = new Set<string>()
+      for (const prior of priorUndos) {
+        for (const op of prior.operations) {
+          const status = prior.results[op.key]?.status
+          if (op.targetId && (status === "writing" || status === "uncertain")) unresolved.add(op.targetId)
+        }
+      }
+      if (record.operations.some(op => {
+        const result = record.results[op.key]
+        return result?.status !== "verified" && unresolved.has(op.targetId ?? result?.objectId ?? "")
+      })) throw new FeatureError("Reconcile the undo first.", 409)
+      const undone = verifiedUndos(priorUndos)
       if (record.operations.some(op => {
         const result = record.results[op.key]
         return result?.status !== "verified" && undone.has(op.targetId ?? result?.objectId ?? "")
@@ -1239,11 +1251,14 @@ function undoSettings(deps: FeatureDeps, tenant: string, original: ChangeSetReco
   return { roots, ...cisSettings(live, before, roots, applied) }
 }
 
-function verifiedUndos(deps: FeatureDeps, tenantId: string, record: Stored_) {
+function rollbackAttempts(deps: FeatureDeps, tenantId: string, record: Stored_) {
+  if (record.origin.workflow !== "cis-remediation" || record.kind !== "change") return []
+  return listChangeSets(deps, tenantId).filter(prior => prior.rollbackOf === record.id)
+}
+
+function verifiedUndos(attempts: Stored_[]) {
   const latest = new Map<string, string>()
-  if (record.origin.workflow !== "cis-remediation" || record.kind !== "change") return latest
-  for (const prior of listChangeSets(deps, tenantId)) {
-    if (prior.rollbackOf !== record.id) continue
+  for (const prior of attempts) {
     for (const op of prior.operations) {
       const result = prior.results[op.key]
       if (op.targetId && result?.status === "verified" && result.at && result.at > (latest.get(op.targetId) ?? "")) latest.set(op.targetId, result.at)
@@ -1257,7 +1272,7 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: Stored_)
   const captured = content(deps, tenantId, record.preChange.captureId).entries
   const inputs: Array<OperationInput & { key: string; blocked: string | null; warnings: string[] }> = []
   const manual: string[] = []
-  const done = verifiedUndos(deps, tenantId, record)
+  const done = verifiedUndos(rollbackAttempts(deps, tenantId, record))
   for (const operation of record.operations) {
     const result = record.results[operation.key] ?? emptyResult()
     const undoneAt = done.get(operation.targetId ?? result.objectId ?? "")

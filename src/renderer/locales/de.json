@@ -4895,6 +4895,7 @@
       "thisGroupOrAudience": "Diese Gruppe oder Zielgruppe ist bereits zugewiesen.",
       "abandonedReview": "Prüfung abgebrochen. Öffnen Sie eine neue Vorschau.",
       "cisManualSetting": "Die Einstellung „{{1}}“ wurde geändert oder kann nicht sicher zugeordnet werden. Stellen Sie sie manuell in Intune wieder her.",
+      "cisReconcileUndo": "Prüfen Sie zuerst das Ergebnis der Rücknahme.",
       "cisUndoneRetry": "Diese Änderung wurde rückgängig gemacht. Planen Sie sie vor dem Anwenden erneut.",
       "cisAlreadyDeleted": "„{{1}}“ wurde bereits gelöscht.",
       "cisUnverifiedCreation": "Die Erstellung wurde nicht bestätigt. Suchen Sie in Intune nach der Richtlinie „{{1}}“, bevor Sie sie manuell löschen.",

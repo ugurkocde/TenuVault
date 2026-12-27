@@ -1079,6 +1079,34 @@ it("asks to plan again when an older update lacks a policy fingerprint", async (
   expect((await previewChangeSet(c.deps, TENANT_A, id)).blockers.join(" ")).toMatch(/plan again/i)
 })
 
+it.each(["writing", "uncertain"] as const)("blocks the original retry after two lost responses while Undo is %s", async status => {
+  const c = setup()
+  const { post, fix } = await mixedReview(c, "none")
+  c.tenant.failWrite = () => "lost"
+  const first = (await fix()).body.changeSet
+  expect(first.status).toBe("uncertain")
+  await post({ action: "rollback-create" })
+  const review = (await post({ action: "rollback-review" })).body
+  await post({ action: "rollback-approve", contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })
+  const apply = { action: "rollback-apply", contentHash: review.contentHash, confirm: true }
+  const undo = (await post(apply)).body.changeSet
+  expect(undo.status).toBe("uncertain")
+  c.tenant.failWrite = undefined
+  if (status === "writing") {
+    const { DOMAINS } = await import("../src/main/features/domains")
+    c.deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, undo.id,
+      row => ({ ...row, status: "applying", results: { ...row.results, "op-1": { ...row.results["op-1"]!, status } } }), { actor: null, reason: "Interrupted before recording response" })
+  }
+  const writes = c.tenant.writeCount()
+  const retry = await post({ action: "retry", contentHash: first.contentHash, confirm: true })
+  expect(retry.status).toBe(409)
+  expect(retry.body.error).toMatch(/Reconcile the undo first/)
+  await expect(applyChangeSet(c.deps, TENANT_A, first.id, { confirmed: true, contentHash: first.contentHash }, "Admin")).rejects.toThrow(/Reconcile the undo first/)
+  expect(c.tenant.writeCount()).toBe(writes)
+  expect((await post(apply)).body.changeSet.status).toBe("applied")
+  expect(c.tenant.writeCount()).toBe(writes)
+})
+
 it("refuses a lost-response retry after verified Undo and allows Undo for a newer write", async () => {
   const c = setup()
   const { post, fix, live } = await mixedReview(c, "none")

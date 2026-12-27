@@ -4895,6 +4895,7 @@
       "thisGroupOrAudience": "Ya se incluye este grupo o público.",
       "abandonedReview": "Revisión abandonada. Abra una nueva vista previa.",
       "cisManualSetting": "La configuración «{{1}}» ha cambiado o no se puede identificar de forma segura. Restáurela manualmente en Intune.",
+      "cisReconcileUndo": "Concilie primero el resultado de la reversión.",
       "cisUndoneRetry": "Este cambio se deshizo. Vuelva a planificarlo antes de aplicarlo.",
       "cisAlreadyDeleted": "«{{1}}» ya se eliminó.",
       "cisUnverifiedCreation": "No se verificó la creación. Busque la directiva «{{1}}» en Intune antes de eliminarla manualmente.",

@@ -96,7 +96,7 @@ it("runs every isolated lab step and cleanup through the offline transport", asy
   const outcomes = lines.filter(line => line.includes(" | "))
   console.log(outcomes.join("\n"))
   expect(outcomes).toEqual(["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
-    "group collection", "broad refusals and lost response", "assignments and guarded delete", "template"].map(step => step + " | ok"))
+    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "template"].map(step => step + " | ok"))
   const mixed = scenario.metrics.filter(row => row.step === "mixed bulk and choice" && row.operation === "fix")
   expect(mixed.find(row => row.kind === "policy list")?.requests).toBe(2)
   expect(mixed.some(row => row.kind === "name filter")).toBe(false)

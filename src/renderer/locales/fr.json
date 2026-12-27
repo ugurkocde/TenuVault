@@ -4895,6 +4895,7 @@
       "thisGroupOrAudience": "Ce groupe ou public est déjà ciblé.",
       "abandonedReview": "Vérification abandonnée. Ouvrez un nouvel aperçu.",
       "cisManualSetting": "Le paramètre « {{1}} » a changé ou ne peut pas être identifié avec certitude. Restaurez-le manuellement dans Intune.",
+      "cisReconcileUndo": "Vérifiez d’abord le résultat de l’annulation.",
       "cisUndoneRetry": "Cette modification a été annulée. Planifiez-la à nouveau avant de l’appliquer.",
       "cisAlreadyDeleted": "« {{1}} » a déjà été supprimé.",
       "cisUnverifiedCreation": "La création n’a pas été vérifiée. Recherchez la stratégie « {{1}} » dans Intune avant de la supprimer manuellement.",
