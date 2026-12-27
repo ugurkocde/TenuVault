@@ -468,16 +468,16 @@
     },
     {
       "id": "FV-49",
-      "title": "Choose app appearance",
+      "title": "Choose a theme",
       "docsFile": "src/content/docs/settings.md",
       "docsSection": "appearance",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/fa5decd0f90e1f3e/fv-49-app-appearance.vtt",
-      "transcriptMarkdown": "# Choose app appearance\n\n**00:00:04.000** Open Settings. The sections on the left include Appearance near the bottom.\n\n**00:00:12.000** Select Appearance. Use system setting follows the theme of Windows or macOS.\n\n**00:00:22.900** Choose Dark. TenuVault switches at once, without a restart.\n\n**00:00:32.600** Every page uses the dark theme, including the other Settings sections.\n\n**00:00:43.867** Back in Appearance, choose Light to keep the light theme whatever the system uses.\n\n**00:00:53.433** Choose Use system setting to follow the operating system again. The choice is saved on this computer only.\n",
-      "videoSha256": "fa5decd0f90e1f3e7fd9a908fc47e3b171e316c0e1ce4e4d5b59c18ed75598af",
-      "publishedAt": "2026-12-14T11:24:29.830Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/b082093ec472b334/fv-49-app-appearance.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/b082093ec472b334/fv-49-app-appearance-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-49-app-appearance/b082093ec472b334/fv-49-app-appearance.vtt",
+      "transcriptMarkdown": "# Choose a theme\n\n**00:00:02.400** In Settings, open Appearance.\n\n**00:00:05.567** Open the theme menu.\n\n**00:00:08.733** Choose Dark to change the theme right away.\n\n**00:00:12.667** Open Sign-in to check another section.\n\n**00:00:16.267** Other pages now use the dark theme too.\n\n**00:00:19.933** Return to Appearance.\n\n**00:00:23.100** Choose Light for a light background.\n\n**00:00:26.567** Choose “Use system setting” to match your device.\n",
+      "videoSha256": "b082093ec472b334c5851f6aff494fa45785a02b81fda81daf830213eb464aef",
+      "publishedAt": "2026-12-27T22:14:44.091Z"
     },
     {
       "id": "FV-50",
