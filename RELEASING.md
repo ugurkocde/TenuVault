@@ -265,10 +265,36 @@ effect with the next release that contains it. Call it out in that release's not
 docs-site plan tables saying "from the next release" until the stable release ships. Merged
 changes reach nightly users first.
 
-Every plan records events. Enterprise includes audit log access and the Intune audit archive.
-Existing Pro subscriptions retain both until the end of their current term. Check the locked
-Enterprise preview on Community and on Pro with a signed `auditLog: false` claim. Verify that a
-Pro token without the claim can still read, search, export, remove old entries and archive events.
+## Verify the audit trail before release
+
+Every plan records operations. Check **Recent activity** on Community and on Pro with a signed
+`auditLog: false` claim. Enterprise and Pro without the claim can read, search, export, remove
+old entries and archive events. Check the existing offline grace period after term end.
+
+Use an installed Windows service in a test environment and two operator profiles.
+
+1. Copy local service history in only one profile. Disconnect, uninstall, then repeat with the
+   operator removed from the Windows group. Compare exports before and after each change.
+   Missing or stale copies and unknown queues must remain visible.
+2. Leave entries waiting in Azure, then switch to local storage. Verify both profiles report
+   the service queue. A copy while entries wait must leave the previous copy time unchanged.
+3. Hang the service and then stop it. Verify the audit page reports an unknown state within
+   three seconds of the status request. Restart and verify the queue count returns.
+4. Kill the worker during a backup. Restart and verify the run has one start and one outcome
+   after recovery. An unconfirmed outcome may remain Uncertain.
+5. Let the license lapse and replace the Backup Reader. Recover queued entries. Check the
+   original actor, available delivering identity, destination and absence of duplicate entries.
+6. Skew one profile's clock. Compare the two profiles' UTC timestamps and cleanup previews.
+   New service files must survive cleanup even when an entry has an old timestamp.
+
+Use live test storage with two tenants sharing one container.
+
+1. Include unstamped entries. Check tenant separation on the dashboard, audit trail, exports
+   and MCP. Open the separate unassigned list and compare its count with the source.
+2. Use the real add-only reader role, lose a successful write reply and retry. Verify one
+   stored event and no silent loss when the reader cannot confirm the write.
+3. Populate more than 4,000 files. Check pagination, totals, waiting entries and unreadable
+   files across pages. Compare JSON, CSV, printable output and MCP coverage notes.
 
 ## Verify the local MCP server
 
