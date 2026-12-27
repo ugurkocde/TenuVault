@@ -232,15 +232,15 @@
     },
     {
       "id": "FV-27",
-      "title": "Hand over settings to another admin",
+      "title": "Share settings with another admin",
       "docsFile": "src/content/docs/getting-started/multiple-admins.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/00efe33371bc86f7/fv-27-settings-transfer.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/00efe33371bc86f7/fv-27-settings-transfer-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/00efe33371bc86f7/fv-27-settings-transfer.vtt",
-      "transcriptMarkdown": "# Hand over settings to another admin\n\n**00:00:04.000** In Settings, open Import and export. The file holds settings, never sign-ins, keys or secrets.\n\n**00:00:13.733** Export settings, keep This computer and the tenant ticked, and tick Include connection details for a new admin.\n\n**00:00:25.600** Save file writes a readable JSON file. Send it to the admin who sets up the other computer.\n\n**00:00:32.133** On the other computer, Import settings lists each setting with its current value and the value in the file.\n\n**00:00:42.900** Nightly builds and the backup schedule start unticked, with a warning. Tick only what this computer should run.\n\n**00:00:57.233** Apply the ticked settings. TenuVault lists what was applied and checks the permissions of services you turned on.\n",
-      "videoSha256": "00efe33371bc86f7fd1c9328fb13e33c8253fb508b12720a5964e75e48cef999",
-      "publishedAt": "2026-12-14T00:18:38.515Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/e7d36e02caec74d5/fv-27-settings-transfer.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/e7d36e02caec74d5/fv-27-settings-transfer-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-27-settings-transfer/e7d36e02caec74d5/fv-27-settings-transfer.vtt",
+      "transcriptMarkdown": "# Share settings with another admin\n\n**00:00:02.400** In Settings, select Export settings.\n\n**00:00:05.867** Include connection details if needed.\n\n**00:00:09.400** Save the file and share it securely.\n\n**00:00:12.867** On the other computer, import the file.\n\n**00:00:16.533** Review the changes before applying them.\n\n**00:00:20.267** Apply only the settings you selected.\n\n**00:00:23.800** Check that the settings were applied.\n\n**00:00:27.333** Verify access to the services you enabled.\n",
+      "videoSha256": "e7d36e02caec74d55903d77951c58364e48db2cf51291af84b06ff3b87385d5e",
+      "publishedAt": "2026-12-27T22:16:17.019Z"
     },
     {
       "id": "FV-28",
