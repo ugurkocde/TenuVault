@@ -83,6 +83,8 @@ export const DESKTOP_AUDIT_EVENT_TYPES: readonly AuditEventType[] = [
   AuditEventType.RESTORE_COMPLETED,
   AuditEventType.RESTORE_FAILED,
   AuditEventType.CONFIG_UPDATED,
+  AuditEventType.CONFIG_EXPORTED,
+  AuditEventType.SECURITY_PERMISSION_DENIED,
   AuditEventType.POLICY_CREATED,
   AuditEventType.POLICY_REVERTED,
   AuditEventType.POLICY_RESTORED,

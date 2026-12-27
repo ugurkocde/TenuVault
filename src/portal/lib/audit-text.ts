@@ -11,6 +11,8 @@ const eventLabels: Partial<Record<AuditEventType, UiKey>> = {
   BACKUP_DOWNLOADED: uiSource("audit.eventBackupDownloaded"),
   RESTORE_COMPLETED: uiSource("audit.eventRestoreCompleted"),
   RESTORE_FAILED: uiSource("audit.eventRestoreFailed"),
+  CONFIG_EXPORTED: uiSource("audit.exported"),
+  SECURITY_PERMISSION_DENIED: uiSource("audit.denied"),
   CONFIG_UPDATED: uiSource("audit.eventConfigUpdated"),
   POLICY_CREATED: uiSource("audit.eventPolicyCreated"),
   POLICY_REVERTED: uiSource("audit.eventPolicyReverted"),
