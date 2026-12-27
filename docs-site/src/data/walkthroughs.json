@@ -319,15 +319,15 @@
     },
     {
       "id": "FV-35",
-      "title": "Run health reviews and send opt-in notifications",
+      "title": "Review findings and test alerts",
       "docsFile": "src/content/docs/operations.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/4fa13d425144c879/fv-35-health-review.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/4fa13d425144c879/fv-35-health-review-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/4fa13d425144c879/fv-35-health-review.vtt",
-      "transcriptMarkdown": "# Run health reviews and send opt-in notifications\n\n**00:00:04.000** In Operations, Health review shows the last review, how old its evidence is, and the open findings.\n\n**00:00:18.267** Each finding names its evidence date and links to the screen that fixes it. Give it an owner.\n\n**00:00:35.233** Notifications stay off until you add an endpoint. Preview payload shows exactly what a webhook receives.\n\n**00:00:45.333** Send test posts a test message and records the result as the endpoint’s last delivery.\n\n**00:00:55.267** On MSP, Load customers lists each customer’s last review, open findings and owners.\n",
-      "videoSha256": "4fa13d425144c879cfad53fd66a162787ec7f1efa228bfe0a487d447c296e5ee",
-      "publishedAt": "2026-12-14T00:19:10.385Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/83e6c149e382880d/fv-35-health-review.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/83e6c149e382880d/fv-35-health-review-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-35-health-review/83e6c149e382880d/fv-35-health-review.vtt",
+      "transcriptMarkdown": "# Review findings and test alerts\n\n**00:00:02.400** In Operations, check the last health review.\n\n**00:00:06.400** Find the expired deviations.\n\n**00:00:09.367** Enter the name of the reviewer.\n\n**00:00:12.500** Save the owner.\n\n**00:00:15.667** Find the service desk webhook.\n\n**00:00:18.733** Preview what the webhook will send.\n\n**00:00:22.133** Inspect the JSON before sending a test.\n\n**00:00:25.800** Send a test to the selected webhook.\n\n**00:00:29.267** Check the delivery status.\n",
+      "videoSha256": "83e6c149e382880df8da73b3c5aa4c125c42cd2931424dcc7d343d06b4362df6",
+      "publishedAt": "2026-12-27T22:14:09.996Z"
     },
     {
       "id": "FV-36",
