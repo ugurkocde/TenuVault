@@ -88,15 +88,15 @@
     },
     {
       "id": "FV-08",
-      "title": "Review alert deliveries",
+      "title": "Investigate a failed alert delivery",
       "docsFile": "src/content/docs/notifications.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/f8770e120658b897/fv-08-alert-deliveries.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/f8770e120658b897/fv-08-alert-deliveries-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/f8770e120658b897/fv-08-alert-deliveries.vtt",
-      "transcriptMarkdown": "# Review alert deliveries\n\n**00:00:04.000** In Alerts, open Deliveries to see what was sent, what failed, and what is waiting.\n\n**00:00:15.033** Choose Failed or Waiting to find deliveries that need attention.\n\n**00:00:27.567** Open View and select Email to review the formatted message.\n\n**00:00:45.233** Select Teams card to review the alert summary, policy, and changed settings.\n\n**00:00:57.267** Select Webhook JSON to find the schema, stable event ID, and changed setting names.\n",
-      "videoSha256": "f8770e120658b89741aecaf0790836ddef87259c95747ec31f0147ea1b7629a3",
-      "publishedAt": "2026-12-13T19:22:49.937Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/8e8eaf409dd21aca/fv-08-alert-deliveries.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/8e8eaf409dd21aca/fv-08-alert-deliveries-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-08-alert-deliveries/8e8eaf409dd21aca/fv-08-alert-deliveries.vtt",
+      "transcriptMarkdown": "# Investigate a failed alert delivery\n\n**00:00:02.400** In Alerts, open Deliveries.\n\n**00:00:05.367** Filter to failed deliveries.\n\n**00:00:08.500** Check why Teams paused retries.\n\n**00:00:11.633** Select Waiting to see pending retries.\n\n**00:00:15.233** This delivery will retry automatically.\n\n**00:00:18.900** Return to all deliveries.\n\n**00:00:22.033** Open View on the failed Teams delivery.\n\n**00:00:25.700** Check how many attempts failed.\n\n**00:00:28.833** Read the Teams card preview.\n\n**00:00:31.800** Identify the settings that changed.\n",
+      "videoSha256": "8e8eaf409dd21aca51bebcc47f9e68b5bdec408435db1e7cd67d797178062cff",
+      "publishedAt": "2026-12-27T22:11:25.086Z"
     },
     {
       "id": "FV-11",
