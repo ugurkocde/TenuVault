@@ -127,13 +127,14 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       exportOptions
     } = body
 
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
     const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
     if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName || !exportOptions) {
       return NextResponse.json(
@@ -184,6 +185,7 @@ export async function POST(request: NextRequest) {
       pendingCount = mainAuditSink()?.pendingForStorage(storageAccountName, tenantId) ?? storageService.pendingCount(tenantId)
     } catch { /* Reported as unknown in the export. */ }
     const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount, unassignedCount: excluded.size,
+      serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenantId) : undefined,
       recordingFailed: mainAuditSink()?.recordingFailed(tenantId), serviceIncomplete: local && mainAuditSink()?.serviceIncomplete(tenantId) }
 
     // Generate export based on format

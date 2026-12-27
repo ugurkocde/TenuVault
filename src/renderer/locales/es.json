@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "neverCopied": "Entradas del servicio aún sin copiar",
+    "copyUntil": "Entradas del servicio copiadas hasta {{time}}",
     "writeFailed": "Error de escritura",
     "sharedPolicy": "Cambiar programación y retención compartidas",
     "release": "Liberar licencia",

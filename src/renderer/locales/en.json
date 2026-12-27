@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "neverCopied": "Service entries not copied yet",
+    "copyUntil": "Service entries copied up to {{time}}",
     "writeFailed": "Write failed",
     "sharedPolicy": "Change shared schedule and retention",
     "release": "Release license",

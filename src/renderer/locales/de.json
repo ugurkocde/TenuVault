@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "neverCopied": "Diensteinträge noch nicht kopiert",
+    "copyUntil": "Diensteinträge kopiert bis {{time}}",
     "writeFailed": "Schreiben fehlgeschlagen",
     "sharedPolicy": "Gemeinsamen Zeitplan und Aufbewahrung ändern",
     "release": "Lizenz freigeben",

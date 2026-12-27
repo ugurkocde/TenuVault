@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "neverCopied": "Servicevermeldingen nog niet gekopieerd",
+    "copyUntil": "Servicevermeldingen gekopieerd tot {{time}}",
     "writeFailed": "Schrijven mislukt",
     "sharedPolicy": "Gedeelde planning en bewaartermijn wijzigen",
     "release": "Licentie vrijgeven",

@@ -210,6 +210,8 @@ function AuditPageContent() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [needsReview, setNeedsReview] = useState(false)
   const [detail, setDetail] = useState<AuditLogEntry | null>(null)
+  const [serviceCopy, setServiceCopy] = useState<string | null>()
+  const [copying, setCopying] = useState(false)
   const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
   const [unassigned, setUnassigned] = useState<AuditLogEntry[] | null>(null)
   const [inventoryError, setInventoryError] = useState(false)
@@ -362,6 +364,7 @@ function AuditPageContent() {
       setHasMore(entries.length > pagination.pageSize)
       setRecordingFailed(!!data.recordingFailed)
       setServiceIncomplete(!!data.serviceIncomplete)
+      setServiceCopy(data.serviceCopiedAt)
       setPendingCount(data.pendingCount ?? 0)
       setPendingDurable(data.pendingDurable === true)
     } catch (err) {
@@ -616,10 +619,6 @@ function AuditPageContent() {
   return (
     <div className="flex-1 p-8">
       <div className="mx-auto max-w-7xl space-y-5">
-        {recordingFailed && <p role="alert">{ui("audit.recordingFailed")}</p>}
-        {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
-        {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
-        {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
         {selectedTenant?.resources?.storageAccountName && !selectedTenant.resources.storageAccountName.startsWith("tvlocal-") &&
           <details className="text-sm" onToggle={event => setUnassignedPage(event.currentTarget.open ? 0 : null)}>
             <summary className="cursor-pointer">{ui("audit.unassignedHistory")}</summary>
@@ -672,6 +671,23 @@ function AuditPageContent() {
             </div>
           </div>
 
+          <div className="space-y-2 text-sm [&:not(:empty)]:mt-4">
+        {recordingFailed && <p role="alert">{ui("audit.recordingFailed")}</p>}
+        {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
+        {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
+        {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
+            {serviceCopy !== undefined && <div className="flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-2">
+              <span>{serviceCopy ? ui("audit.copyUntil", { time: utcTime(serviceCopy) }) : ui("audit.neverCopied")}</span>
+              <Button size="sm" variant="outline" disabled={copying} onClick={async () => {
+                const tenant = selectedTenant.credentials?.tenantId
+                if (!tenant) return
+                setCopying(true)
+                try { const { bridge } = await import("@desktop/lib/bridge"); if (active.current) await bridge.backups.managed(tenant, { action: "history" }) }
+                catch { if (active.current) toast(ui("audit.serviceIncomplete"), "error") }
+                finally { if (active.current) { setCopying(false); void fetchLogs(); void fetchStats() } }
+              }}>{ui("settings.copyServiceHistory")}</Button>
+            </div>}
+          </div>
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl bg-card px-5 py-3 text-sm text-muted-foreground">
             <span className="flex items-center gap-2"><RefreshCw className="size-4" />{ui("audit.waiting", { total: pendingCount ?? ui("common.unknown") })}</span>
             <span className="flex items-center gap-2"><Shield className="size-4" />{ui("audit.integrity")}</span>

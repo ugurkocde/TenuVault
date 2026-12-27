@@ -17,6 +17,7 @@ export interface AuditBinding {
 }
 
 interface AuditSinkOptions {
+  serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
   transport: (account: string, entry: AuditLogEntry) => Promise<AuditStorageService>
@@ -419,6 +420,8 @@ export class AuditSink {
   pending(tenant: string, producer: AuditJob['producer']): number {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId === tenant.toLowerCase() && entry.job?.producer === producer)
   }
+
+  serviceCopy(tenant: string) { return this.options.serviceCopy?.(tenant.toLowerCase()) }
 
   serviceIncomplete(tenant: string) {
     return !!this.options.store?.get('audit.serviceIncomplete.' + tenant)

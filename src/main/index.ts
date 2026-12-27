@@ -1436,7 +1436,9 @@ async function bootstrap(): Promise<void> {
   const auditByApp = (tenantId: string) => !accounts.get(tenantId) && readsWithApp(tenantId)
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
+  const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
   const auditSink = new AuditSink({
+    serviceCopy: id => appStore.get(managedKey(id)) === "yes" ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null
@@ -2882,11 +2884,16 @@ async function bootstrap(): Promise<void> {
       assertLocalFolderIdle(false)
       importingArchive = true
       try {
+        const snapshot = new Date().toISOString()
+        const folder = localFolder()
         appStore.set("audit.serviceIncomplete." + id, "1")
-        const { copied, skipped } = await copyVerifiedBackups(source, localFolder(), backupKeys.existingKeyring(), path => {
+        const { copied, skipped } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
-        if (!skipped) appStore.delete("audit.serviceIncomplete." + id)
+        if (!skipped) {
+          appStore.set(serviceCopyKey(id, folder), snapshot)
+          appStore.delete("audit.serviceIncomplete." + id)
+        }
         await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
           message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
           detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })

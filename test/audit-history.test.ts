@@ -190,3 +190,11 @@ it("keeps the original CSV columns after a blank line and normalizes success", (
   expect(csv.replaceAll('"', "")).toContain("\r\n\r\nTimestamp,Operation,Event type,Actor,Affected scope,Outcome,Severity,Correlation ID,Details,Event ID")
   expect(csv.match(/Succeeded/g)).toHaveLength(2)
 })
+
+it.each([null, "2026-09-20T00:00:00.000Z", "2026-09-26T00:00:00.000Z"])("reports local service copy coverage through %s", serviceCopiedAt => {
+  const meta = { tenantId: TENANT, exportedAt: "2026-09-27T00:00:00Z", filter, pendingCount: 0, serviceCopiedAt }
+  for (const text of [auditExportCSV([], meta), auditExportJSON([], meta)]) {
+    expect(text).toContain(serviceCopiedAt ? "Service entries copied up to " + serviceCopiedAt : "Service entries not copied yet")
+    expect(text.includes("may be incomplete")).toBe(!serviceCopiedAt || Date.parse(serviceCopiedAt) < filter.endDate.getTime())
+  }
+})

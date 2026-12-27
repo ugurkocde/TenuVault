@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "neverCopied": "Hizmet kayıtları henüz kopyalanmadı",
+    "copyUntil": "Hizmet kayıtları {{time}} tarihine kadar kopyalandı",
     "writeFailed": "Yazma başarısız",
     "sharedPolicy": "Paylaşılan zamanlama ve saklamayı değiştir",
     "release": "Lisansı serbest bırak",

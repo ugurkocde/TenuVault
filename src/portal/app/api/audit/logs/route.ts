@@ -109,6 +109,7 @@ export async function POST(request: NextRequest) {
       data: logs.map(redactAuditEntry),
       count: logs.length,
       recordingFailed: mainAuditSink()?.recordingFailed(tenant),
+      serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenant) : undefined,
       serviceIncomplete: account.startsWith(LOCAL_STORAGE_PREFIX) && mainAuditSink()?.serviceIncomplete(tenant),
       pendingCount,
       pendingDurable: auditOutboxIsDurable(),
