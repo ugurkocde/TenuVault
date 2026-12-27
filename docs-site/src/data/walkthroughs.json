@@ -455,16 +455,16 @@
     },
     {
       "id": "FV-48",
-      "title": "Read fleet health and run a bulk action",
+      "title": "Tag multiple tenants",
       "docsFile": "src/content/docs/tenants.md",
       "docsSection": "the-all-tenants-overview",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/daf4b6575a847e4d/fv-48-fleet-health.vtt",
-      "transcriptMarkdown": "# Read fleet health and run a bulk action\n\n**00:00:04.000** All tenants counts connected, signed-in and licensed tenants, and how many back up automatically.\n\n**00:00:16.733** Each card shows the account, license, storage, schedule and last backup. Fabrikam needs attention.\n\n**00:00:30.967** Tenants lists every tenant. The list view adds plan, last backup and a Drift column.\n\n**00:00:40.333** Check all compares each tenant’s two newest backups. It reads backups only and changes nothing.\n\n**00:00:55.767** Select tenants to act on several at once. The bar above shows how many are selected.\n\n**00:01:06.200** Tag Selected sets the same tags on every selected tenant. Choose a tag and save.\n\n**00:01:17.433** Both tenants now carry the Production tag, saved with each tenant’s details.\n",
-      "videoSha256": "daf4b6575a847e4ddfc82b1f85872a724e927610cba89aadbb09105c22bd3007",
-      "publishedAt": "2026-12-14T11:24:21.863Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/b6d26d92eae3a54a/fv-48-fleet-health.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/b6d26d92eae3a54a/fv-48-fleet-health-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-48-fleet-health/b6d26d92eae3a54a/fv-48-fleet-health.vtt",
+      "transcriptMarkdown": "# Tag multiple tenants\n\n**00:00:02.400** Start in the All tenants overview.\n\n**00:00:05.733** Open Tenants in the sidebar.\n\n**00:00:08.900** Switch to list view.\n\n**00:00:12.067** Select Fabrikam.\n\n**00:00:15.233** Add Northwind to the selection.\n\n**00:00:18.400** Check how many tenants are selected.\n\n**00:00:21.867** Choose Tag Selected.\n\n**00:00:25.033** Select the Production tag.\n\n**00:00:28.200** Save the tags for both tenants.\n\n**00:00:31.333** Both rows now show Production.\n",
+      "videoSha256": "b6d26d92eae3a54ab12fd3e38d570e20d853fe07468c014343aa159cc5cd58d2",
+      "publishedAt": "2026-12-27T22:15:46.057Z"
     },
     {
       "id": "FV-49",
