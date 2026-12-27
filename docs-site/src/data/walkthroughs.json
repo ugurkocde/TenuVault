@@ -43,12 +43,12 @@
       "title": "Run a manual backup",
       "docsFile": "src/content/docs/backups/index.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/29c634d1d345d64b/fv-04-manual-backup.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/29c634d1d345d64b/fv-04-manual-backup-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/29c634d1d345d64b/fv-04-manual-backup.vtt",
-      "transcriptMarkdown": "# Run a manual backup\n\n**00:00:04.000** In Backup & Restore, open Backup History and find Run Backup.\n\n**00:00:14.867** Use Custom to inspect the available areas, then choose Everything except apps.\n\n**00:00:29.400** Start the backup. When it finishes, review saved items and any types it could not read.\n\n**00:00:40.567** Open What’s covered and filter to Endpoint security to see which features have limits.\n\n**00:00:56.000** Open View Changes and expand the MFA and Defender policies to compare setting values.\n",
-      "videoSha256": "29c634d1d345d64b1932a63e5402fd2f10527d5ffc22ca5c5404b8adbb14ebcc",
-      "publishedAt": "2026-12-13T19:22:32.236Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/e93ecd426514009a/fv-04-manual-backup.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/e93ecd426514009a/fv-04-manual-backup-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-04-manual-backup/e93ecd426514009a/fv-04-manual-backup.vtt",
+      "transcriptMarkdown": "# Run a manual backup\n\n**00:00:02.400** Select Run Backup in Backup & Restore.\n\n**00:00:06.000** Choose Custom to see individual types.\n\n**00:00:09.600** Expand Conditional Access.\n\n**00:00:12.767** Review the three available types.\n\n**00:00:16.033** For this run, select Everything except apps.\n\n**00:00:20.033** Check how many items to expect.\n\n**00:00:23.167** Start the backup.\n\n**00:00:26.333** Review the number of policies saved.\n\n**00:00:29.800** One type could not be read.\n\n**00:00:32.767** Open Details to investigate the warning.\n",
+      "videoSha256": "e93ecd426514009aaaaf0fe5975832c27021ae59854fd55efe58bf7a7ae6203d",
+      "publishedAt": "2026-12-27T22:10:12.749Z"
     },
     {
       "id": "FV-05",
