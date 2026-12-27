@@ -144,13 +144,17 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const dirty = enabled !== (current?.enabled ?? false) ||
     (enabled && (!checked.schedule || !displayed || !sameRecurrence(checked.schedule, displayed)))
 
-  const save = async () => {
+  const save = () => {
     if (showUpgradeNote) return
     const input = keepSaved ? { ...normalizeSchedule(current), enabled } : checked.schedule
     if (!input) {
       setAttempted(true)
       return
     }
+    return saveSchedule(input)
+  }
+
+  const saveSchedule = async (input: ScheduleInput) => {
     setAttempted(false)
     setSaving(true)
     try {
@@ -158,7 +162,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
       if (input.enabled) retireFirstBackupHero(tenantId)
       drafts.delete(tenantId)
       setEdited(undefined)
-      toast(enabled ? ui("settings.scheduleSaved") : ui("settings.automaticBackupsPaused"), "success")
+      toast(input.enabled ? ui("settings.scheduleSaved") : ui("settings.automaticBackupsPaused"), "success")
     } catch (error) {
       if (!showFeaturePlanError(error)) toast(error instanceof Error ? error.message : String(error), "error")
     } finally {
@@ -241,7 +245,9 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
-        {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")} />}
+        {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")}
+          action={<Button variant="outline" size="sm" disabled={saving || schedulesLoading || !!schedulesError}
+            onClick={() => void saveSchedule({ ...normalizeSchedule(current), enabled: false })}>{ui("settings.keepOff")}</Button>} />}
         {bothRunners && cloud.config && <NoticeCard tone="warning" summary={ui("settings.bothBackupRunnersAreOn")}
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 

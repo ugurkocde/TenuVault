@@ -12939,6 +12939,7 @@
     "itMayShowTenantPolicy": "Er kann Mandanten-, Richtlinien- oder Benutzernamen zeigen.",
     "keepBackupsFor": "Sicherungen aufbewahren für",
     "keepBackupsForTrayAnd": "\"Sicherungen aufbewahren für\", Infobereich- und Updateeinstellungen, Darstellung und PDF-Branding.",
+    "keepOff": "Deaktiviert lassen",
     "keepRunningInTheMenu": "Beim Schließen des Fensters in der Menüleiste weiter ausführen",
     "keepRunningInTheTray": "Beim Schließen des Fensters im Infobereich weiter ausführen",
     "keepTheCurrentChoiceOff": "Aktuelle Auswahl beibehalten (aus bei neuer Einrichtung)",

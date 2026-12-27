@@ -12939,6 +12939,7 @@
     "itMayShowTenantPolicy": "Elle peut afficher des noms de locataires, de stratégies ou d'utilisateurs.",
     "keepBackupsFor": "Conserver les sauvegardes pendant",
     "keepBackupsForTrayAnd": "\"Conserver les sauvegardes pendant\", paramètres de la zone de notification et des mises à jour, apparence et image de marque des PDF.",
+    "keepOff": "Laisser désactivée",
     "keepRunningInTheMenu": "Continuer l'exécution dans la barre des menus lorsque je ferme la fenêtre",
     "keepRunningInTheTray": "Continuer l'exécution dans la zone de notification lorsque je ferme la fenêtre",
     "keepTheCurrentChoiceOff": "Conserver le choix actuel (désactivé pour une nouvelle configuration)",

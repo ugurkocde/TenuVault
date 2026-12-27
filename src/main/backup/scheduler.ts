@@ -161,8 +161,9 @@ export class BackupScheduler {
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
+    const enablingAfterSyncRemoval = previous?.pausedAfterSyncRemoval && normalized.enabled
     if (previous) delete previous.pausedAfterSyncRemoval
-    if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
+    if (previous && !enablingAfterSyncRemoval && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
       this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
