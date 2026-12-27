@@ -69,7 +69,7 @@ function previewQueue(request: Request) {
  * source again after the native dialog closes and compare to the user's preview. */
 export class DocumentationService {
   private tickets = new Map<string, Ticket>()
-  private jobs = new Map<string, AbortController>()
+  private jobs = new Map<string, { controller: AbortController, tenants: string[] }>()
   private readonly live: LiveDocumentation
   readonly scheduler: DocumentationScheduler
 
@@ -138,14 +138,14 @@ export class DocumentationService {
     })
   }
 
-  private running<T>(key: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    return this.withJob(key, (_, startProcessing) => run(startProcessing()))
+  private running<T>(key: string, tenants: string[], run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return this.withJob(key, tenants, (_, startProcessing) => run(startProcessing()))
   }
 
-  private async withJob<T>(key: string, run: (signal: AbortSignal, startProcessing: () => AbortSignal) => Promise<T>): Promise<T> {
+  private async withJob<T>(key: string, tenants: string[], run: (signal: AbortSignal, startProcessing: () => AbortSignal) => Promise<T>): Promise<T> {
     if (this.jobs.has(key) || this.jobs.size >= 3) throw new DocumentationError("Another report is being prepared. Try again.")
     const job = new AbortController()
-    this.jobs.set(key, job)
+    this.jobs.set(key, { controller: job, tenants })
     try { return await run(job.signal, () => AbortSignal.any([job.signal, AbortSignal.timeout(600_000)])) }
     finally { this.jobs.delete(key) }
   }
@@ -155,7 +155,7 @@ export class DocumentationService {
     const now = this.io.deps.now()
     for (const [id, ticket] of this.tickets) if (ticket.expires <= now.getTime()) this.tickets.delete(id)
     if (this.tickets.size + requests.length > 40) throw new DocumentationError("Close previous previews before making more reports.")
-    return this.running(job, async signal => {
+    return this.running(job, requests.map(request => request.tenantId), async signal => {
       const bindings = []
       for (const request of requests) bindings.push(await this.bind(request.tenantId, purpose(request)))
       const generatedAt = now.toISOString()
@@ -181,13 +181,14 @@ export class DocumentationService {
     })
   }
 
-  collect(tenantId: string, workloads: unknown, job: string, progress: (event: LiveProgress) => void = () => {}) {
-    return this.running(one.parse(job), signal => this.live.collect(tenantId, workloads, job, signal, progress))
+  async collect(input: string, workloads: unknown, job: string, progress: (event: LiveProgress) => void = () => {}) {
+    const tenantId = tenantSchema.parse(input)
+    return this.running(one.parse(job), [tenantId], signal => this.live.collect(tenantId, workloads, job, signal, progress))
   }
 
-  exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
-    return this.withJob(one.parse(job), (signal, startProcessing) =>
-      this.live.save(one.parse(handle), indexes, format, signal, startProcessing))
+  async exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
+    return this.withJob(one.parse(job), [this.live.tenantFor(one.parse(handle))], (signal, startProcessing) =>
+      this.live.save(handle, indexes, format, signal, startProcessing))
   }
 
   async preview(input: unknown, job: string) {
@@ -200,14 +201,19 @@ export class DocumentationService {
     return this.prepare(evidenceBatch.parse(input), job)
   }
   cancel(id: string) {
-    this.jobs.get(id)?.abort()
+    this.jobs.get(id)?.controller.abort()
     this.tickets.delete(id)
     if (typeof id === "string" && id) this.live.clear(id)
   }
-  clear() {
-    this.live.clear()
-    this.tickets.clear()
-    for (const job of this.jobs.values()) job.abort()
+  clear(changedTenant?: string) {
+    const tenant = isGuid(changedTenant) ? changedTenant.toLowerCase() : undefined
+    this.live.clearTenant(tenant)
+    for (const [handle, ticket] of this.tickets) {
+      if (!tenant || ticket.request.tenantId === tenant) this.tickets.delete(handle)
+    }
+    for (const { controller, tenants } of this.jobs.values()) {
+      if (!tenant || tenants.includes(tenant)) controller.abort()
+    }
   }
 
   private async check(ticket: Ticket, signal: AbortSignal) {
@@ -226,7 +232,7 @@ export class DocumentationService {
     if (evidence ? format !== "zip" : format !== "pdf" && format !== "docx") throw new DocumentationError("Choose a supported report format.")
     if (ticket.partial && acknowledged !== true) throw new DocumentationError("Review and confirm the coverage warnings first.")
     this.tickets.delete(handle)
-    return this.running(handle, async signal => {
+    return this.running(handle, [request.tenantId], async signal => {
       const tenant = request.tenantId
       await this.check(ticket, signal)
       const record = operationAudit(tenant, evidence ? "Export period evidence" : "Export tenant documentation", { format }, undefined, evidence ? undefined : request.backupId)

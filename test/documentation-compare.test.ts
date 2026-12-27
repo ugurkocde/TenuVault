@@ -182,6 +182,22 @@ it("keeps enrollment group assignments with their profile when Graph reorders pr
   expect(compareDocuments(before, swapped).sections[1]?.items[0]?.assignments).toHaveLength(4)
 })
 
+it("compares authentication strength controls even when Graph annotates expanded restrictions", async () => {
+  const capture = (day: "01" | "02", combination: string) => snapshot(day, {
+    ConditionalAccessPolicies: [{ id: "ca", state: "enabled", conditions: {
+      users: { includeUsers: ["All"] }, applications: { includeApplications: ["All"] },
+    }, grantControls: { operator: "OR", "authenticationStrength@odata.context": "metadata", authenticationStrength: {
+      id: "strength", allowedCombinations: [combination], "combinationConfigurations@odata.context": day, combinationConfigurations: [],
+    } } }],
+  })
+  const before = await capture("01", "password,sms")
+  const compare = async (value: string) => compareDocuments(before, await capture("02", value)).sections[1]!
+  expect(await compare("sms,password")).toMatchObject({ status: "complete", items: [] })
+  const changed = await compare("fido2")
+  expect(changed.status).toBe("complete")
+  expect(changed.items[0]?.fields.map(f => f.value)).toContain("FIDO2")
+})
+
 it("compares CA targets, strength and app relationships by ID and repeated controls as multisets", async () => {
   const capture = (day: "01" | "02", target = "g", controls = ["mfa", "block", "mfa"]) => snapshot(day, {
     Groups: [{ id: "g", displayName: "Group " + day }],

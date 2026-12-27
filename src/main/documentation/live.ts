@@ -11,7 +11,6 @@ import { collectEntra } from "./live-entra"
 import { collectIntune } from "./live-intune"
 import { liveReader } from "./live-reader"
 import { renderLiveDocument } from "./live-render"
-import { tenantSchema } from "./validation"
 
 const workloads = z.array(z.enum(["intune", "entra"])).min(1).max(2).refine(values => new Set(values).size === values.length)
 const selection = z.array(z.number().int().nonnegative()).min(1).max(25_000)
@@ -39,6 +38,15 @@ export class LiveDocumentation {
 
   constructor(private readonly io: Context) {}
 
+  tenantFor(handle: string) {
+    if (!this.current || this.current.handle !== handle) throw expired()
+    return this.current.document.tenantId
+  }
+
+  clearTenant(tenantId?: string) {
+    if (!tenantId || this.current?.document.tenantId === tenantId) this.clear()
+  }
+
   clear(handle?: string) {
     if (handle && this.current?.handle !== handle) return
     clearTimeout(this.timer)
@@ -55,8 +63,7 @@ export class LiveDocumentation {
     return { tenant, plan, identity }
   }
 
-  async collect(input: unknown, requested: unknown, job: string, signal: AbortSignal, progress: (event: LiveProgress) => void): Promise<LivePreview> {
-    const tenantId = tenantSchema.parse(input)
+  async collect(tenantId: string, requested: unknown, job: string, signal: AbortSignal, progress: (event: LiveProgress) => void): Promise<LivePreview> {
     const scope = workloads.parse(requested)
     const { deps } = this.io
     const { tenant, identity } = await this.bind(tenantId)

@@ -13,7 +13,7 @@ import EvidenceTab from "../../src/renderer/features/documentation/EvidenceTab"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const selectedPlan = vi.hoisted(() => ({ value: "community" }))
 const api = vi.hoisted(() => ({
-  onAccountsChanged: vi.fn((_listener: () => void) => () => {}),
+  onAccountsChanged: vi.fn((_listener: (tenantId?: string) => void) => () => {}),
   collect: vi.fn(), exportLive: vi.fn(), onProgress: vi.fn(() => () => {}),
   preview: vi.fn(), save: vi.fn(), evidence: vi.fn(), evidenceBatch: vi.fn(),
   cancel: vi.fn(async (_id: string) => {}), schedule: vi.fn(), configure: vi.fn(), retry: vi.fn(),
@@ -157,12 +157,32 @@ it("cancels the job on tenant switch and drops a late response", async () => {
   expect(button("Create PDF")).toBeUndefined()
 })
 
-it("purges displayed names and releases the collection when the signed-in account changes", async () => {
+it("preserves a pending load and selection until the matching account changes", async () => {
+  const tenantId = crypto.randomUUID()
+  const tenant = { ...customers[0], credentials: { tenantId } } as unknown as FeatureTabProps["tenant"]
+  let resolve!: (preview: LivePreview) => void
+  api.collect.mockReturnValueOnce(new Promise<LivePreview>(done => { resolve = done }))
+  await act(async () => root.render(createElement(DocumentationTab, { tenant, plan: "community", allowed: true })))
+  await click(button("Load configurations"))
+  const changed = api.onAccountsChanged.mock.lastCall![0]
+  act(() => changed(crypto.randomUUID()))
+  await act(async () => resolve(live))
+  await click(host.querySelector('input[aria-label="Microsoft Entra ID"]')!)
+  act(() => changed(crypto.randomUUID()))
+  expect(api.cancel).not.toHaveBeenCalled()
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenCalledWith("live", [0, 1], "pdf", expect.any(String))
+  act(() => changed(tenantId.toUpperCase()))
+  expect(api.cancel).toHaveBeenCalledWith("live")
+  expect(button("Create PDF")).toBeUndefined()
+})
+
+it.each([undefined, "invalid"])("purges displayed names on an unscoped account change %s", async changed => {
   await show("community")
   await click(button("Load configurations"))
   await click(host.querySelector('button[aria-expanded]')!)
   expect(host.textContent).toContain("Windows Hello")
-  act(() => api.onAccountsChanged.mock.lastCall![0]())
+  act(() => api.onAccountsChanged.mock.lastCall![0](changed))
   expect(api.cancel).toHaveBeenCalledWith("live")
   expect(host.textContent).not.toContain("Windows Hello")
   expect(button("Create PDF")).toBeUndefined()

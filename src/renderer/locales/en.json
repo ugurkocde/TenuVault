@@ -9824,6 +9824,7 @@
       "chooseAnEarlierBackupFrom": "Choose an earlier backup from this tenant for comparison.",
       "chooseSupportedBackupCollections": "Choose supported backup collections.",
       "closePreviousPreviewsBeforeMaking": "Close previous previews before making more reports.",
+      "combinationRestrictions": "Combination restrictions",
       "compareTheManifestSha256": "Compare the manifest SHA-256 with the independent export digest. A match cannot certify origin or completeness.",
       "comparisonScope": "Comparison scope",
       "completeCoversDocumentedFieldsOnly": "Complete covers documented fields only. Other captured properties may be omitted.",

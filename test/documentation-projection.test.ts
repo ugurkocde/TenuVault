@@ -161,6 +161,35 @@ const blockPolicy = {
   sessionControls: null,
 }
 
+it("keeps an expanded authentication strength complete without treating its Graph metadata as controls", async () => {
+  const strength = {
+    id: "s", policyType: "builtIn", requirementsSatisfied: "mfa", displayName: "Multifactor authentication",
+    allowedCombinations: ["fido2", "password,sms"], "combinationConfigurations@odata.context": canary,
+    "combinationConfigurations@odata.count": 1, combinationConfigurations: [{ allowedAAGUIDs: [canary] }],
+  }
+  const capture = async (extra: Item) => (await run({ ConditionalAccessPolicies: [{
+    ...blockPolicy, conditions: { users: { includeUsers: ["AllAgentIdUsers"] }, applications: { includeApplications: ["All"] } },
+    grantControls: { operator: "OR", builtInControls: [], "authenticationStrength@odata.context": canary,
+      authenticationStrength: { ...strength, ...extra } },
+  }] })).sections[0]!
+  const section = await capture({})
+  expect(section.status).toBe("complete")
+  expect(section.warnings).toEqual([])
+  expect(section.items[0]?.assignments).toContain("Include users · AllAgentIdUsers")
+  expect(section.items[0]?.fields).toEqual(expect.arrayContaining([
+    expect.objectContaining({ label: "Allowed combination", value: "FIDO2" }),
+    expect.objectContaining({ label: "Combination restrictions (count)", value: "1" }),
+  ]))
+  const unsupported: Item[] = [{ "combinationConfigurations@odata.nextLink": canary }, { "unsupported@odata.context": canary },
+    { allowedCombinations: [canary] }, { futureControl: true }]
+  for (const extra of unsupported) {
+    const partial = await capture(extra)
+    expect(partial.status).toBe("partial")
+    expect(JSON.stringify(partial)).not.toContain(canary)
+  }
+  expect(JSON.stringify(section)).not.toContain(canary)
+})
+
 it("accepts v1 user and workload policy shapes without treating empty properties or OData metadata as controls", async () => {
   const section = (await run({ ConditionalAccessPolicies: [
     { ...blockPolicy, displayName: "Standard", description: canary, templateId: canary,

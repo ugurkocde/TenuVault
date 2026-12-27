@@ -1497,8 +1497,8 @@ async function bootstrap(): Promise<void> {
     },
   })
   onReportAccountChange = tenantId => {
-    documentation.clear()
-    if (!headless && accounts.get(tenantId)) void documentation.sync(tenantId)
+    documentation.clear(tenantId)
+    if (!headless && isGuid(tenantId) && accounts.get(tenantId)) void documentation.sync(tenantId)
   }
   app.on("before-quit", () => documentation.clear())
   app.on("browser-window-created", (_event, window) => {

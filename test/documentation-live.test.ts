@@ -85,6 +85,7 @@ it("validates the workload and tenant before reading and keeps collected data sc
   const { service, graph, deps, destination } = fixture()
   for (const scope of [[], ["intune", "intune"], ["users"], ["https://example.com/"]])
     await expect(service.collect(TENANT_A, scope, randomUUID())).rejects.toThrow()
+  await expect(service.collect("invalid", ["entra"], randomUUID())).rejects.toThrow()
   await expect(service.collect(TENANT_B, ["entra"], randomUUID())).rejects.toThrow()
   expect(graph).not.toHaveBeenCalled()
   const initial = await service.collect(TENANT_A, ["entra"], randomUUID())
@@ -99,6 +100,37 @@ it("validates the workload and tenant before reading and keeps collected data sc
   deps.now = () => new Date("2028-01-01")
   await expect(save(final.handle)).rejects.toThrow(/expired/)
   expect(destination).not.toHaveBeenCalled()
+})
+
+it("keeps live collection and export running through unrelated account changes", async () => {
+  const { service, destination, dir, output } = fixture()
+  const pending = service.collect(TENANT_A, ["intune"], randomUUID())
+  service.clear(TENANT_B)
+  const { handle } = await pending
+  service.clear(TENANT_B)
+  destination.mockImplementationOnce(async name => {
+    service.clear(TENANT_B)
+    return join(dir, name)
+  })
+  await service.exportLive(handle, [0], "docx", randomUUID())
+  const xml = await (await JSZip.loadAsync(output())).file("word/document.xml")!.async("string")
+  expect(xml).toContain("Camera policy")
+})
+
+it.each([TENANT_A, undefined, "invalid"])("invalidates live work on account change %s", async changed => {
+  const { service, destination, dir } = fixture()
+  const pending = service.collect(TENANT_A, ["intune"], randomUUID())
+  service.clear(changed)
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" })
+  const { handle } = await service.collect(TENANT_A, ["intune"], randomUUID())
+  destination.mockImplementationOnce(async name => {
+    service.clear(changed)
+    return join(dir, name)
+  })
+  const save = () => service.exportLive(handle, [0], "docx", randomUUID())
+  await expect(save()).rejects.toMatchObject({ name: "AbortError" })
+  await expect(save()).rejects.toThrow(/expired/)
+  expect(readdirSync(dir)).toEqual([])
 })
 
 function timedDialog(minutes: number) {

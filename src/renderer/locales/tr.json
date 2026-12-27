@@ -9824,6 +9824,7 @@
       "chooseAnEarlierBackupFrom": "Karşılaştırma için bu kiracıya ait daha eski bir yedek seçin.",
       "chooseSupportedBackupCollections": "Desteklenen yedekleme koleksiyonlarını seçin.",
       "closePreviousPreviewsBeforeMaking": "Yeni raporlar oluşturmadan önce önceki önizlemeleri kapatın.",
+      "combinationRestrictions": "Birleşim kısıtlamaları",
       "compareTheManifestSha256": "Bildirim dosyasının SHA-256 değerini bağımsız dışarı aktarma özetiyle karşılaştırın. Değerlerin eşleşmesi kaynağı veya eksiksizliği doğrulamaz.",
       "comparisonScope": "Karşılaştırma kapsamı",
       "completeCoversDocumentedFieldsOnly": "Tam durumu yalnızca belgelenen alanları kapsar. Kaydedilen diğer özellikler atlanabilir.",

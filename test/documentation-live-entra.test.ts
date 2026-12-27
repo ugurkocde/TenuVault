@@ -21,6 +21,21 @@ function reader(data: Record<string, Item[] | Error> = {}): LiveReader {
 }
 
 describe("live Entra configuration", () => {
+  it("shows allowed method combinations and the number of restrictions without exposing restriction values", async () => {
+    const sections = await collectEntra(reader({
+      "identity/conditionalAccess/authenticationStrength/policies": [{
+        id: "strength", displayName: "Restricted security keys", allowedCombinations: ["fido2", "password,qrCodePin"],
+        "combinationConfigurations@odata.context": "CANARY", combinationConfigurations: [{ allowedAAGUIDs: ["CANARY"] }],
+      }],
+    }))
+    const section = sections.find(s => s.folder === "AuthenticationStrengths")!
+    expect(section.status).toBe("complete")
+    expect(section.items[0]!.fields).toEqual(expect.arrayContaining([
+      { label: "Allowed combination", value: "FIDO2" }, { label: "Combination restrictions (count)", value: "1" },
+    ]))
+    expect(JSON.stringify(section)).not.toContain("CANARY")
+  })
+
   it("requests beta Conditional Access controls and carries them and targeted role names into both exports", async () => {
     const role = "29232cdf-9323-42fd-ade2-1d097af3e4de"
     const source = reader({

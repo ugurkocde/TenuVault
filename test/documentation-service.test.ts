@@ -195,6 +195,35 @@ describe("documentation service", () => {
     expect(destination).toHaveBeenCalledOnce()
   })
 
+  it("invalidates only affected tickets and jobs, including a batch containing the changed tenant", async () => {
+    const { service, output, destination, dir } = fixture("msp")
+    const other = await service.preview({ ...request, tenantId: TENANT_B }, randomUUID())
+    const pending = service.preview(request, randomUUID())
+    const mixed = service.evidenceBatch(batch, randomUUID())
+    service.clear(TENANT_B)
+    await expect(mixed).rejects.toMatchObject({ name: "AbortError" })
+    await expect(service.save(other.handle, "docx", true)).rejects.toThrow(stale)
+    const { handle } = await pending
+    service.clear(TENANT_B)
+    destination.mockImplementationOnce(async name => {
+      service.clear(TENANT_B)
+      return join(dir, name)
+    })
+    await service.save(handle, "docx", true)
+    expect(await docxText(output())).toContain("Current app")
+  })
+
+  it.each([TENANT_A, undefined, "invalid"])("blocks publication during save on account change %s", async changed => {
+    const { service, destination, dir } = fixture()
+    const { handle } = await service.preview(request, randomUUID())
+    destination.mockImplementationOnce(async name => {
+      service.clear(changed)
+      return join(dir, name)
+    })
+    await expect(service.save(handle, "docx", true)).rejects.toMatchObject({ name: "AbortError" })
+    expect(readdirSync(dir)).toEqual([])
+  })
+
   it("cancels a running preview, discards a ticket and consumes a dismissed save", async () => {
     const { service, destination, dir } = fixture()
     const job = randomUUID()

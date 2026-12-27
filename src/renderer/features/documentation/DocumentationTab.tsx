@@ -4,6 +4,7 @@ import { Check, CheckCircle2, FileText, Fingerprint, Loader2, MonitorSmartphone,
 import { Tile } from "~/components/dashboard/tiles"
 import { Button } from "~/components/ui/button"
 import type { DocumentFormat, LivePreview, LiveProgress, Workload } from "../../../shared/documentation"
+import { isGuid } from "../../../shared/security"
 import { bridge } from "../../lib/bridge"
 import { uiKnown, uiLocale, useUiText } from "../../lib/i18n"
 import type { FeatureTabProps } from "../types"
@@ -39,16 +40,18 @@ function Workspace({ tenantId }: { tenantId: string }) {
     const off = bridge.documentation.onProgress(event => {
       if (pending.current === event.job) setProgress(event)
     })
-    const accounts = bridge.auth.onAccountsChanged(() => {
+    const accounts = bridge.auth.onAccountsChanged(changedTenant => {
+      if (isGuid(changedTenant) && changedTenant.toLowerCase() !== tenantId.toLowerCase()) return
       reset()
       setPreview(undefined)
       setSelected(new Set())
       setBusy(undefined)
+      setProgress(undefined)
       setSaved(false)
       setError("")
     })
     return () => { off(); accounts(); reset() }
-  }, [])
+  }, [tenantId])
   useLayoutEffect(() => {
     if (!preview) return
     const timer = setTimeout(() => {

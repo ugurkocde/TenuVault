@@ -3,7 +3,7 @@ import type { Item } from "../../shared/intune/registry"
 import { isGuid } from "../../shared/security"
 import { add, application, enterprise, graphAppId, record, safe, scheduleFields, trustFields, warn, type Fields } from "./live-entra-fields"
 import type { LiveReader } from "./live-reader"
-import { projectSections } from "./projection"
+import { projectSections, strengthDetails } from "./projection"
 
 const groups = "groups?$select=id,displayName,isAssignableToRole&$count=true&$filter="
 const roleGroups = groups + "isAssignableToRole eq true"
@@ -31,6 +31,7 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
     if (!request) {
       // Graph PIM rejects the wildcard language sent by some HTTP clients.
       const headers: Record<string, string> = { "Accept-Language": "en-US" }
+      if (path === strengths) headers.Prefer = "include-unknown-enum-members"
       if (path.startsWith(groups)) headers.ConsistencyLevel = "eventual"
       request = reader.list(path, { headers })
       if ([roleGroups, locations, strengths, terms, roles].includes(path)) reads.set(path, request)
@@ -118,8 +119,15 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
     isTrusted: "Trusted", "ipRanges[]": "IP range count", "countriesAndRegions[]": "Country and region count",
     includeUnknownCountriesAndRegions: "Include unknown countries and regions", countryLookupMethod: "Lookup method",
   })
-  inventory("AuthenticationStrengths", "Authentication strengths", strengths, {
-    policyType: "Policy type", requirementsSatisfied: "Requirements satisfied", "allowedCombinations[]": "Allowed combination count",
+  section("AuthenticationStrengths", "Authentication strengths", async result => {
+    for (const row of await list(strengths)) {
+      const item = add(result, row, {
+        policyType: "Policy type", requirementsSatisfied: "Requirements satisfied", "allowedCombinations[]": "Allowed combination count",
+      })
+      if (!item) continue
+      if (!Array.isArray(row.allowedCombinations)) warn(result)
+      strengthDetails(row, (label, value) => item.fields.push({ label, value }), () => warn(result))
+    }
   })
   inventory("TermsOfUseAgreements", "Terms of use", terms, {
     isViewingBeforeAcceptanceRequired: "Viewing required", isPerDeviceAcceptanceRequired: "Per-device acceptance",

@@ -63,7 +63,35 @@ const apps = new Map([
   ["00000002-0000-0ff1-ce00-000000000000", "Office 365 Exchange Online"],
   ["00000003-0000-0ff1-ce00-000000000000", "Office 365 SharePoint Online"],
 ])
-const specials = new Set(["All", "None", "GuestsOrExternalUsers", "Office365", "MicrosoftAdminPortals", "AllTrusted", "ServicePrincipalsInMyTenant", "AllAgentIdentities", "urn:user:registersecurityinfo", "urn:user:registerdevice"])
+const specials = new Set(["All", "None", "GuestsOrExternalUsers", "Office365", "MicrosoftAdminPortals", "AllTrusted", "ServicePrincipalsInMyTenant", "AllAgentIdentities", "AllAgentIdUsers", "urn:user:registersecurityinfo", "urn:user:registerdevice"])
+
+// Only authenticationMethodModes enum members can appear in the report.
+// Keep factors in one combination together, even across a Graph reorder.
+const methods = new Set((
+  "password voice hardwareOath softwareOath sms fido2 windowsHelloForBusiness microsoftAuthenticatorPush deviceBasedPush " +
+  "temporaryAccessPassOneTime temporaryAccessPassMultiUse email x509CertificateSingleFactor x509CertificateMultiFactor " +
+  "federatedSingleFactor federatedMultiFactor qrCodePin"
+).split(" "))
+
+export function strengthDetails(source: Item, field: (label: string, value: string, meta?: { countOf: string; empty?: true }) => void,
+  unsupported: () => void) {
+  const combinations = source.allowedCombinations
+  if (source["allowedCombinations@odata.nextLink"] || source["combinationConfigurations@odata.nextLink"]) unsupported()
+  if (Array.isArray(combinations)) {
+    if (combinations.length > LIMIT) unsupported()
+    for (const combination of combinations.slice(0, LIMIT)) {
+      const modes = typeof combination === "string" && combination.length <= 256 ? combination.split(",").map(mode => mode.trim()) : []
+      if (!modes.length || !modes.every(mode => methods.has(mode))) { unsupported(); continue }
+      field("Allowed combination", modes.sort().map(mode => mode === "fido2" ? "FIDO2" : humanize(mode)).join(" + "))
+    }
+  } else if (combinations != null) unsupported()
+  const restrictions = source.combinationConfigurations
+  if (Array.isArray(restrictions)) {
+    field("Combination restrictions (count)", String(restrictions.length), {
+      countOf: "Combination restrictions", ...(!restrictions.length && { empty: true }),
+    })
+  } else if (restrictions != null) unsupported()
+}
 
 function references(input: Input) {
   const from = (folder: string) => index(input.snapshots.get(folder))
@@ -128,6 +156,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     }
   }
   if (Array.isArray(source.omaSettings)) field("OMA values", hidden, { coverage: true })
+  if (folder === "AuthenticationStrengths") strengthDetails(source, field, () => warn(incomplete))
   if (folder === "BuiltInRoleAssignments") field("Role permissions", "Not fully captured", { coverage: true })
   if (folder === "Groups" && Array.isArray(source.groupTypes)) {
     if (source.groupTypes.length > LIMIT) warn(truncated)
@@ -207,7 +236,11 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       }
       const known = keys.split(" ")
       for (const [property, v] of Object.entries(record)) {
-        if (known.includes(property) || /^(?:authenticationStrength)?@odata\.(context|type|id|etag)$/.test(property)) continue
+        if (known.includes(property)) continue
+        // Graph annotates expanded navigation properties, including nested
+        // combinationConfigurations. A continuation still indicates missing data.
+        const annotation = /^(\w*)@odata\.(context|type|id|etag|count)$/.exec(property)
+        if (annotation && (!annotation[1] || known.includes(annotation[1]))) continue
         if (v == null || v === "" || (typeof v === "object" && !Object.keys(v).length)) continue
         unsupported()
         break
@@ -292,7 +325,10 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       else if (grant.customAuthenticationFactors.length) field("Custom authentication factors (count)", String(grant.customAuthenticationFactors.length))
     }
     const strength = container(grant?.authenticationStrength, "id displayName description createdDateTime modifiedDateTime policyType requirementsSatisfied allowedCombinations combinationConfigurations")
-    if (strength) referenceField("Authentication strength", strength.id, refs.Strength)
+    if (strength) {
+      referenceField("Authentication strength", strength.id, refs.Strength)
+      strengthDetails(strength, field, unsupported)
+    }
     function flag(label: string, value: unknown) {
       if (value == null) return
       if (typeof value !== "boolean") unsupported()
@@ -398,6 +434,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (catalogPolicy) shown.add("settings")
     if (folder === "Groups") shown.add("groupTypes")
     if (folder === "AuthenticationMethodsPolicy") shown.add("authenticationMethodConfigurations")
+    if (folder === "AuthenticationStrengths") shown.add("combinationConfigurations")
     const omitted = Object.keys(source).filter(k => !k.includes("@odata.") && !shown.has(k)).length
     if (omitted) field("Top-level properties omitted", String(omitted), { coverage: true })
     else if (!item.fields.length && !catalogPolicy) field("Coverage", "Inventory only", { coverage: true })

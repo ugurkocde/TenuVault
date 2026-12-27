@@ -9824,6 +9824,7 @@
       "chooseAnEarlierBackupFrom": "Kies ter vergelijking een eerdere back-up van deze tenant.",
       "chooseSupportedBackupCollections": "Kies ondersteunde back-upverzamelingen.",
       "closePreviousPreviewsBeforeMaking": "Sluit eerdere voorbeelden voordat u meer rapporten maakt.",
+      "combinationRestrictions": "Beperkingen voor combinaties",
       "compareTheManifestSha256": "Vergelijk de SHA-256-hash van het manifest met de onafhankelijk berekende hash van de export. Een overeenkomst biedt geen zekerheid over de herkomst of volledigheid.",
       "comparisonScope": "Bereik van de vergelijking",
       "completeCoversDocumentedFieldsOnly": "Volledig geldt alleen voor gedocumenteerde velden. Andere vastgelegde eigenschappen kunnen ontbreken.",

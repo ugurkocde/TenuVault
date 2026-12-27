@@ -9824,6 +9824,7 @@
       "chooseAnEarlierBackupFrom": "Wählen Sie zum Vergleich eine frühere Sicherung dieses Mandanten aus.",
       "chooseSupportedBackupCollections": "Wählen Sie unterstützte Sicherungssammlungen aus.",
       "closePreviousPreviewsBeforeMaking": "Schließen Sie die bisherigen Vorschaufenster, bevor Sie weitere Berichte erstellen.",
+      "combinationRestrictions": "Einschränkungen für Kombinationen",
       "compareTheManifestSha256": "Vergleichen Sie den SHA-256-Hash im Manifest mit dem unabhängig ermittelten Hashwert des Exports. Eine Übereinstimmung belegt weder die Herkunft noch die Vollständigkeit.",
       "comparisonScope": "Vergleichsumfang",
       "completeCoversDocumentedFieldsOnly": "„Vollständig“ gilt nur für die dokumentierten Felder. Andere erfasste Eigenschaften können fehlen.",

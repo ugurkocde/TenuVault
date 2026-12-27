@@ -9824,6 +9824,7 @@
       "chooseAnEarlierBackupFrom": "Choisissez une sauvegarde antérieure de ce locataire pour la comparaison.",
       "chooseSupportedBackupCollections": "Choisissez des collections de sauvegarde prises en charge.",
       "closePreviousPreviewsBeforeMaking": "Fermez les aperçus précédents avant de générer d'autres rapports.",
+      "combinationRestrictions": "Restrictions sur les combinaisons",
       "compareTheManifestSha256": "Comparez l'empreinte SHA-256 du manifeste à celle de l'exportation indépendante. Une correspondance ne garantit ni l'origine ni l'exhaustivité.",
       "comparisonScope": "Périmètre de comparaison",
       "completeCoversDocumentedFieldsOnly": "La mention « Complet » concerne uniquement les champs documentés. D’autres propriétés collectées peuvent être omises.",
