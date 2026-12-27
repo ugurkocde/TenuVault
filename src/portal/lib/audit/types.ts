@@ -242,6 +242,8 @@ export interface AuditLogFilter {
   resourceTypes?: string[]
   resourceIds?: string[]
   results?: AuditResult[]
+  needsReview?: boolean
+  operationId?: string
   searchQuery?: string
   ipAddress?: string
   tags?: string[]

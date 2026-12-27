@@ -82,6 +82,8 @@ export async function POST(request: NextRequest) {
       userEmails: filter?.userEmails,
       resourceTypes: filter?.resourceTypes,
       resourceIds: filter?.resourceIds,
+      operationId: !mcp && typeof filter?.operationId === "string" ? filter.operationId : undefined,
+      needsReview: filter?.needsReview === true,
       results: filter?.results as AuditResult[],
       searchQuery: filter?.searchQuery,
       ipAddress: filter?.ipAddress,

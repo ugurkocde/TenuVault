@@ -481,11 +481,15 @@ export class AuditStorageService {
       )
     }
     
+    if (filter.needsReview) filteredEntries = filteredEntries.filter(entry =>
+      entry.result !== AuditResult.SUCCESS || [AuditSeverity.WARNING, AuditSeverity.ERROR, AuditSeverity.CRITICAL].includes(entry.severity))
+    if (filter.operationId) filteredEntries = filteredEntries.filter(entry =>
+      (entry.job?.operationId ?? entry.context?.correlationId) === filter.operationId)
     if (filter.searchQuery) {
       const query = filter.searchQuery.toLowerCase()
       const reference = auditId(filter.searchQuery)?.toLowerCase()
       filteredEntries = filteredEntries.filter(e => 
-        e.action.toLowerCase().includes(query) ||
+        e.id.toLowerCase() === query || e.action.toLowerCase().includes(query) ||
         e.user.email.toLowerCase().includes(query) ||
         e.user.name.toLowerCase().includes(query) ||
         e.resource.name.toLowerCase().includes(query) ||

@@ -1,6 +1,6 @@
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
-import { projectEntry } from './projection'
+import { auditId, projectEntry } from './projection'
 import { AuditResult, type AuditLogEntry, type AuditLogFilter } from './types'
 
 /**
@@ -52,17 +52,22 @@ function pendingNote(pending: number | null): string {
   return pending ? `${pending} recorded events are still waiting to be saved to storage and are not in this export.` : 'No recorded events were waiting to be saved.'
 }
 
+function filterSummary(filter: AuditLogFilter) {
+  return {
+    startDate: filter.startDate, endDate: filter.endDate,
+    searchQuery: auditId(filter.searchQuery),
+    eventTypes: filter.eventTypes, severities: filter.severities, results: filter.results,
+    needsReview: filter.needsReview === true, sortBy: filter.sortBy, sortOrder: filter.sortOrder,
+  }
+}
+
 /** JSON export: notice, provenance and the redacted entries. */
 export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta): string {
   return JSON.stringify({
     notice: OWN_OPERATION_NOTICE,
     tenantId: meta.tenantId.toLowerCase(),
     exportedAt: meta.exportedAt,
-    filter: {
-      startDate: meta.filter.startDate, endDate: meta.filter.endDate,
-      eventTypes: meta.filter.eventTypes, severities: meta.filter.severities, results: meta.filter.results,
-      sortBy: meta.filter.sortBy, sortOrder: meta.filter.sortOrder,
-    },
+    filter: filterSummary(meta.filter),
     completeness: pendingNote(meta.pendingCount),
     redaction: `Tokens, credentials, secrets, policy payloads and stack traces are replaced with ${REDACTED} or omitted.`,
     count: entries.length,
@@ -77,12 +82,12 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
     ['Completeness', pendingNote(meta.pendingCount)],
-    [],
-    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details'],
+    ['Filters', JSON.stringify(filterSummary(meta.filter))],
+    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],
     ...entries.map(redactAuditEntry).map(entry => [
       entry.timestamp, entry.action, entry.eventType, actorLabel(entry),
       `${entry.resource?.type ?? 'unknown'}: ${entry.resource?.name ?? 'Unknown'}${entry.resource?.id ? ` (${entry.resource.id})` : ''}`,
-      entry.job?.status ?? outcomeLabel(entry.result), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '',
+      entry.details?.outcome ?? entry.job?.status ?? outcomeLabel(entry.result), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id,
     ]),
   ]
   return rows.map(row => row.map(cell => csvCell(typeof cell === 'string' ? redactText(cell) : cell)).join(',')).join('\r\n')

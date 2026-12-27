@@ -128,3 +128,23 @@ it('separates unassigned counts from both tenant summaries without exposing thei
     expect(JSON.stringify(data)).not.toContain('legacy')
   }
 })
+
+it('matches review and operation filters before paging and includes filter provenance in both formats', async () => {
+  storage([...history(), entry('review', { severity: AuditSeverity.WARNING })])
+  const request = (path: string, extra: object) => new NextRequest('http://tenuvault.internal/api/audit/' + path,
+    { method: 'POST', body: body(extra) })
+  const scope = { ...filter, needsReview: true, searchQuery: 'review' }
+  const logs = await queryLogs(request('logs', { filter: { ...scope, limit: 1 } }))
+  expect((await logs.json()).data.map((row: AuditLogEntry) => row.id)).toEqual(['review'])
+  const unrelated = await queryLogs(request('logs', { filter: { ...filter, operationId: 'unrelated' } }))
+  expect((await unrelated.json()).data).toEqual([])
+  for (const format of ['json', 'csv']) {
+    const response = await exportLogs(request('export', { exportOptions: { format, filter: scope } }))
+    const result = await response.text()
+    expect(result).toContain('needsReview')
+    expect(result).toContain('searchQuery')
+    expect(result).toContain('review')
+    expect(result).not.toContain('legacy')
+    expect(result).not.toContain('theirs')
+  }
+})
