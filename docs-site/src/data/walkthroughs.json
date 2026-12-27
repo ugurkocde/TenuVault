@@ -199,12 +199,12 @@
       "title": "Find a setting in Settings Explorer",
       "docsFile": "src/content/docs/baselines/settings-explorer.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/87b6abdc13a83dd5/fv-22-settings-explorer.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/87b6abdc13a83dd5/fv-22-settings-explorer-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/87b6abdc13a83dd5/fv-22-settings-explorer.vtt",
-      "transcriptMarkdown": "# Find a setting in Settings Explorer\n\n**00:00:04.000** Open Settings Explorer and search the catalog. Every word must match the name, description, category or ID.\n\n**00:00:15.433** Choose a platform to narrow the list. Here, only Windows device settings stay.\n\n**00:00:24.900** Select a setting to read its description, full category path, options and setting ID.\n\n**00:00:35.400** Select Scan tenant to see which policies configure this setting. The scan only reads the tenant.\n\n**00:00:49.133** A row marked Different value sets something other than the most common value. Review it in Intune.\n\n**00:00:57.400** Turn on Configured in tenant to list only the settings the saved scan found in your policies.\n",
-      "videoSha256": "87b6abdc13a83dd5930e2f9263b81b978e83c8c8f4d7f02e3e677306e58a4120",
-      "publishedAt": "2026-12-14T00:18:14.717Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/a9239e9459dae273/fv-22-settings-explorer.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/a9239e9459dae273/fv-22-settings-explorer-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-22-settings-explorer/a9239e9459dae273/fv-22-settings-explorer.vtt",
+      "transcriptMarkdown": "# Find a setting in Settings Explorer\n\n**00:00:02.400** Use the search box in Settings Explorer.\n\n**00:00:06.133** Search for “real-time”.\n\n**00:00:09.100** Filter to Windows device.\n\n**00:00:12.067** Open Allow Realtime Monitoring.\n\n**00:00:15.233** Read the two available values.\n\n**00:00:18.300** Select Scan tenant to find matching policies.\n\n**00:00:22.367** Check the deployed baseline value.\n\n**00:00:25.700** Find the policy with a different value.\n\n**00:00:29.367** The kiosk policy is unassigned.\n",
+      "videoSha256": "a9239e9459dae27303fdfdd58866703f887e3175e6e1b8f3ca055e5a9906c1d9",
+      "publishedAt": "2026-12-27T22:17:32.318Z"
     },
     {
       "id": "FV-23",
