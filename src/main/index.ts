@@ -1806,7 +1806,7 @@ async function bootstrap(): Promise<void> {
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
   }))
-  handleTrusted("schedules:remove", (_event, tenantId: string) => async () => {
+  handleTrusted("schedules:remove", (_event, tenantId: string) => {
     scheduler.remove(tenantId)
     return scheduler.list()
   })
@@ -2659,13 +2659,11 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:refresh", () => withStatus(refreshAndRenew))
   handleTrusted("license:setKey", (_event, key: unknown) => {
     if (typeof key !== "string" || key.length > 256) throw new Error("Enter a valid license key.")
-    const targets = signedInTenants()
-    return withStatus(() => license.setKey(key, targets))
+    return withStatus(() => license.setKey(key, signedInTenants()))
   })
   handleTrusted("license:replaceKey", (_event, key: unknown) => {
     if (typeof key !== "string" || key.length > 256) throw new Error("Enter a valid license key.")
-    const targets = signedInTenants()
-    return withStatus(() => license.replaceKey(key, targets))
+    return withStatus(() => license.replaceKey(key, signedInTenants()))
   })
   handleTrusted("license:retry", (_event, tenantId: unknown) => {
     if (tenantId !== undefined && tenantId !== null && !isTenantId(tenantId)) throw new Error("Unknown tenant.")
