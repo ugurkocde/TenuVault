@@ -360,7 +360,7 @@ export class AuditSink {
     }
   }
 
-  async retry(): Promise<void> {
+  async retry(all = false): Promise<void> {
     if (this.retrying) return
     this.retrying = true
     try {
@@ -371,9 +371,9 @@ export class AuditSink {
       }
       for (const account of queuedAccounts()) {
         const pending = pendingEvents(account).filter(readyForDelivery)
-        const offset = (this.retryOffsets.get(account) ?? 0) % Math.max(1, pending.length)
+        const offset = all ? 0 : (this.retryOffsets.get(account) ?? 0) % Math.max(1, pending.length)
         this.retryOffsets.set(account, offset + 100)
-        for (const entry of pending.slice(offset, offset + 100)) {
+        for (const entry of all ? pending : pending.slice(offset, offset + 100)) {
           // Keep outbox evidence until any stale on-disk checkpoint has been removed.
           if (this.checkpoints[entry.id]) continue
           try { await this.deliver(account, entry) } catch { /* A pending event cannot block the next tenant. */ }

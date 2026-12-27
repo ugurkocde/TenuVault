@@ -35,7 +35,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   const callbacks: Pick<BackupEngineDeps, "onStarted" | "onFinished"> = {
     onStarted(job, request, tokens) {
       const { binding, input, stamp } = backupAudit(job, request, tokens, actor, version)
-      try { sink.checkpointBackup(binding, input, stamp) } catch { warn() }
+      try { sink.checkpointBackup(binding, { ...input, details: { source: "windows-service" } }, stamp) } catch { warn() }
       void sink.record(binding, { ...input, eventType: AuditEventType.BACKUP_STARTED, action: "Start backup",
         severity: AuditSeverity.INFO, result: AuditResult.SUCCESS,
         job: { ...input.job, status: "pending", reason: undefined },
@@ -54,7 +54,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
       try { return sink.pendingForTenant(tenant) } catch { return null }
     },
     async recoverToCurrent() {
-      await this.retry()
+      await this.retry(true)
       // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
       await sink.recoverBackups(async (_binding, entry) => entry)
       for (const originalAccount of queuedAccounts()) {
@@ -69,7 +69,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
         }
       }
     },
-    async retry() {
+    async retry(all = false) {
       try {
         await sink.recoverBackups(async (binding, entry) => {
           const access = await token(binding.storageAccountName, entry.job?.registrationId)
@@ -82,7 +82,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
           }
           return reconcileBackupAudit(entry, () => read(entry.resource.id), read, folder => read(folder, BACKUP_RUN_RECORD_FILE))
         })
-        await sink.retry()
+        await sink.retry(all)
       } catch { warn() }
     },
   }

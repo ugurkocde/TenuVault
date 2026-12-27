@@ -875,3 +875,39 @@ it("previews old producer tests separately, with the oldest eligible entry", asy
   await remote.service.cleanupOldLogs(tenantId, 90, preview)
   expect(remote.blobs.size).toBe(0)
 })
+
+it("reconciles an interrupted service run without losing its service source", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const restart = () => managedAudit(state, tenantId, storageAccountName, "1.0.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Running" as const, progress: 0,
+    progressMessage: "", log: [], startTime: new Date().toISOString(), backupFolder: "backup-2026-11-15-120000" }
+  restart().callbacks.onStarted!(run, { tenantId, storageAccountName, clientId: registration, trigger: "scheduled" }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  await restart().retry()
+  const rows = await remote.service.queryAllLogs(dateFilter)
+  expect(rows).toHaveLength(2)
+  expect(rows.every(row => row.details?.source === "windows-service")).toBe(true)
+})
+
+it("tries the bound service account even beyond a normal retry batch", async () => {
+  const state = memoryStore()
+  storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const targets: string[] = []
+  const monitor: typeof fetch = (url, init) => {
+    if (init?.method === "PUT") targets.push(new URL(String(url)).hostname)
+    return fetch(url, init)
+  }
+  const service = managedAudit(state, tenantId, "newstore", "1.0.0", monitor, () => reader)
+  const entries = Array.from({ length: 101 }, () => ({
+    ...input({ ...job(), producer: "backup-reader" as const, registrationId: registration }),
+    id: randomUUID(), timestamp: new Date().toISOString(), user: { ...binding.user, tenantId }, result: AuditResult.SUCCESS,
+    severity: AuditSeverity.INFO, context: { ipAddress: "unknown", userAgent: "TenuVault Desktop" },
+  }))
+  state.set("audit.pending-events", JSON.stringify({ [storageAccountName]: entries }))
+  await service.recoverToCurrent()
+  expect(targets).toHaveLength(101)
+  expect(new Set(targets)).toEqual(new Set(["audittest.blob.core.windows.net"]))
+})
