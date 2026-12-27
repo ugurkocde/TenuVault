@@ -343,15 +343,15 @@
     },
     {
       "id": "FV-37",
-      "title": "Check for updates and change channels",
+      "title": "Check for app updates",
       "docsFile": "src/content/docs/getting-started/install.mdx",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/f01a78ff9db7e4bf/fv-37-update-channels.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/f01a78ff9db7e4bf/fv-37-update-channels-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/f01a78ff9db7e4bf/fv-37-update-channels.vtt",
-      "transcriptMarkdown": "# Check for updates and change channels\n\n**00:00:04.000** In Settings, open Updates. Automatic updates are on, and the status line shows the current state.\n\n**00:00:13.833** Select Check now to check the stable channel right away. This version is up to date.\n\n**00:00:23.900** Tick Get nightly builds to also receive preview builds between stable releases.\n\n**00:00:34.200** Check now again. The nightly build downloads in the background and waits for Restart and update.\n\n**00:00:44.500** Show what is new lists the changes in the build that is waiting to install.\n\n**00:00:55.200** What’s new lists recent releases up to the version you run, with links to their changes.\n",
-      "videoSha256": "f01a78ff9db7e4bf1602f77c0f4934af1ba826733ee641400599bce2380eaa2f",
-      "publishedAt": "2026-12-14T00:19:26.691Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/40b4ab4d49a62eaf/fv-37-update-channels.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/40b4ab4d49a62eaf/fv-37-update-channels-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/40b4ab4d49a62eaf/fv-37-update-channels.vtt",
+      "transcriptMarkdown": "# Check for app updates\n\n**00:00:02.400** In Settings, open Updates.\n\n**00:00:05.367** Check the stable release channel.\n\n**00:00:08.633** Read the update status.\n\n**00:00:11.567** For preview releases, enable nightly builds.\n\n**00:00:15.567** Check the nightly channel.\n\n**00:00:18.733** Confirm which build is available.\n\n**00:00:22.000** Show the release notes.\n\n**00:00:25.167** Review the changes before installing.\n",
+      "videoSha256": "40b4ab4d49a62eafb80a3309d12ca2ef34fb84eb41846d1d0eb3135b63ce382e",
+      "publishedAt": "2026-12-27T22:15:53.109Z"
     },
     {
       "id": "FV-38",
