@@ -518,15 +518,15 @@
     },
     {
       "id": "FV-53",
-      "title": "Reconnect or change a tenant sign-in method",
+      "title": "Check a tenant sign-in",
       "docsFile": "src/content/docs/getting-started/connect-tenant.mdx",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/f92b970f697f91f2/fv-53-tenant-reconnect.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/f92b970f697f91f2/fv-53-tenant-reconnect-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/f92b970f697f91f2/fv-53-tenant-reconnect.vtt",
-      "transcriptMarkdown": "# Reconnect or change a tenant sign-in method\n\n**00:00:04.000** In Settings, Sign-in lists each tenant with the signed-in account, backup storage and sign-in method.\n\n**00:00:16.767** When Microsoft asks you to sign in again, select Sign in again. TenuVault confirms the account it signed in as.\n\n**00:00:26.567** Change app registration switches the tenant to another registration. Backups and schedules stay with the tenant.\n\n**00:00:37.967** Enter the application (client) ID of the other registration. Sign in then opens the Microsoft sign-in. Cancel keeps the current method.\n\n**00:00:50.300** Then open Services and permissions and select Check again to confirm what the connection can read.\n",
-      "videoSha256": "f92b970f697f91f238bccf12c73378f96096f376b68a491ca753822318f76746",
-      "publishedAt": "2026-12-14T00:19:58.422Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/bff525e42557ee37/fv-53-tenant-reconnect.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/bff525e42557ee37/fv-53-tenant-reconnect-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-53-tenant-reconnect/bff525e42557ee37/fv-53-tenant-reconnect.vtt",
+      "transcriptMarkdown": "# Check a tenant sign-in\n\n**00:00:02.400** Find your tenant under Settings and Sign-in.\n\n**00:00:06.400** Select Sign in again to reconnect.\n\n**00:00:09.733** Check the account in the confirmation.\n\n**00:00:13.333** Open Change app registration.\n\n**00:00:16.500** Backups and schedules stay with the tenant.\n\n**00:00:20.433** Enter the new application ID.\n\n**00:00:23.600** Signing in would switch registrations.\n\n**00:00:27.200** Cancel to keep the current registration.\n\n**00:00:30.933** Open Services and permissions.\n\n**00:00:34.100** Check the connection again.\n\n**00:00:37.267** Verify that Microsoft Graph is connected.\n",
+      "videoSha256": "bff525e42557ee37e2e15f83a7ec9812d4612ec8e4b68b6d55e998b77e2e2c3c",
+      "publishedAt": "2026-12-27T22:16:46.048Z"
     }
   ]
 }
