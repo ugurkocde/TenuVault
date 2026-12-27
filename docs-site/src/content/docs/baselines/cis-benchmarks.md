@@ -69,7 +69,7 @@ The readiness view shows each Level of the benchmark:
 * **Coverage.** A line in plain words says how much of the full benchmark the pack covers, when the list of all its automated recommendations is available, and that pass rates do not depend on it.
 * **Recommendation results** list each recommendation with its settings and result, and whether TenuVault can remediate it (see [Remediation per recommendation](#remediation-per-recommendation)). A recommendation is **Not assessed** when the pack does not hold every setting it names; **Recommendations not assessed** counts them.
 * **Manual recommendations**, **Not assessed, in the benchmark pack** and **Not covered by the benchmark pack** list the recommendations TenuVault does not check. Manual recommendations need a manual check by design. Recommendations marked **Not assessed** are automated in CIS terms and in the pack, but the pack does not hold every setting they name. Recommendations marked **Not covered** are automated in CIS terms but not covered by the pack. All of them show their CIS description, impact, audit and remediation text when the delivered list includes it, for you to check them yourself. Each is marked **Remediation: manual action** with the reason.
-* **Findings** are grouped by pack policy. Only **Different** and **Missing** findings have a checkbox; **Present** and **Review** findings cannot be selected. In a saved assessment the findings are read-only: in place of **Select all deviating** the page says "Read-only. Run again to select findings."
+* **Findings** are grouped by pack policy. Only **Different** and **Missing** findings have a checkbox; **Present** and **Review** findings cannot be selected. Saved assessments are read-only. Run the assessment again to select findings.
 * **Follow-up.** On Pro and Enterprise, expand a finding to save an owner, due date and local note. These follow the same setting across runs of this benchmark, version and Level in this tenant. They leave the score unchanged. Clear all three fields and save to remove them.
 * **Exclusions.** On Pro and Enterprise, select findings and click **Exclude from score** to record an accepted exception with an owner, a reason and an expiry date. The pass rate with exclusions is shown next to the raw rate.
 
@@ -90,11 +90,17 @@ On a current assessment, click **Fix** beside a finding or select several findin
 * **Create a new policy** is the default for **Missing**. A new policy starts unassigned. If another policy still sets a different value, assigning both to the same devices can cause a conflict. Check the policies named in the warning.
 * **Replace the setting** is the default for **Different**. It updates the policies that hold the setting and keeps their assignments. Check every affected group before proceeding.
 
+The conflict check covers Settings Catalog policies. It does not report the same setting in an older template or an endpoint security intent. Check those separately in Intune before assigning a new policy.
+
 Choose groups only if you intend to assign the new policies. The selection applies to every new policy in the dialog. Review included and excluded groups and any filters. **All devices** and **All users** each require explicit acknowledgement. To change scope later, expand the finding and select **Manage assignments** for the relevant policy. Review the merged scope, including any targets you explicitly removed.
 
 Confirm once with **Back up and fix**. The app checks the reviewed change against the live tenant, backs up before writing, records the writes and reads back the result. A changed target requires fresh review. For separate approval, choose **Review step by step** in the dialog to open the plan in **Remediation history**.
 
 Assignments requested with a new policy run as a separate linked change after the app verifies the new policy ID. If access is missing, check the permission named in the result and review assignments separately. A verified policy can still be unassigned.
+
+### Deploy whole benchmark policies
+
+For an advanced deployment, select findings and expand **Deploy whole benchmark policies**. This creates a new, unassigned copy of each selected benchmark policy, including settings you did not select. Review the additional settings, then open the plan in **Remediation history** for approval and deployment.
 
 ### Check the outcome
 

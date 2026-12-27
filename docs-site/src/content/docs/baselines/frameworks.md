@@ -20,7 +20,7 @@ Select **Frameworks** in the sidebar to open the catalog. It shows every framewo
 | --- | --- | --- | --- |
 | Microsoft Security Baselines | Microsoft | Baseline | Import your own policy JSON |
 | UK NCSC Device Security Guidance | UK National Cyber Security Centre | Baseline | 2025 Windows Settings Catalog pack loads directly; comparison and reports only |
-| CIS Benchmarks | Center for Internet Security | Benchmark | Delivered benchmark packs, Pro and Enterprise. See [CIS Benchmarks](/baselines/cis-benchmarks/) |
+| CIS Benchmarks | Center for Internet Security | Benchmark | Delivered benchmark packs. Community Level 1 requires service availability. See [CIS Benchmarks](/baselines/cis-benchmarks/) |
 | CIS Controls | Center for Internet Security | Control framework | Coming soon |
 | NIST CSF 2.0 | NIST | Control framework | Native comparison |
 | NIST SP 800-53 Rev. 5 | NIST | Control framework | Native comparison |
@@ -58,7 +58,11 @@ Native framework pages link to the publisher with **Publisher reference**. Polic
 | Native framework comparisons | Yes | Yes | Yes |
 | PDF reports and CSV or JSON exports (every framework except CIS Benchmarks) | Yes | Yes | Yes |
 | Compare administrator-imported Microsoft, STIG or Custom packs | Yes | Yes | Yes |
-| CIS Benchmarks assessments, remediation, PDF reports and CSV or JSON exports | No | Yes | Yes |
+| [CIS Benchmarks](/baselines/cis-benchmarks/) Level 1 assessment, evidence, manual steps and re-check | When enabled by the delivery service | Yes | Yes |
+| All available CIS Levels, reports, exports, history, trends, follow-up and exceptions | | Yes | Yes |
+| CIS fixes, bulk fixes, assignments and automatic re-checks | | Existing terms only | Yes |
+| CIS portfolio | | | Yes |
+| Read saved CIS results and roll back applied changes | Yes | Yes | Yes |
 | Create missing settings from a policy-pack comparison | Yes | Yes | Yes |
 
 Non-CIS native comparisons, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS reports require Pro or Enterprise. Enterprise includes fixes and assignment management. Existing Pro terms with remediation retain it until renewal. CIS Controls is not available yet on any plan.
