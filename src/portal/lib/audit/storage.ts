@@ -636,9 +636,10 @@ export class AuditStorageService {
    * a tenant stay. Reads every listing page, and any failed list, read or delete throws so the
    * caller never reports a cleanup that did not happen.
    */
-  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS): Promise<{ deleted: number; kept: number }> {
+  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress = { count: 0, files: 0, cutoff: "" }): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
     const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000)
+    progress.cutoff = cutoffDate.toISOString()
     let text: string
     try {
       text = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
@@ -670,6 +671,9 @@ export class AuditStorageService {
       }
       const response = await this.fetch(blobUrl, { method: 'DELETE', headers: this.getHeaders() })
       if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
+      if (response.status === 404) continue
+      progress.count += entries?.length ?? 0
+      progress.files++
       deleted++
       for (const entry of entries ?? []) {
         const pages = entry.job?.detailPages
@@ -686,6 +690,7 @@ export class AuditStorageService {
           const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: this.getHeaders() })
           if (removed.status === 404) continue
           if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
+          progress.files++
           deleted++
         }
       }

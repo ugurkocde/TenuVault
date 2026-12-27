@@ -1,0 +1,50 @@
+import { randomUUID } from "node:crypto"
+import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
+import { DOWNLOAD_CANCELLED_HEADER } from "../../shared/constants"
+import { mainAuditSink } from "./audit-sink"
+import type { ExecutionMetadata } from "./execution-metadata"
+
+type Outcome = "started" | "succeeded" | "failed" | "partial" | "refused" | "cancelled"
+type Facts = { count?: number; cutoff?: string; format?: string; retentionDays?: number }
+const warn = () => console.warn("[audit] Audit delivery requires attention")
+
+/** Bind once. Never pass a request payload, response text or exception to the recorder. */
+export function operationAudit(tenant: string, action: string, facts: Facts = {}, metadata?: ExecutionMetadata, backup?: string) {
+  const sink = mainAuditSink()
+  const operationId = randomUUID()
+  try {
+    const binding = sink?.bind(tenant)
+    if (sink && binding) return (outcome: Outcome, extra: Facts = {}) => {
+      const refused = outcome === "refused"
+      const failed = refused || outcome === "failed"
+      const partial = outcome === "partial" || outcome === "cancelled"
+      void sink.record(binding, {
+        eventType: refused ? AuditEventType.SECURITY_PERMISSION_DENIED : action.startsWith("Export ") ? AuditEventType.CONFIG_EXPORTED : AuditEventType.CONFIG_UPDATED,
+        action, resource: { type: backup ? "backup" : "tenant", id: backup || tenant, name: action },
+        details: { source: "desktop", trigger: metadata?.trigger ?? "manual", operationId, outcome, ...facts, ...extra },
+        result: failed ? AuditResult.FAILURE : partial ? AuditResult.PARTIAL : AuditResult.SUCCESS,
+        severity: failed ? AuditSeverity.ERROR : partial ? AuditSeverity.WARNING : AuditSeverity.INFO,
+      }).catch(warn)
+    }
+  } catch { warn() }
+  return () => {}
+}
+
+export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {
+  if (typeof input.tenantId !== "string") return
+  const cleanup = path === "/api/audit/cleanup" && input.preview !== true
+  const archive = path === "/api/download-backup" && input.auditArchiveFormat !== undefined
+  if (!cleanup && !archive && path !== "/api/audit/export") return
+  const format = archive ? input.auditArchiveFormat : (input.exportOptions as { format?: unknown })?.format
+  const days = cleanup ? typeof input.retentionDays === "number" ? input.retentionDays : 90 : undefined
+  const record = operationAudit(input.tenantId, cleanup ? "Clean up audit trail" : archive ? "Export Intune audit archive" : "Export audit trail", {
+    format: typeof format === "string" ? format : undefined, retentionDays: days,
+  }, metadata, archive && typeof input.backupId === "string" ? input.backupId : undefined)
+  record("started")
+  return (response: Response) => {
+    const count = Number(response.headers.get("x-audit-count"))
+    const cutoff = response.headers.get("x-audit-cutoff") ?? undefined
+    record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.ok ? "succeeded" :
+      response.status < 500 ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
+  }
+}

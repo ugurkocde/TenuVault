@@ -68,7 +68,7 @@ export function createAuditRecorder(
   return (request: Request, requestBody: string, response: Response, metadata?: ExecutionMetadata): void => {
     // The host serves a route with or without a trailing slash, so both are recorded the same way.
     const path = new URL(request.url).pathname.replace(/(.)\/$/, "$1")
-    if (path.startsWith("/api/audit")) return
+    if (path.startsWith("/api/audit") || (path === "/api/download-backup" && parseObject(requestBody)?.auditArchiveFormat !== undefined)) return
     if (path === "/api/frameworks") {
       void recordFrameworkCreation(requestBody, response.clone(), dispatch, accountFor)
         .catch(() => console.error("[audit] Failed to record baseline creation"))

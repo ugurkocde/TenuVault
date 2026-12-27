@@ -1,3 +1,4 @@
+import { evidenceAudit, operationAudit } from "./operation-audit"
 import { executionMetadata, type ExecutionMetadata } from "./execution-metadata"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import type { ApiRequest, ApiResponse } from "../../shared/ipc"
@@ -60,6 +61,7 @@ export class ApiHost {
     }
 
     // Every portal route shares this boundary, including internal API calls.
+    let auditInput: Record<string, unknown> | undefined
     let tenantId: unknown
     let storageAccountName: unknown
     const metadata: ExecutionMetadata = { ...initialMetadata }
@@ -72,6 +74,7 @@ export class ApiHost {
       if (input && typeof input === "object" && !Array.isArray(input)) for (const id of administratorTargets(path, input as Record<string, unknown>)) administrator.add(id)
       if (input && typeof input === "object" && "tenantId" in input) tenantId = input.tenantId
       if (isGuid(tenantId) && input && typeof input === "object") {
+        auditInput = input as Record<string, unknown>
         const source = tenantId.toLowerCase()
         const targets = "targetTenants" in input && Array.isArray(input.targetTenants)
           ? input.targetTenants.flatMap(target => isGuid(target?.tenantId) ? [target.tenantId.toLowerCase()] : [])
@@ -98,8 +101,20 @@ export class ApiHost {
       const added = bind(ids.filter(id => !metadata.connections?.has(id)))
       if (added?.size) metadata.connections = new Map([...(metadata.connections ?? []), ...added])
     })
+    const finishEvidence = auditInput && evidenceAudit(path, auditInput, metadata)
+    const auditOutcome = (response: Response) => {
+      if (finishEvidence) finishEvidence(response)
+      else if ([401, 403, 402].includes(response.status)) {
+        for (const id of tenants.filter(id => administrator.has(id))) {
+          operationAudit(id, "Write refused", { count: 0 }, metadata)("refused")
+        }
+      }
+    }
     const blocked = await this.options.guard?.(request)
-    if (blocked) return blocked
+    if (blocked) {
+      auditOutcome(blocked)
+      return blocked
+    }
 
     const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
     // Internal callers can withdraw approval while the asynchronous request guards run.
@@ -136,6 +151,7 @@ export class ApiHost {
       return response
     }), storageAccountName).finally(() => release?.())
     try {
+      auditOutcome(response)
       this.options.onHandled?.(request, body, response, metadata)
     } catch (error) {
       console.error(`[api] ${request.method} ${url.pathname} onHandled failed:`, error)

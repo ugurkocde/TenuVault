@@ -218,6 +218,7 @@ export async function POST(request: NextRequest) {
     return new NextResponse(content, {
       status: 200,
       headers: {
+        'x-audit-count': String(logs.length),
         'Content-Type': contentType,
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'no-cache',

@@ -133,7 +133,7 @@ export class AuditSink {
       ...input, id: stamp?.id ?? randomUUID(), timestamp: stamp?.timestamp ?? new Date().toISOString(),
       result: input.result ?? AuditResult.SUCCESS, severity: input.severity ?? AuditSeverity.INFO,
       user: { ...binding.user, tenantId: binding.tenantId.toLowerCase() },
-      context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId },
+      context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId ?? input.details?.operationId },
     })
   }
 

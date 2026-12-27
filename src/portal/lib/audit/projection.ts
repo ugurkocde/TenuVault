@@ -26,11 +26,14 @@ const fixedReasons = new Set([
   'APPROVAL_COMPLETION_REFUSED', 'RECONCILE_REQUIRED', 'CHANGE_SET_APPLY_FAILED', 'BASELINE_CREATION_FAILED', 'OIB_FAILED', 'RESTORE_FAILED',
 ])
 const numericDetails = [
-  'statusCode', 'restoredCount', 'partialCount', 'failedCount', 'approvalCount', 'skippedCount',
+  'count', 'retentionDays', 'statusCode', 'restoredCount', 'partialCount', 'failedCount', 'approvalCount', 'skippedCount',
   'unchangedCount', 'duration', 'undone', 'notUndone', 'created', 'updated', 'skipped', 'failed',
   'attempt', 'operations', 'verified', 'uncertain', 'pending', 'deleted', 'reassigned', 'assignedPolicies',
 ]
 const enums: Record<string, readonly string[]> = {
+  trigger: ['manual', 'mcp', 'scheduled'],
+  outcome: ['started', 'succeeded', 'failed', 'partial', 'refused', 'cancelled'],
+  format: ['csv', 'json', 'pdf'],
   source: ['desktop', 'desktop-frameworks', 'desktop-oib', 'desktop-change-sets', 'schedule', 'desktop-governance'],
   method: ['POST'],
   path: ['/api/backup/start', '/api/download-backup'],
@@ -41,8 +44,11 @@ const enums: Record<string, readonly string[]> = {
   kind: ['apply', 'rollback'],
   decision: ['created', 'revised', 'reopened', 'acknowledged', 'false-positive'],
 }
-const stableDetails = ['runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
+const stableDetails = ['operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
 const fixedActions = new Set([
+  'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused',
+  'Activate license', 'Replace license', 'Remove license', 'Change license sharing', 'Change retention',
+  'Change storage', 'Change schedule', 'Change sign-in method', 'Change app sign-in',
   'Start backup', 'Download backup', 'Complete backup', 'Restore backup in place', 'Restore backup as policy copies',
   'Restore submitted for approval', 'Complete approved restore item', 'Approval request withdrawn',
   'Revert policy to the backed-up version in place', 'Restore policy as an unassigned copy', 'Restore app backup',
@@ -134,6 +140,7 @@ export function projectJob(job: AuditJob): AuditJob {
 export function projectDetails(input?: AuditDetails): AuditDetails | undefined {
   if (!input) return undefined
   const safe: AuditDetails = {}
+  if (typeof input.cutoff === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input.cutoff)) safe.cutoff = input.cutoff
   for (const key of numericDetails) if (Number.isSafeInteger(input[key]) && input[key] >= 0) safe[key] = input[key]
   for (const key of ['backupSkipped', 'assigned', 'assignedToPilotGroup']) if (typeof input[key] === 'boolean') safe[key] = input[key]
   for (const [key, values] of Object.entries(enums)) if (values.includes(input[key])) safe[key] = input[key]
