@@ -207,3 +207,43 @@ it.each([
   if (preview) expect(await readFile(valid)).toBeTruthy()
   else await expect(readFile(valid)).rejects.toMatchObject({ code: "ENOENT" })
 })
+
+it.each(["damaged", "service copy", "invalid JSON"])("keeps the entire audit event when the second page is unreadable (%s)", async kind => {
+  const { handleLocalBlobRequest } = await import("../src/main/storage/blob-emulator")
+  const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
+  const { stable, store } = await setup()
+  const tenantId = account.slice(8)
+  const container = "audit-logs"
+  const dir = join(stable, account, container)
+  const root = "2020/01/01/audit-log-20200101-event-a.json"
+  const healthy = "2020/01/01/audit-log-20200101-event-b.json"
+  const pages = [0, 1, 2].map(i => `job-details/2020-01-01/a/${i}.json`)
+  const put = (name: string, body: string) => store.put(account, container, name, Buffer.from(body), "application/json")
+  const page = JSON.stringify({ tenantId, items: [] })
+  await store.createContainer(account, container)
+  await put(pages[1]!, kind === "invalid JSON" ? "{" : page)
+  const second = join(dir, (await readdir(dir)).find(name => name.endsWith(".tvb"))!)
+  const entry = { user: { tenantId }, timestamp: "2020-01-01T01:00:00Z" }
+  await put(root, JSON.stringify({ entries: [{ ...entry, id: "a", job: { detailPages: 3 },
+    details: kind === "service copy" ? { source: "windows-service" } : undefined }] }))
+  await put(pages[0]!, page)
+  await put(pages[2]!, page)
+  await put(healthy, JSON.stringify({ entries: [{ ...entry, id: "b" }] }))
+  if (kind !== "invalid JSON") {
+    const bytes = await readFile(second)
+    bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1
+    await writeFile(second, bytes)
+  }
+  const date = new Date("2020-01-01")
+  for (const name of await readdir(dir)) if (name.endsWith(".tvb")) await utimes(join(dir, name), date, date)
+  const reader = new LocalBlobStore(stable, keys)
+  const names = async () => (await reader.list(account, container)).map(blob => blob.name)
+  const service = new AuditStorageService({ storageAccountName: account, accessToken: "",
+    fetch: (url, init) => handleLocalBlobRequest(reader, new Request(url, init)) })
+  for (const [preview, count, deleted] of [[true, 1, 0], [false, 1, 1], [false, 0, 0]] as const) {
+    const progress = { count: 0, files: 0, cutoff: "" }
+    expect.soft(await service.cleanupOldLogs(tenantId, 90, progress, preview)).toEqual({ kept: 1, deleted })
+    expect.soft(progress).toMatchObject({ unreadable: 1, count, files: deleted })
+    expect.soft(await names()).toEqual(preview ? [root, healthy, ...pages] : [root, ...pages])
+  }
+})

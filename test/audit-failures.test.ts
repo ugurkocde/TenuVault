@@ -112,3 +112,36 @@ for (const storageAccountName of ['store', 'tvlocal-' + tenantId]) {
     await expect(storage.cleanupOldLogs(tenantId)).rejects.toThrow(String(status))
   })
 }
+
+it.each([503, 409, 404, 'invalid JSON'])('checks all audit pages before deletion when the second page returns %s', async result => {
+  const root = '2020/01/01/audit-log-20200101-event-test.json'
+  const pages = 'job-details/2020-01-01/test/'
+  const deleted: string[] = []
+  const storage = new AuditStorageService({ storageAccountName: 'store', accessToken: '', fetch: async (url, init) => {
+    if (String(url).includes('comp=list')) return new Response(`<Blobs><Blob><Name>${root}</Name><Last-Modified>2020-01-01</Last-Modified></Blob></Blobs>`)
+    const name = new URL(String(url)).pathname.slice('/audit-logs/'.length)
+    if (init?.method === 'DELETE') {
+      expect(new Headers(init.headers).get('if-match')).toBe(name)
+      deleted.push(name)
+      return new Response(null, { status: 202 })
+    }
+    if (name === pages + '1.json') return result === 'invalid JSON' ? new Response('{')
+      : new Response(null, { status: Number(result), headers: { 'x-ms-error-code': 'InventoryIncomplete' } })
+    const entries = [{ id: 'test', timestamp: '2020-01-01T00:00:00Z', user: { tenantId }, job: { detailPages: 3 } }]
+    return Response.json(name === root ? { entries } : { tenantId }, { headers: { etag: name } })
+  } })
+  for (const preview of [true, false]) {
+    const progress = { count: 0, files: 0, cutoff: '' }
+    const cleanup = storage.cleanupOldLogs(tenantId, 90, progress, preview)
+    if (result === 404) {
+      expect(await cleanup).toEqual({ deleted: preview ? 0 : 3, kept: 0 })
+      expect(progress.count).toBe(1)
+    } else if (result === 'invalid JSON') {
+      expect.soft(await cleanup).toEqual({ deleted: 0, kept: 1 })
+      expect.soft(progress).toMatchObject({ count: 0, unreadable: 1 })
+    } else {
+      await expect.soft(cleanup).rejects.toThrow(String(result))
+    }
+    expect.soft(deleted).toEqual(!preview && result === 404 ? [pages + '0.json', pages + '2.json', root] : [])
+  }
+})

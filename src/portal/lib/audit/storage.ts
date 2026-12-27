@@ -742,6 +742,40 @@ export class AuditStorageService {
         kept++
         continue
       }
+      // Check the whole event before counting it, retiring a service copy or deleting any page.
+      const details: { url: string; etag: string | null }[] = []
+      let unreadable = false
+      let foreignPages = 0
+      for (const entry of entries ?? []) {
+        const pages = entry.job?.detailPages
+        if (!pages || !Number.isSafeInteger(pages) || pages < 1 || pages > MAX_DETAIL_PAGES ||
+          !/^[a-zA-Z0-9-]{1,128}$/.test(entry.id) || !Number.isFinite(Date.parse(entry.timestamp)) ||
+          this.eventPath(entry) !== decodeXml(name)) continue
+        for (let index = 0; index < pages; index++) {
+          const detailUrl = this.blobUrl(this.detailPath(entry, index))
+          const page = await this.fetch(detailUrl, { headers: this.getHeaders() })
+          if (page.status === 404) continue
+          if (local && page.status === 409 && page.headers.get('x-ms-error-code') === 'InventoryIncomplete') {
+            unreadable = true
+            continue
+          }
+          if (!page.ok) throw new Error(`An audit detail page could not be read (${page.status}).`)
+          const body = await page.text()
+          let pageTenant
+          try { pageTenant = JSON.parse(body)?.tenantId } catch {
+            unreadable = true
+            continue
+          }
+          if (typeof pageTenant !== 'string' || pageTenant.toLowerCase() !== tenant) { foreignPages++; continue }
+          details.push({ url: detailUrl, etag: page.headers.get('etag') })
+        }
+      }
+      if (unreadable) {
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
+      kept += foreignPages
       if (preview) {
         if (!entries) progress.probes = (progress.probes ?? 0) + 1
         for (const entry of entries ?? []) {
@@ -755,31 +789,16 @@ export class AuditStorageService {
       // cannot republish a deliberately removed event. No event content is retained.
       if (serviceCopy) await this.putImmutable('retired-service/' + decodeXml(name) + '.marker',
         { tenantId: tenant }, saved => saved?.tenantId === tenant)
-      const conditional = (response: Response) => {
-        const etag = response.headers.get("etag")
-        return etag ? { ...this.getHeaders(), "If-Match": etag } : this.getHeaders()
-      }
+      const conditional = (etag: string | null) => etag ? { ...this.getHeaders(), 'If-Match': etag } : this.getHeaders()
       // A retry can find the remaining pages only while the root still exists.
-      for (const entry of entries ?? []) {
-        const pages = entry.job?.detailPages
-        if (!pages || !Number.isSafeInteger(pages) || pages < 1 || pages > MAX_DETAIL_PAGES ||
-          !/^[a-zA-Z0-9-]{1,128}$/.test(entry.id) || !Number.isFinite(Date.parse(entry.timestamp)) ||
-          this.eventPath(entry) !== decodeXml(name)) continue
-        for (let index = 0; index < pages; index++) {
-          const detailUrl = this.blobUrl(this.detailPath(entry, index))
-          const page = await this.fetch(detailUrl, { headers: this.getHeaders() })
-          if (page.status === 404) continue
-          if (!page.ok) throw new Error(`An audit detail page could not be read (${page.status}).`)
-          const pageTenant = (await page.json().catch(() => null))?.tenantId
-          if (typeof pageTenant !== "string" || pageTenant.toLowerCase() !== tenant) { kept++; continue }
-          const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: conditional(page) })
-          if (removed.status === 404) continue
-          if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
-          progress.files++
-          deleted++
-        }
+      for (const { url, etag } of details) {
+        const removed = await this.fetch(url, { method: 'DELETE', headers: conditional(etag) })
+        if (removed.status === 404) continue
+        if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
+        progress.files++
+        deleted++
       }
-      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: conditional(file) })
+      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: conditional(file.headers.get('etag')) })
       if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
       if (response.status === 404) continue
       progress.count += entries?.length ?? 0
