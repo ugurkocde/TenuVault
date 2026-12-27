@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Las instantáneas solo muestran los campos documentados en el momento de la captura. Es posible que no se vean los cambios revertidos entre capturas ni los valores ocultos.",
       "someArchiveSearchesOrCollection": "Es posible que algunas búsquedas en archivos o algunos intervalos de recopilación estén incompletos.",
       "someAssignmentTargetsCouldNot": "No se pudieron clasificar algunos destinos de asignación.",
+      "someAuditGapRecordsCould": "No se pudieron leer algunos registros de interrupciones de la auditoría.",
       "someAuditStorageCouldNot": "No se pudo leer parte del almacenamiento de auditoría.",
       "someBackupHistoryCouldNot": "No se pudo leer parte del historial de copias de seguridad. Compruebe el acceso y la retención antes de volver a intentarlo.",
       "someBackupHistoryCouldNotBe": "Se excluyó la parte del historial de copias de seguridad que no se pudo verificar.",

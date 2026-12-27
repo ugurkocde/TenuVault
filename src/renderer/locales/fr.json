@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Les instantanés montrent uniquement les champs documentés au moment de la capture. Les modifications annulées entre les captures et les valeurs masquées peuvent ne pas apparaître.",
       "someArchiveSearchesOrCollection": "Certaines recherches dans les archives ou périodes de collecte peuvent être incomplètes.",
       "someAssignmentTargetsCouldNot": "Impossible de classer certaines cibles d'affectation.",
+      "someAuditGapRecordsCould": "Certains enregistrements concernant les lacunes du journal d’audit sont illisibles.",
       "someAuditStorageCouldNot": "Impossible de lire une partie du stockage des journaux d'audit.",
       "someBackupHistoryCouldNot": "Impossible de lire une partie de l'historique des sauvegardes. Vérifiez les droits d'accès et les paramètres de rétention avant de réessayer.",
       "someBackupHistoryCouldNotBe": "Une partie de l'historique des sauvegardes n'a pas pu être vérifiée et a été exclue.",

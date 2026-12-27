@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Momentaufnahmen zeigen nur die zum Erfassungszeitpunkt dokumentierten Felder. Zwischen den Erfassungen rückgängig gemachte Änderungen und geschwärzte Werte sind möglicherweise nicht sichtbar.",
       "someArchiveSearchesOrCollection": "Einige Archivsuchen oder Erfassungszeiträume sind möglicherweise unvollständig.",
       "someAssignmentTargetsCouldNot": "Einige Zuweisungsziele konnten nicht klassifiziert werden.",
+      "someAuditGapRecordsCould": "Einige Aufzeichnungen zu Lücken im Überwachungsprotokoll konnten nicht gelesen werden.",
       "someAuditStorageCouldNot": "Teile des Überwachungsspeichers konnten nicht gelesen werden.",
       "someBackupHistoryCouldNot": "Teile des Sicherungsverlaufs konnten nicht gelesen werden. Prüfen Sie vor einem erneuten Versuch die Zugriffsrechte und die Aufbewahrungseinstellungen.",
       "someBackupHistoryCouldNotBe": "Teile des Sicherungsverlaufs konnten nicht überprüft werden und bleiben daher unberücksichtigt.",

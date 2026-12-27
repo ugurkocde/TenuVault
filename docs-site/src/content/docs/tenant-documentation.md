@@ -51,6 +51,8 @@ Start with `summary.pdf` and `coverage.json`. If the font cannot display the ten
 
 Legacy snapshots without an inventory, imported snapshots and snapshots with unavailable item files cannot serve as comparison boundaries. Check `excludedBoundaries` in `coverage.json` for their IDs and capture times. Other evidence remains available. A tenant mismatch or failed integrity check blocks the export.
 
+Check `coverage.json` for known gaps in the TenuVault audit trail. A gap with source `device` means Desktop could not identify the affected tenant. It can appear in several tenants' archives and does not prove that a particular tenant lost events. Each archive preserves that tenant's acknowledgements. Desktop reads older recording failures without migrating them and warns if it cannot read some gap records.
+
 Desktop checks later backups for Intune audit windows that overlap the selected period. It reads each backup's metadata and ownership marker separately, with a 32 MiB limit per file. If Desktop cannot verify ownership for an archive, it excludes the archive and reports the gap.
 
 Only overlapping audit archives count toward the 64 MiB total archive read limit. Each archive can be up to 16 MiB. If the total exceeds the limit, split the period so that each export covers fewer archive windows.

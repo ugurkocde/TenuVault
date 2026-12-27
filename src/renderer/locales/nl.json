@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Momentopnamen tonen alleen de gedocumenteerde velden op het moment van vastlegging. Tussentijds teruggedraaide wijzigingen en afgeschermde waarden zijn mogelijk niet zichtbaar.",
       "someArchiveSearchesOrCollection": "Sommige zoekresultaten in archieven of perioden van gegevensverzameling zijn mogelijk onvolledig.",
       "someAssignmentTargetsCouldNot": "Sommige toewijzingsdoelen konden niet worden geclassificeerd.",
+      "someAuditGapRecordsCould": "Sommige registraties van hiaten in het auditlogboek konden niet worden gelezen.",
       "someAuditStorageCouldNot": "Een deel van de auditopslag kon niet worden gelezen.",
       "someBackupHistoryCouldNot": "Een deel van de back-upgeschiedenis kon niet worden gelezen. Controleer de toegang en de bewaarinstellingen voordat u het opnieuw probeert.",
       "someBackupHistoryCouldNotBe": "Een deel van de back-upgeschiedenis kon niet worden geverifieerd en is uitgesloten.",

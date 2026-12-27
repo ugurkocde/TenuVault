@@ -229,6 +229,35 @@ describe("documentation service", () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
+  it.each(["missing", "existing", "acknowledged"])("includes device losses with a %s tenant ledger without changing history", async mode => {
+    const { service, deps, output } = fixture("msp")
+    const gap = { id: "private-gap-id", source: "device", count: null, noticed: timestamp, range: null }
+    deps.store.set("audit.gaps.device", JSON.stringify([gap]))
+    deps.store.set("audit.gaps." + TENANT_B, JSON.stringify([{ ...gap, id: "other", count: 99 }]))
+    if (mode === "existing") {
+      deps.store.set("audit.gaps." + TENANT_A, JSON.stringify([{ ...gap, id: "local", source: "desktop", count: 3 }]))
+    } else if (mode === "acknowledged") {
+      deps.store.set("audit.gaps." + TENANT_A, JSON.stringify([{ ...gap, accepted: { by: secret, at: timestamp } }]))
+    }
+    const before = [...deps.store.values]
+    const total = mode === "existing" ? 2 : 1
+    const acknowledged = mode === "acknowledged"
+    const warning = `${total} known recording gaps, including ${Number(acknowledged)} acknowledged.`
+    const preview = await service.evidence(batch[0], randomUUID())
+    expect(preview.sections.find(s => s.folder === "trail")?.warnings).toContain(warning)
+    expect((await service.save(preview.handle, "zip", true)).saved).toBe(true)
+    const zip = await JSZip.loadAsync(output())
+    const coverage = await zip.file("coverage.json")!.async("string")
+    const gaps = JSON.parse(coverage).audit.gaps
+    expect(gaps).toHaveLength(total)
+    expect(gaps).toContainEqual(expect.objectContaining({ source: "device", count: null, acceptedAt: acknowledged ? timestamp : null }))
+    if (mode === "existing") expect(gaps).toContainEqual(expect.objectContaining({ source: "desktop", count: 3 }))
+    expect(coverage).not.toContain(gap.id)
+    expect(coverage).not.toContain(secret)
+    expect(pdfText(await zip.file("summary.pdf")!.async("nodebuffer")).replace(/\s+/g, " ")).toContain(warning)
+    expect([...deps.store.values]).toEqual(before)
+  })
+
   it("keeps the preview queue count when pending events are delivered before saving", async () => {
     const { service, output, seed } = fixture("msp")
     const old = mainAuditSink()

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import JSZip from "jszip"
 import { describe, expect, it, vi } from "vitest"
+import { auditFacts } from "../src/main/api/audit-coverage"
 import { buildEvidence, packEvidence } from "../src/main/documentation/evidence"
 import type { EvidenceInput } from "../src/main/documentation/evidence-history"
 import { TenantRecords } from "../src/main/features/records"
@@ -132,6 +133,62 @@ describe("retained period evidence", () => {
     expect((await buildEvidence(input)).files["trail.json"]).toContain("Secret")
     event.user.tenantId = other
     await expect(buildEvidence(input)).rejects.toThrow(/tenant mismatch/)
+  })
+
+  it("reads legacy losses only before migration and respects the period and preview cutoff", async () => {
+    const { input, local } = fixture()
+    const marker = { first: at, last: at, count: 2 }
+    const prior = "2025-12-31T23:59:59Z"
+    local.set("audit.failure.desktop." + tenantId, JSON.stringify(marker))
+    local.set("audit.failure.windows-service." + tenantId, JSON.stringify([
+      { ...marker, first: prior, count: 4 }, { ...marker, first: prior, last: prior },
+    ]))
+    local.set("audit.gaps.device", JSON.stringify([
+      { id: "later", source: "device", noticed: "2026-04-03T00:00:00Z", count: null, range: null },
+    ]))
+    const read = async () => JSON.parse((await buildEvidence(input)).files["coverage.json"]!).audit.gaps
+    const gaps = await read()
+    expect(gaps).toMatchObject([
+      { source: "desktop", count: 2, range: { first: at, last: at } },
+      { source: "windows-service", count: 4, range: { first: new Date(prior).toISOString(), last: at } },
+    ])
+    expect(await read()).toEqual(gaps)
+    local.set("audit.gaps." + tenantId, "[]")
+    expect(await read()).toEqual([])
+  })
+
+  it.each(["device", tenantId])("warns about unreadable audit gaps for %s and keeps readable records", async id => {
+    const { input, local } = fixture()
+    const gap = { id: "retained", source: "device", noticed: at, count: null, range: null }
+    const key = "audit.gaps." + id
+    local.set("audit.failure.desktop." + tenantId, JSON.stringify({ first: at, last: at, count: 5 }))
+    local.set("audit.gaps." + (id === tenantId ? "device" : tenantId), JSON.stringify([gap]))
+    const check = async () => {
+      const { files, document } = await buildEvidence(input)
+      expect(document.sections.find(s => s.folder === "trail")?.warnings).toContain("Some audit gap records could not be read.")
+      expect(JSON.parse(files["coverage.json"]!).audit.gaps).toMatchObject([{ source: "device" }])
+    }
+    local.set(key, JSON.stringify([gap, { count: -1 }]))
+    await check()
+    local.set(key, "{")
+    await check()
+    input.appStore = { get(k) { if (k === key) throw Error(); return local.get(k) ?? null } }
+    await check()
+  })
+
+  it("includes pending gap writes without flushing the store", async () => {
+    const { input } = fixture()
+    const store = { get: () => null, set: vi.fn(() => { throw Error("offline") }), delete: vi.fn() }
+    input.appStore = store
+    vi.setSystemTime(new Date(at))
+    try {
+      auditFacts(store).gap("device", "device", null)
+    } finally { vi.useRealTimers() }
+    store.set.mockClear()
+    const { files } = await buildEvidence(input)
+    expect(JSON.parse(files["coverage.json"]!).audit.gaps).toMatchObject([{ source: "device", noticed: at }])
+    expect(store.set).not.toHaveBeenCalled()
+    expect(store.delete).not.toHaveBeenCalled()
   })
 
   it("projects decisions, drills, exceptions and native mapping IDs without restricted content", async () => {

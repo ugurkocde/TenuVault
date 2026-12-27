@@ -21,16 +21,35 @@ const valid = (count: unknown): count is number => Number.isSafeInteger(count) &
 const timestamp = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value))
 const knownQueue = (row: Service | Cloud) => (row.waiting === null || valid(row.waiting)) && (row.confirmed === null || timestamp(row.confirmed))
 const unknownQueue = { confirmed: null, waiting: null, readable: false }
-const ledgers = new WeakMap<KeyValueStore, AuditFacts>()
+const ledgers = new WeakMap<Pick<KeyValueStore, "get">, AuditFacts>()
 export function auditFacts(store?: KeyValueStore) {
   const facts = store && ledgers.get(store) || new AuditFacts(store)
   if (store) ledgers.set(store, facts)
   return facts
 }
 
+/** Read the latest ledger, including a write still awaiting persistence, without flushing or repairing it. */
+export function readAuditGapLedger(store: Pick<KeyValueStore, "get">, id: string) {
+  return ledgers.get(store)?.pendingGapLedger(id) ?? store.get("audit.gaps." + id)
+}
+
+export function validAuditGap(value: unknown): value is KnownGap {
+  const row = value as KnownGap | null
+  return !!row && typeof row.id === "string" && timestamp(row.noticed) &&
+    ["desktop", "windows-service", "service", "cloud", "device", "queue"].includes(row.source) &&
+    (row.count === null || valid(row.count)) && (!row.range || (timestamp(row.range.first) && timestamp(row.range.last))) &&
+    (!row.accepted || (typeof row.accepted.by === "string" && timestamp(row.accepted.at)))
+}
+
+export function validRecordingFailure(value: unknown): value is Pick<RecordingFailure, "first" | "last" | "count"> {
+  const row = value as RecordingFailure | null
+  return !!row && timestamp(row.first) && timestamp(row.last) && valid(row.count)
+}
+
 class AuditFacts {
   constructor(private store?: KeyValueStore) {}
   private dirty = new Map<string, string>()
+  pendingGapLedger(id: string) { return this.dirty.get("audit.gaps." + id) }
   flush() {
     for (const [key, value] of this.dirty) {
       try { if (this.store) { this.store.set(key, value); this.dirty.delete(key) } }
@@ -54,10 +73,7 @@ class AuditFacts {
       raw = this.dirty.get(key) ?? this.store?.get(key)
       if (raw != null) rows = JSON.parse(raw)
     } catch { /* Preserve unreadable bytes below. */ }
-    const gaps = Array.isArray(rows) ? rows.filter(row => row && typeof row.id === "string" && timestamp(row.noticed) &&
-      ["desktop", "windows-service", "service", "cloud", "device", "queue"].includes(row.source) &&
-      (row.count === null || valid(row.count)) && (!row.range || (timestamp(row.range.first) && timestamp(row.range.last))) &&
-      (!row.accepted || (typeof row.accepted.by === "string" && timestamp(row.accepted.at)))) : []
+    const gaps = Array.isArray(rows) ? rows.filter(validAuditGap) : []
     if (raw != null && (!Array.isArray(rows) || gaps.length !== rows.length)) {
       this.dirty.set(key + ".quarantine." + crypto.randomUUID(), raw)
       gaps.push({ id: crypto.randomUUID(), source: id === "device" ? "device" : "queue", noticed: now(), count: null, range: null })
@@ -68,7 +84,7 @@ class AuditFacts {
       if (raw == null) for (const source of ["desktop", "windows-service"] as const) {
         const saved = this.read<RecordingFailure | RecordingFailure[]>("audit.failure." + source + "." + id)
         for (const row of Array.isArray(saved) ? saved : [saved]) {
-          if (row && timestamp(row.first) && timestamp(row.last) && valid(row.count)) gaps.push({ id: crypto.randomUUID(),
+          if (validRecordingFailure(row)) gaps.push({ id: crypto.randomUUID(),
             source, count: row.count, noticed: row.first, range: { first: row.first, last: row.last } })
         }
       }

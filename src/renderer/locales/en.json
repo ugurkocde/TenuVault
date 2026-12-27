@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Snapshots show documented fields at capture only. Changes reversed between captures and redacted values may be invisible.",
       "someArchiveSearchesOrCollection": "Some archive searches or collection windows may be incomplete.",
       "someAssignmentTargetsCouldNot": "Some assignment targets could not be classified.",
+      "someAuditGapRecordsCould": "Some audit gap records could not be read.",
       "someAuditStorageCouldNot": "Some audit storage could not be read.",
       "someBackupHistoryCouldNot": "Some backup history could not be read. Check access and retention before retrying.",
       "someBackupHistoryCouldNotBe": "Some backup history could not be verified and is excluded.",

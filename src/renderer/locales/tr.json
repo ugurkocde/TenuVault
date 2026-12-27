@@ -9855,6 +9855,7 @@
       "snapshotsShowDocumentedFieldsAt": "Anlık görüntüler yalnızca yakalama anında belgelenen alanları gösterir. Yakalamalar arasında geri alınan değişiklikler ve maskelenmiş değerler görünmeyebilir.",
       "someArchiveSearchesOrCollection": "Bazı arşiv aramaları veya veri toplama zaman aralıkları eksik olabilir.",
       "someAssignmentTargetsCouldNot": "Bazı atama hedefleri sınıflandırılamadı.",
+      "someAuditGapRecordsCould": "Denetim kaydındaki boşluklarla ilgili bazı kayıtlar okunamadı.",
       "someAuditStorageCouldNot": "Denetim kayıtlarının depolandığı alanın bir bölümü okunamadı.",
       "someBackupHistoryCouldNot": "Yedekleme geçmişinin bir bölümü okunamadı. Yeniden denemeden önce erişim ve saklama ayarlarını denetleyin.",
       "someBackupHistoryCouldNotBe": "Yedekleme geçmişinin bir bölümü doğrulanamadığı için dışlandı.",

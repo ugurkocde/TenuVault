@@ -1,5 +1,6 @@
 import { DocumentationError } from "./errors"
-import { AuditEventType, AuditResult, type AuditLogEntry } from "../../portal/lib/audit/types"
+import { AuditEventType, AuditResult, type AuditLogEntry, type RecordingFailure } from "../../portal/lib/audit/types"
+import { readAuditGapLedger, validAuditGap, validRecordingFailure } from "../api/audit-coverage"
 import type { KnownGap } from "../../shared/audit-coverage"
 import { readBytesCapped } from "../../shared/capped-body"
 import type { DocumentSource } from "../../shared/documentation"
@@ -18,20 +19,59 @@ function actor(p: Period, name: unknown) {
   return p.input.request.includeActors ? { actor: name.slice(0, 128) } : { actorAvailable: true }
 }
 
+// AuditFacts.gaps() migrates markers, copies device losses and repairs damaged
+// ledgers. Evidence must see those losses even before Audit Trail opens, without
+// writing to the store or generating new IDs between preview and save.
+function recordingGaps(p: Period, trail: Chapter) {
+  const store = p.input.appStore
+  const gaps = new Map<string, KnownGap>()
+  const unreadable = () => trail.warnings.add("Some audit gap records could not be read.")
+  if (!store) {
+    unreadable()
+    return gaps
+  }
+  function read(load: () => string | null, legacy?: RecordingFailure["source"]): "missing" | "present" | "unreadable" {
+    let raw: string | null
+    try { raw = load() } catch { unreadable(); return "unreadable" }
+    if (raw === null) return "missing"
+    if (typeof raw !== "string") { unreadable(); return "unreadable" }
+    capacity(raw.length <= 24_000_000)
+    let parsed: unknown
+    try { parsed = JSON.parse(raw) } catch { unreadable(); return "unreadable" }
+    const rows = legacy && !Array.isArray(parsed) ? [parsed] : parsed
+    if (!Array.isArray(rows)) { unreadable(); return "unreadable" }
+    capacity(rows.length <= 5000)
+    for (const [index, row] of rows.entries()) {
+      if (legacy) {
+        if (!validRecordingFailure(row)) { unreadable(); continue }
+        const id = `legacy-${legacy}-${index}-${row.first}`
+        gaps.set(id, { id, source: legacy, count: row.count, noticed: row.first, range: { first: row.first, last: row.last } })
+      } else if (validAuditGap(row)) {
+        gaps.set(row.id, row)
+      } else unreadable()
+    }
+    return "present"
+  }
+  // The tenant's copy can acknowledge a device gap. Only a genuinely absent
+  // tenant ledger permits fallback to the pre-ledger recording markers.
+  read(() => readAuditGapLedger(store, "device"))
+  if (read(() => readAuditGapLedger(store, p.tenant)) === "missing") {
+    for (const source of ["desktop", "windows-service"] as const) {
+      read(() => store.get("audit.failure." + source + "." + p.tenant), source)
+    }
+  }
+  capacity(gaps.size <= 5000)
+  return gaps
+}
+
 export async function auditHistory(p: Period) {
   const { audit, storage } = p.input
   const trail = new Chapter(
     "TenuVault audit trail",
     "Missing or empty storage cannot establish continuous coverage. Service and cloud queues were not contacted.",
   )
-  // AuditSink.coverage repairs damaged queues and migrates legacy markers. Read
-  // only the tenant's persisted gap ledger. It is first created when a gap
-  // occurs, so an absent ledger means no recorded gaps as of the cutoff.
-  const ledger = p.load<KnownGap[]>(trail, "audit.gaps." + p.tenant, false, "Audit gap ledger", [])
-  check(ledger === undefined || Array.isArray(ledger))
-  capacity(!ledger || ledger.length <= 5000)
   const gaps = []
-  for (const gap of ledger ?? []) {
+  for (const gap of recordingGaps(p, trail).values()) {
     if (time(gap.noticed) > p.cutoff) continue
     if (gap.range && (time(gap.range.last) < p.start || time(gap.range.first) >= p.end)) continue
     gaps.push({
