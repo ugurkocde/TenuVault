@@ -112,15 +112,15 @@
     },
     {
       "id": "FV-12",
-      "title": "Check services and permissions",
+      "title": "Find a missing backup permission",
       "docsFile": "src/content/docs/security/permissions.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/08ecc19baf72246a/fv-12-services-permissions.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/08ecc19baf72246a/fv-12-services-permissions-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/08ecc19baf72246a/fv-12-services-permissions.vtt",
-      "transcriptMarkdown": "# Check services and permissions\n\n**00:00:04.000** In Settings, open Services and permissions. Review sign-in, Backup Reader, and storage readiness.\n\n**00:00:13.567** Intune is on. The last backup verified read access for the types it selected.\n\n**00:00:23.100** Turning off Intune would exclude it from future backups. Cancel to leave the switch on.\n\n**00:00:32.667** The sidebar’s Needs access badge leads to Entra ID. Open Areas and access to find the separate Conditional Access switch.\n\n**00:00:42.700** Conditional Access is on, but this check reports a missing backup permission. Expand the details to review the available ways to address it.\n\n**00:00:53.233** Add in the app shows the permission to review and the sign-in prerequisite. This preview stops before sign-in.\n\n**00:01:03.400** After an administrator addresses a permission gap, use Check again. A backup verifies what the connection can read.\n",
-      "videoSha256": "08ecc19baf72246a1931fe071e7e0732aa898c5cb8d53e71729873ca3877c3b1",
-      "publishedAt": "2026-12-13T19:23:08.516Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/0a6ce609ca4bf7a9/fv-12-services-permissions.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/0a6ce609ca4bf7a9/fv-12-services-permissions-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-12-services-permissions/0a6ce609ca4bf7a9/fv-12-services-permissions.vtt",
+      "transcriptMarkdown": "# Find a missing backup permission\n\n**00:00:02.400** Check Microsoft Graph sign-in in Settings.\n\n**00:00:06.267** Follow the Entra ID Needs access badge.\n\n**00:00:09.933** Find the service that needs access.\n\n**00:00:13.333** Expand Areas and access.\n\n**00:00:16.500** Check Conditional Access permissions.\n\n**00:00:20.033** Open Details for the missing permission.\n\n**00:00:23.767** This tenant needs Policy.Read.All.\n\n**00:00:27.100** Select Add in the app.\n\n**00:00:30.267** Verify the permission before signing in.\n\n**00:00:34.000** An admin can sign in to preview changes.\n\n**00:00:37.733** Close the dialog to leave access unchanged.\n\n**00:00:41.667** After approval, select Check again.\n\n**00:00:45.067** Run a backup to verify read access.\n",
+      "videoSha256": "0a6ce609ca4bf7a94f67e65c35ae58e8668e11f3e34954b5dc299c30c9276164",
+      "publishedAt": "2026-12-27T22:12:25.282Z"
     },
     {
       "id": "FV-13",
