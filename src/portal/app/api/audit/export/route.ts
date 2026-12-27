@@ -186,7 +186,7 @@ export async function POST(request: NextRequest) {
     } catch { /* Reported as unknown in the export. */ }
     const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount, unassignedCount: excluded.size,
       serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenantId) : undefined,
-      recordingFailed: mainAuditSink()?.recordingFailed(tenantId), serviceIncomplete: local && mainAuditSink()?.serviceIncomplete(tenantId) }
+      failures: await mainAuditSink()?.failures(tenantId, auditFilter), serviceIncomplete: local && mainAuditSink()?.serviceIncomplete(tenantId) }
 
     // Generate export based on format
     let content: string

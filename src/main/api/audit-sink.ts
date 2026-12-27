@@ -1,3 +1,4 @@
+import type { RecordingFailure, AuditLogFilter } from '~/lib/audit/types'
 import { LOCAL_STORAGE_PREFIX } from '../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { assertStorageAccountName } from '../../shared/storage-account'
@@ -17,6 +18,7 @@ export interface AuditBinding {
 }
 
 interface AuditSinkOptions {
+  serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
@@ -138,8 +140,46 @@ export class AuditSink {
     })
   }
 
-  private readonly failedTenants = new Set<string>()
-  recordingFailed(tenant: string) { return this.failedTenants.has(tenant.toLowerCase()) }
+  private readonly markers = new Map<string, RecordingFailure>()
+
+  failure(tenant: string, source: RecordingFailure['source'] = 'desktop'): RecordingFailure | undefined {
+    const key = 'audit.failure.' + source + '.' + tenant.toLowerCase()
+    try { return this.markers.get(key) ?? JSON.parse(this.options.store?.get(key) ?? 'null') ?? undefined }
+    catch { return this.markers.get(key) }
+  }
+
+  private persistFailure(tenant: string, marker: RecordingFailure) {
+    const key = 'audit.failure.' + marker.source + '.' + tenant.toLowerCase()
+    this.markers.set(key, marker)
+    try { this.options.store?.set(key, JSON.stringify(marker)) } catch { warning() }
+  }
+
+  markFailure(tenant: string) {
+    if (!isGuid(tenant)) return
+    const before = this.failure(tenant)
+    const now = new Date().toISOString()
+    this.persistFailure(tenant, { source: 'desktop', first: before?.first ?? now, last: now, count: (before?.count ?? 0) + 1 })
+  }
+
+  recordingFailed(tenant: string) { return !!this.failure(tenant) }
+
+  acknowledgeFailure(tenant: string, notice: RecordingFailure) {
+    if (!['desktop', 'windows-service'].includes(notice?.source)) return
+    const current = this.failure(tenant, notice.source)
+    if (current && current.last === notice.last && current.count === notice.count) this.persistFailure(tenant, { ...current, acknowledged: true })
+  }
+
+  async failures(tenant: string, filter: AuditLogFilter) {
+    const service = this.failure(tenant, 'windows-service')
+    try {
+      const latest = await this.options.serviceFailure?.(tenant)
+      if (latest && (!service || latest.last > service.last || (latest.last === service.last && latest.count > service.count))) {
+        this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
+      }
+    } catch { /* Retain the last known service notice when the service is unreachable. */ }
+    return [this.failure(tenant), this.failure(tenant, 'windows-service')].filter((item): item is RecordingFailure =>
+      !!item && Date.parse(item.last) >= (filter.startDate?.getTime() ?? 0) && Date.parse(item.first) <= (filter.endDate?.getTime() ?? Infinity))
+  }
 
   async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): Promise<void> {
     const entry = this.entry(binding, input, stamp)
@@ -155,7 +195,7 @@ export class AuditSink {
       try { queueEvent(binding.storageAccountName, entry) }
       catch (error) {
         if (!isStandaloneTerminal(entry)) {
-          this.failedTenants.add(binding.tenantId.toLowerCase())
+          this.markFailure(binding.tenantId)
           throw error
         }
         this.finishCheckpoint(checkpoint)

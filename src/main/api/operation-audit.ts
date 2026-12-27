@@ -28,7 +28,7 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
       }).catch(warn)
     }
   } catch { warn() }
-  return () => {}
+  return () => sink?.markFailure(tenant)
 }
 
 export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {

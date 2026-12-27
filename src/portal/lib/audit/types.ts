@@ -1,3 +1,11 @@
+export interface RecordingFailure {
+  source: 'desktop' | 'windows-service'
+  first: string
+  last: string
+  count: number
+  acknowledged?: boolean
+}
+
 export enum AuditEventType {
   // Authentication Events
   AUTH_LOGIN = 'AUTH_LOGIN',

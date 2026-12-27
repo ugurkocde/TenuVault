@@ -59,6 +59,7 @@ export function compatibleService(status: ManagedStatus) {
 }
 
 export interface ManagedStatus {
+  auditFailure?: import("../portal/lib/audit/types").RecordingFailure
   auditPending?: number | null
   serviceVersion: string
   protocolVersion: number

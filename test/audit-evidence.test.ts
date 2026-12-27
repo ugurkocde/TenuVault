@@ -122,3 +122,26 @@ it("retains known denial routes without persisting unexpected paths or query str
   expect(projectDetails({ route: "/api/restore-backup" })?.route).toBe("/api/restore-backup")
   expect(projectDetails({ route: "/api/restore-backup?key=private" })?.route).toBeUndefined()
 })
+
+it("retains scoped recording failures across restart and acknowledgement without hiding export gaps", async () => {
+  const values = new Map<string, string>()
+  const store = { get: (key: string) => values.get(key) ?? null, set: (key: string, value: string) => { values.set(key, value) }, delete: (key: string) => { values.delete(key) } }
+  const restart = () => new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
+  const { operationAudit } = await import("../src/main/api/operation-audit")
+  const { auditExportCSV, auditExportJSON } = await import("../src/portal/lib/audit/export")
+  setMainAuditSink(restart())
+  operationAudit(tenantId, "Change schedule")("succeeded")
+  const sink = restart()
+  const failures = await sink.failures(tenantId, {})
+  expect(failures).toMatchObject([{ count: 1, source: "desktop" }])
+  expect(await sink.failures(tenantId, { endDate: new Date(0) })).toEqual([])
+  expect(await sink.failures("22222222-2222-2222-2222-222222222222", {})).toEqual([])
+  sink.acknowledgeFailure(tenantId, failures[0]!)
+  const after = await restart().failures(tenantId, {})
+  expect(after[0]?.acknowledged).toBe(true)
+  const meta = { tenantId, exportedAt: new Date().toISOString(), filter: {}, pendingCount: 0, failures: after }
+  for (const text of [auditExportCSV([], meta), auditExportJSON([], meta)]) {
+    expect(text).toContain(after[0]!.first)
+    expect(text).toContain("may be incomplete")
+  }
+})

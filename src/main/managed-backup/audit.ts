@@ -50,6 +50,10 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   sink.recover()
   return {
     callbacks,
+    failure: () => {
+      const notice = sink.failure(tenant)
+      return notice && { ...notice, source: "windows-service" as const }
+    },
     pending: () => {
       try { return sink.pendingForTenant(tenant) } catch { return null }
     },

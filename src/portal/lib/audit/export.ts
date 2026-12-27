@@ -46,7 +46,7 @@ export interface AuditExportMeta {
   /** Events recorded on this device that are not yet in storage, or null when unknown. */
   pendingCount: number | null
   unassignedCount?: number
-  recordingFailed?: boolean
+  failures?: import("./types").RecordingFailure[]
   serviceIncomplete?: boolean
   serviceCopiedAt?: string | null
 }
@@ -62,11 +62,11 @@ function completeness(entries: AuditLogEntry[], meta: AuditExportMeta) {
   const copy = meta.serviceCopiedAt
   const service = copy === undefined ? undefined : copy ? `Service entries copied up to ${copy}` : 'Service entries not copied yet'
   const stale = copy === null || (copy !== undefined && Date.parse(copy) < (meta.filter.endDate?.getTime() ?? Date.parse(meta.exportedAt)))
-  const gaps = stale || meta.pendingCount !== 0 || incompleteDetails || unassignedCount || meta.recordingFailed || meta.serviceIncomplete
+  const gaps = stale || meta.pendingCount !== 0 || incompleteDetails || unassignedCount || meta.failures?.length || meta.serviceIncomplete
   return {
     incompleteDetails, unassignedCount,
     completeness: [service, pendingNote(meta.pendingCount), `Unassigned entries excluded in this period: ${unassignedCount}.`,
-      `Entries with incomplete details: ${incompleteDetails}.`, meta.recordingFailed && 'Recording failed.',
+      `Entries with incomplete details: ${incompleteDetails}.`, ...(meta.failures ?? []).map(item => `Recording failed (${item.source}): ${item.count}, ${item.first} / ${item.last}.`),
       meta.serviceIncomplete && 'Service history import incomplete.', gaps && 'This export may be incomplete.'].filter(Boolean).join(' '),
   }
 }

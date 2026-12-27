@@ -27,7 +27,7 @@ import {
   GitCompare,
   Loader2
 } from "lucide-react"
-import { AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
+import { type RecordingFailure, AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
 import { allowsAuditLog, type Plan } from "../../../../shared/plans"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
@@ -205,7 +205,7 @@ function AuditPageContent() {
   const plan = tenantPlan(license)
   const allowed = allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
-  const [recordingFailed, setRecordingFailed] = useState(false)
+  const [failures, setFailures] = useState<RecordingFailure[]>([])
   const [serviceIncomplete, setServiceIncomplete] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [pendingDurable, setPendingDurable] = useState(false)
@@ -379,7 +379,7 @@ function AuditPageContent() {
       setLastRefresh(new Date())
       setLogs(entries.slice(0, pagination.pageSize))
       setHasMore(entries.length > pagination.pageSize)
-      setRecordingFailed(!!data.recordingFailed)
+      setFailures(data.failures ?? [])
       setServiceIncomplete(!!data.serviceIncomplete)
       setServiceCopy(data.serviceCopiedAt)
       setPendingCount(data.pendingCount ?? 0)
@@ -693,7 +693,19 @@ function AuditPageContent() {
           </div>
 
           <div className="space-y-2 text-sm [&:not(:empty)]:mt-4">
-        {recordingFailed && <p role="alert">{ui("audit.recordingFailed")}</p>}
+            {failures.filter(item => !item.acknowledged).map(item => <div key={item.source} role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
+              <div><p className="font-medium">{ui("audit.recordingFailed")}</p>
+                <p>{item.source === "windows-service" ? ui("audit.windows") : "TenuVault"} · {ui("audit.count")} {item.count} · {utcTime(item.first)} → {utcTime(item.last)}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={async () => {
+                try {
+                  const response = await fetch("/api/audit/logs", { method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, acknowledgeFailure: item }) })
+                  if (!response.ok) throw new Error()
+                  if (active.current) void fetchLogs()
+                } catch { if (active.current) toast(ui("audit.failedToFetchAuditLogs"), "error") }
+              }}>{ui("common.acknowledge")}</Button>
+            </div>)}
         {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
         {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
         {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}

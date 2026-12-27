@@ -70,6 +70,10 @@ export async function POST(request: NextRequest) {
 
     // Parse filter parameters
     const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    if (body.acknowledgeFailure && !mcp) {
+      mainAuditSink()?.acknowledgeFailure(tenant, body.acknowledgeFailure)
+      return NextResponse.json({ success: true })
+    }
     if (body.unassigned === true) {
       if (local || mcp) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
       const rows = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)
@@ -108,7 +112,7 @@ export async function POST(request: NextRequest) {
       success: true,
       data: logs.map(redactAuditEntry),
       count: logs.length,
-      recordingFailed: mainAuditSink()?.recordingFailed(tenant),
+      failures: mcp ? [] : await mainAuditSink()?.failures(tenant, auditFilter),
       serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenant) : undefined,
       serviceIncomplete: account.startsWith(LOCAL_STORAGE_PREFIX) && mainAuditSink()?.serviceIncomplete(tenant),
       pendingCount,
