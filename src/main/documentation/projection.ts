@@ -115,7 +115,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (value === undefined) return
     const show = (v: unknown) => {
       const shown = scalar(v) || token(v) || (/version$/i.test(label) && typeof v === "string" && /^(Windows (10|11), version )?[0-9.H]{1,20}$/i.test(v) ? v : "")
-      field(label, shown || hidden)
+      field(label, shown || hidden, v === null ? { unset: true } : undefined)
     }
     if (Array.isArray(value)) each(value, show)
     else show(value)

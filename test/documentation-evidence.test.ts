@@ -7,7 +7,7 @@ import { TenantRecords } from "../src/main/features/records"
 import type { FeatureDeps } from "../src/main/features/deps"
 import type { AuditLogEntry } from "../src/portal/lib/audit/types"
 import { BACKUP_OWNER_FILE, localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../src/shared/constants"
-import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_MAX_BYTES } from "../src/shared/intune/audit-archive"
 
 const tenantId = "11111111-1111-1111-1111-111111111111"
 const other = "22222222-2222-2222-2222-222222222222"
@@ -261,6 +261,36 @@ describe("retained period evidence", () => {
     expect(JSON.parse(files["intune.json"]!).rows).toEqual([expect.objectContaining({ at: windows[199].to })])
   })
 
+  it("exports an early day even when a year of later inventories exceeds the archive budget", async () => {
+    const { input } = fixture()
+    input.request.end = input.request.start
+    input.generatedAt = "2027-01-01T00:00:00Z"
+    input.sources = Array.from({ length: 360 }, (_, i) => {
+      const capturedAt = new Date(Date.UTC(2026, 0, i + 2)).toISOString()
+      return { id: "backup-" + capturedAt.slice(0, 10) + "-000000", capturedAt, status: "Success", scheduled: true }
+    })
+    const Items = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => {
+      const id = "11111111-2222-4333-8444-" + String(i).padStart(12, "0")
+      return ["DeviceConfigurations/" + id, { file: id + ".json", hash: sha(id).slice(0, 22), sha256: sha(id) }]
+    }))
+    const window = { from: "2026-01-01T00:00:00Z", to: "2026-01-02T00:00:00Z", count: 1 }
+    const data = JSON.stringify({ window, value: [{ id: "event", activityDateTime: window.from }] })
+    const metadata = { TenantId: tenantId, Status: "Success", Items }
+    const inventory = JSON.stringify(metadata)
+    const overlap = JSON.stringify({ ...metadata, AuditArchive: { ...window, sha256: sha(data) } })
+    let bytes = 0
+    input.storage.read = async path => {
+      if (path.endsWith(AUDIT_ARCHIVE_FILE)) return new Response(data)
+      const body = path.startsWith(input.sources.at(-1)!.id + "/") ? overlap : inventory
+      bytes += Buffer.byteLength(body)
+      return new Response(body)
+    }
+    const { files } = await buildEvidence(input)
+    expect(bytes).toBeGreaterThan(64 * 1024 * 1024)
+    expect(JSON.parse(files["coverage.json"]!).intune).toEqual([expect.objectContaining({ source: input.sources.at(-1)!.id })])
+    expect(JSON.parse(files["intune.json"]!).rows).toEqual([expect.objectContaining({ at: "2026-01-01T00:00:00.000Z" })])
+  })
+
   it("uses the ownership marker or the tenant's local store and refuses conflicting stamps", async () => {
     const { input, blobs } = fixture()
     input.sources = [input.sources[1]!]
@@ -288,19 +318,29 @@ describe("retained period evidence", () => {
     await expect(windows()).rejects.toThrow(/tenant mismatch/)
   })
 
-  it("includes 30,000 valid events and distinguishes capacity from damaged history", async () => {
+  it("includes 30,000 valid events even when an oversized ownership file excludes an archive", async () => {
     const { input } = fixture()
     const event = { timestamp: at, user: { tenantId }, eventType: "BACKUP_COMPLETED", result: "SUCCESS" }
     const events = Array.from({ length: 30_000 }, (_, i) => ({ ...event, id: String(i) } as AuditLogEntry))
     input.audit = {
       reportReadGaps: false, auditRead: { unreadable: 0, partialRead: false }, queryAllLogs: async () => events,
     }
+    input.storage.read = async () => new Response("{}", { headers: { "content-length": String(MAX_BACKUP_ARCHIVE_BYTES + 1) } })
     const result = await buildEvidence(input)
+    expect(result.files["intune.json"]).toContain("ownership file exceeded the read limit")
+    expect(JSON.parse(result.files["coverage.json"]!).intune).toEqual([])
     expect(JSON.parse(result.files["trail.json"]!).rows).toHaveLength(events.length)
     const zip = await JSZip.loadAsync((await packEvidence(result, Buffer.from("%PDF-test"))).bytes)
     expect(JSON.parse(await zip.file("trail.json")!.async("string")).count).toBe(events.length)
-    input.storage.read = async () => new Response("{}", { headers: { "content-length": String(MAX_BACKUP_ARCHIVE_BYTES + 1) } })
-    await expect(buildEvidence(input)).rejects.toThrow(/Choose a shorter period or fewer frameworks/)
+  })
+
+  it("keeps the byte cap on overlapping audit archives and distinguishes capacity from damaged history", async () => {
+    const { input } = fixture()
+    const entry = { from: "2026-03-31T00:00:00Z", to: at, count: 0, sha256: sha("{}") }
+    input.storage.read = async path => path.endsWith(AUDIT_ARCHIVE_FILE)
+      ? new Response("{}", { headers: { "content-length": String(AUDIT_ARCHIVE_MAX_BYTES + 1) } })
+      : Response.json({ TenantId: tenantId, Status: "Success", Items: {}, AuditArchive: entry })
+    await expect(buildEvidence(input)).rejects.toThrow(/Intune audit archives exceed the read limit/)
   })
 
   it("fixes the observation cutoff at preview even for today's activity and later archives", async () => {

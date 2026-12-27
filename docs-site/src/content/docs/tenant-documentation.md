@@ -25,7 +25,7 @@ For administrative templates (ADMX), the report shows the definition ID and whet
 
 On Pro or Enterprise, open **Documentation → Compare** and select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
 
-The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Compare and period evidence ignore differences in coverage notes and omitted property counts. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
+The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Compare and period evidence ignore differences in coverage notes and omitted property counts. For optional inventory fields, a missing property and an explicit null are equivalent. Setting or clearing a value still counts as a change. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
 
 ## Schedule local reports
 
@@ -47,7 +47,9 @@ Start with `summary.pdf` and `coverage.json`. If the font cannot display the ten
 
 Legacy snapshots without an inventory, imported snapshots and snapshots with unavailable item files cannot serve as comparison boundaries. Check `excludedBoundaries` in `coverage.json` for their IDs and capture times. Other evidence remains available. A tenant mismatch or failed integrity check blocks the export.
 
-Desktop checks retained Intune audit archives, including later backups whose audit windows overlap the period. If the evidence exceeds the export limit, select a shorter period or fewer frameworks.
+Desktop checks later backups for Intune audit windows that overlap the selected period. It reads each backup's metadata and ownership marker separately, with a 32 MiB limit per file. If Desktop cannot verify ownership for an archive, it excludes the archive and reports the gap.
+
+Only overlapping audit archives count toward the 64 MiB total archive read limit. Each archive can be up to 16 MiB. If the total exceeds the limit, split the period so that each export covers fewer archive windows.
 
 The ZIP draws on retained records such as saved assessments, change decisions, recovery drills and audit archives. Use `control-to-source.json` to trace the selected controls. Match the source and capability to `technical-checks.json` for the recorded check, assignment state and tenant-specific policy reference. Numeric and Boolean observations may be included. Free text and unknown settings are withheld. Every package is partial. Expired records, disabled collection and unreadable sources leave gaps. Missing records cannot establish that no activity occurred.
 

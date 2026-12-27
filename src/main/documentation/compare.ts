@@ -16,19 +16,20 @@ function byId(section: DocumentSection) {
 
 /** Catalog settings are compared as trees below. */
 function values(item: DocumentItem) {
-  const fields = new Map<string, Array<{ value: string; referenceId?: string }>>()
-  fields.set("Display name", [{ value: item.name }])
-  for (const { label, value, setting, referenceId, coverage } of item.fields) {
-    if (setting || coverage) continue
-    const key = "Setting · " + label
+  const fields = new Map<string, DocumentItem["fields"]>()
+  fields.set("Display name", [{ label: "Display name", value: item.name }])
+  for (const field of item.fields) {
+    if (field.setting || field.coverage) continue
+    const key = "Setting · " + field.label
     const entries = fields.get(key) ?? []
-    entries.push({ value, referenceId })
+    entries.push(field)
     fields.set(key, entries)
   }
   // Sort comparison keys only. Keep the report in the captured order.
   return new Map([...fields].map(([label, entries]) => [label, {
     keys: entries.map(entry => entry.referenceId ?? entry.value).sort(),
     display: entries.map(entry => entry.value),
+    unset: entries.every(entry => entry.unset),
   }]))
 }
 
@@ -145,6 +146,9 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
   const fields = []
   for (const key of new Set([...old.keys(), ...current.keys()])) {
     const a = old.get(key), b = current.get(key)
+    // Graph can start or stop returning a null property without a policy edit.
+    // Preserve "Unset" when the other capture has a concrete value.
+    if ((!a && b?.unset) || (!b && a?.unset)) continue
     if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
     for (const value of a?.display ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
     for (const value of b?.display ?? ["Not captured"]) fields.push({ label: key + " · After", value })

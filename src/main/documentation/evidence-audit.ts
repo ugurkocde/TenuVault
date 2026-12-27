@@ -11,7 +11,6 @@ import {
 } from "../../shared/intune/audit-archive"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { OTHER_TENANT_BACKUP, readOwnedBackup } from "../../portal/lib/policies/backup-owner"
-import { MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { Chapter, capacity, check, choice, count, day, iso, type Period, sha, time } from "./evidence-history"
 
 function actor(p: Period, name: unknown) {
@@ -120,16 +119,9 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
     "Overlapping windows use stable event IDs. Actor names can be unavailable. Entra audit history is outside this source.",
   )
   const { storage } = p.input
-  let budget = 64 * 1024 * 1024
-  async function bounded(response: Response, limit: number) {
-    const value = await readBytesCapped(response, Math.min(budget, limit))
-    storage.signal.throwIfAborted()
-    capacity(value)
-    budget -= value.length
-    return value
-  }
-  // The shared resolver may also need the marker of an older backup. Charge
-  // both reads to the same budget, preserving an absent vs unreadable marker.
+  let archiveBytesLeft = 64 * 1024 * 1024
+  // readOwnedBackup caps each manifest and ownership marker. These are read
+  // one at a time to discover overlaps, even for backups long after the period.
   async function ownershipFile(path: string) {
     storage.signal.throwIfAborted()
     const response = await storage.read(path).catch(error => {
@@ -139,9 +131,7 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
       return undefined
     })
     storage.signal.throwIfAborted()
-    if (!response) return new Response(null, { status: 503 })
-    if (!response.ok) return response
-    return new Response(Buffer.from(await bounded(response, MAX_BACKUP_ARCHIVE_BYTES)))
+    return response ?? new Response(null, { status: 503 })
   }
   const windows: Array<{ source: string; from: string; to: string; count: number; sha256: string; partial: boolean }> = []
   // A later backup can contain the final days of the requested period.
@@ -151,6 +141,10 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
     const result = await readOwnedBackup(ownershipFile, source.id, p.tenant, storage.storageAccountName)
     storage.signal.throwIfAborted()
     if (!result.ok && result.error === OTHER_TENANT_BACKUP) throw new DocumentationError("Evidence tenant mismatch.")
+    if (!result.ok && result.status === 413) {
+      intune.warnings.add("An archive source was excluded because its ownership file exceeded the read limit.")
+      continue
+    }
     if (!result.ok || !result.owned || !result.metadata) {
       intune.warnings.add("An archive source could not be verified and was excluded.")
       continue
@@ -184,7 +178,10 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
     const response = await storage.read(source.id + "/" + AUDIT_ARCHIVE_FILE).catch(() => undefined)
     storage.signal.throwIfAborted()
     if (!response?.ok) throw new DocumentationError("A declared Intune archive could not be verified.")
-    const raw = await bounded(response, AUDIT_ARCHIVE_MAX_BYTES)
+    const raw = await readBytesCapped(response, Math.min(archiveBytesLeft, AUDIT_ARCHIVE_MAX_BYTES))
+    storage.signal.throwIfAborted()
+    if (!raw) throw new DocumentationError("Intune audit archives exceed the read limit. Check archive sizes or choose a period with fewer overlapping archives.")
+    archiveBytesLeft -= raw.byteLength
     check(sha(Buffer.from(raw)) === entry.sha256)
     let archive
     try {

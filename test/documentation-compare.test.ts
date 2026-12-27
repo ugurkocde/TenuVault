@@ -79,6 +79,19 @@ async function snapshot(day: "01" | "02", items: Record<string, Item[]>, groupNa
     backupId: day, capturedAt: "2026-01-" + day, sections }
 }
 
+it("ignores absent versus null inventory properties while reporting actual values set or cleared", async () => {
+  const capture = (day: "01" | "02", cameraBlocked?: boolean | null) => snapshot(day, {
+    DeviceConfigurations: [{ id: "p", assignments: [], ...(cameraBlocked !== undefined && { cameraBlocked }) }],
+  })
+  const delta = async (before?: boolean | null, after?: boolean | null) =>
+    compareDocuments(await capture("01", before), await capture("02", after)).sections[1]!.items
+  expect(await delta(undefined, null)).toEqual([])
+  expect(await delta(null, undefined)).toEqual([])
+  expect((await delta(null, false))[0]?.fields.map(f => f.value)).toEqual(["Unset", "false"])
+  expect((await delta(true, null))[0]?.fields.map(f => f.value)).toEqual(["true", "Unset"])
+  expect((await delta(undefined, true))[0]?.fields.map(f => f.value)).toEqual(["Not captured", "true"])
+})
+
 it("ignores ADMX disclosure changes but compares the definition's enabled state", async () => {
   const capture = (day: "01" | "02", enabled: boolean, values: number[]) => snapshot(day, {
     GroupPolicyConfigurations: [{ id: "admx", assignments: [], definitionValues: [
