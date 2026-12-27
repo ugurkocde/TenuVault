@@ -41,7 +41,6 @@ import { PlanBadge } from "../components/UpgradeNote"
 import { PdfBrandingSettings } from "../components/PdfBrandingSettings"
 import { BackupReaderSettings } from "../components/BackupReaderSettings"
 import { ServicesSettings } from "../components/ServicesSettings"
-import { HostedSettingsCard, SETTINGS_FILE_SECTION_ID } from "../components/HostedSettingsCard"
 import { SettingsTransfer } from "../components/SettingsTransfer"
 import type { TransferApplyResult } from "../../shared/settings-transfer"
 import { WhatsNewDialog, WhatsNewEntryNotes } from "../components/WhatsNewDialog"
@@ -1022,7 +1021,6 @@ export default function SettingsPage() {
     const sections = new Set(result.items.filter((entry) => entry.outcome === "applied").map((entry) => sectionOfImportItem(entry.id)).filter((id) => id !== null))
     if (sections.size) setReloads((current) => Object.fromEntries([...Object.entries(current), ...[...sections].map((id) => [id, (current[id] ?? 0) + 1])]))
   }, [])
-  useEffect(() => bridge.hostedSettings?.onApplied(({ result }) => reloadApplied(result)), [reloadApplied])
   const { hash } = useLocation()
   const section = resolveSettingsSection(searchParams.get("section"), hash)
 
@@ -1102,10 +1100,7 @@ export default function SettingsPage() {
           {panel("background", <div className="space-y-6"><BackgroundAndRetention key={reloads.background ?? 0} /><BackupReaderSettings /></div>)}
           {panel("notifications", <NotificationSettings />)}
           {panel("branding", <PdfBrandingSettings />)}
-          {panel("transfer", <div className="space-y-6">
-            <HostedSettingsCard active={section === "transfer"} requestedTenant={searchParams.get("tenant")} />
-            <div id={SETTINGS_FILE_SECTION_ID} tabIndex={-1}><SettingsTransfer active={section === "transfer"} onApplied={reloadApplied} /></div>
-          </div>)}
+          {panel("transfer", <SettingsTransfer active={section === "transfer"} onApplied={reloadApplied} />)}
           {panel("updates", <Updates />)}
           {panel("appearance", <AppearanceSettings />)}
           {panel("about", <About active={section === "about"} />)}

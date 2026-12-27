@@ -3,7 +3,7 @@ title: "Network connections and data flows"
 description: Every outbound connection TenuVault makes, what it sends, and what happens if you block it.
 ---
 
-TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for app services, GitHub for updates and baseline content, and notification destinations you configure. [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. Use the destinations below to review the data flows and configure your firewall or proxy.
+TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for app services, GitHub for updates and baseline content, and notification destinations you configure. Use the destinations below to review the data flows and configure your firewall or proxy.
 
 Remote services use HTTPS on TCP port 443. A [syslog over TLS](#syslog-over-tls-notifications-optional) alert channel you add uses TLS on the port you enter, 6514 by default. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
 
@@ -28,7 +28,6 @@ Each feature below is **off by default**.
 | Hosts under `manage.microsoft.com`: one that the Intune agent on the PC discovered, one that Intune returns | [App Backup](#app-backup), only when you capture an installer on an enrolled Windows PC: Intune's device content service and the installer download | Yes, between your PC and Microsoft. The selected app's ID, version and name and this PC's Intune device identity go out, the encrypted installer comes back |
 | A storage account under `blob.core.windows.net` that Intune returns, not your own storage account | [App Backup](#app-backup), only for **Restore to tenant**: upload of the installer to the address Intune created for it | Yes, the installer, encrypted on your machine before the upload |
 | `www.tenuvault.com` | License checks and CIS Benchmarks content | Tenant, installation and license details. Community sign-in proof only when Level 1 grants are offered. No configuration or backups |
-| `www.tenuvault.com/api/desktop-settings` | [Hosted settings sync](#hosted-settings-sync) | Sign-in proof and installation details on lookup. Backup retention and tenant settings are uploaded only once an eligible admin enables sharing. |
 | `www.tenuvault.com/api/desktop-feedback` | Feedback, only when you click **Send feedback** | Your answers, an optional reply-to email, app version, operating system, plan and, when known, the page name. A screenshot of the window only if you tick it, which may show tenant, policy or user names |
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows or macOS, each time you start an installer capture | No. One random value and, on macOS, the platform. No Microsoft token, tenant ID, license key or installation ID |
@@ -130,7 +129,7 @@ The app talks to TenuVault services on `www.tenuvault.com`: the licensing servic
 
 The TenuVault app sign-in option checks availability at `https://www.tenuvault.com/api/desktop-license/health`. This request carries no tenant details or Microsoft tokens. The desktop app can reuse a successful availability result for up to two minutes.
 
-When you open the pricing page or the checkout (`https://www.tenuvault.com/api/desktop-checkout`) from the app, the link names the screen it was opened from (for example `src=app-license-page`) and carries no identifier.
+When you open the pricing page or the plain checkout (`https://www.tenuvault.com/api/desktop-checkout`) from the app, the link names the screen it was opened from (for example `src=app-license-page`) and carries no identifier. When you buy during or after a trial, the app can send your signed license entitlement to tenuvault.com in a separate request.
 
 The link to the free setup call page (`https://www.tenuvault.com/setup-call`) works the same way: it names the screen it was opened from (for example `src=app-welcome`) and carries no identifier. Only your browser visits that page, and only when you click the link. The app does not request the page and does not contact a booking service.
 
@@ -173,23 +172,13 @@ As with any web request, the service also sees your public IP address. It uses i
 
 ### What is never sent
 
-License requests exclude policy and backup contents, directory records, Microsoft access and refresh tokens, and backup recovery keys. A Microsoft ID token can include your own name and user principal name. Feedback you choose to send can include whatever you write or show in an attached screenshot. [Hosted settings sync](#hosted-settings-sync) has its own data flow.
-
-### Hosted settings sync
-
-**Optional and off by default for each tenant.** TenuVault calls `https://www.tenuvault.com/api/desktop-settings` when it checks at sign-in for an existing shared setup. The lookup can happen before anyone enables sharing. Upload starts only when an eligible admin enables sharing. After that, eligible admins who sign in to the same tenant automatically receive the settings, including the same admin on a new device, unless the profile has opted out.
-
-* **Requests.** Lookup, write and delete send Microsoft sign-in proof (a short-lived ID token, also used as public-client proof where applicable), a random installation ID, operating system and app version. A request can include the tenant ID hash. The ID token contains the tenant ID and app registration's client ID and can include identity and directory role claims. The service verifies the tenant and registered app against the tenant's shared license or trial and requires the verified directory roles (`wids`) to include Global Administrator or Intune Administrator. Writes also send the expected revision and the settings.
-* **Settings.** Appearance, PDF branding, automatic updates and the keep-running preference stay on each computer. Sync shares backup retention, enabled services, backup scope and schedule, alert rules, change-watcher options and Teams card layout. Alert rules can include names and filters entered by admins, such as policy, setting or actor names and destination labels and types. Destination addresses, webhooks and credentials are excluded.
-* **Azure details.** Storage account name, subscription ID, resource group and location. Runbook configuration can include the tenant and subscription IDs, resource group, Automation, storage and Key Vault names, and schedule details. These settings carry resource identifiers. Backup contents, local paths, Microsoft access and refresh tokens, keys and credentials are excluded.
-* **Stored.** TenuVault's Supabase database in Ireland (EU, AWS eu-west-1) holds the current settings document, keyed by tenant ID hash, with its revision, update time and last writer's installation ID. A shared desktop schedule can carry the owning installation ID and when it took ownership. The TenuVault service can read the stored settings.
-* **Stop.** Turning off the switch opts out the current profile. Confirming **Stop sharing for everyone…** deletes the live shared settings for the tenant. Both actions keep local copies.
+License requests exclude policy and backup contents, directory records, Microsoft access and refresh tokens, and backup recovery keys. A Microsoft ID token can include your own name and user principal name. Feedback you choose to send can include whatever you write or show in an attached screenshot.
 
 ### Feedback
 
 **More** > **Share feedback** in the sidebar sends your feedback to `https://www.tenuvault.com/api/desktop-feedback`. Nothing is sent until you click **Send feedback**, and the dialog lists everything that goes with your answers before you send.
 
-* **Sent:** your answers to the two questions, the reply-to email if you enter one, the TenuVault version, the operating system and its version, your plan (Community, Pro, MSP or none) and, when TenuVault can tell, the name of the section you were on, such as Drift Detection. It leaves the section out when it does not match the screenshot for certain, for example if you switch pages while the window is captured. A random message ID, so a retry of the same draft is not counted twice.
+* **Sent:** your answers to the two questions, the reply-to email if you enter one, the TenuVault version, the operating system and its version, your plan (Community, Pro, Enterprise or none) and, when TenuVault can tell, the name of the section you were on, such as Drift Detection. It leaves the section out when it does not match the screenshot for certain, for example if you switch pages while the window is captured. A random message ID, so a retry of the same draft is not counted twice.
 * **Only if you tick it:** a screenshot of the TenuVault window, taken when you open **Share feedback**. It may show tenant, policy or user names. It is unticked every time the dialog opens, and the app discards it when you close the dialog or the feedback is sent.
 * **Never added automatically:** your installation ID, tenant IDs or names, license keys, tokens, and routes or links that contain IDs. The only exceptions are what you type into the answers and, if you tick it, the screenshot, which can show any of these.
 * **Kept:** stored up to 12 months, with the screenshot, to read and answer feedback; the email copy to support, with the screenshot attached, is kept as support correspondence. A keyed hash of your IP address is stored with the feedback to limit how often feedback can be sent, and is deleted after 24 hours.
@@ -207,7 +196,7 @@ On Pro and Enterprise, the [CIS Benchmarks](/baselines/cis-benchmarks/) page dow
 
 On Community, the desktop checks the existing licensing health response for `cisCommunityAssessment: true`. Without it, you see the preview. The app requests no sign-in proof for this assessment. When enabled, the app sends an ID token or public client proof, installation ID, app version, operating system, Level 1 and optionally a tenant ID hash to `/cis/v1/assessment-grant`. The service checks the signed-in tenant and returns a signed grant valid for at most five minutes. The app keeps it in memory and uses it only for Level 1 content requests. No policies, group memberships or results go to the content service.
 
-* **Sent on paid plans:** the signed entitlement from the last license check, as a bearer token. It contains your license key ID, the activation ID, the tenant ID, the installation ID and your plan. No tenant configuration, assessment results or Microsoft tokens are sent.
+* **Sent on paid plans:** the signed entitlement from the last license check, as a bearer token. It contains your license key ID, the activation ID, the tenant ID, the installation ID, your plan and, where applicable, whether the audit log and CIS remediation are included. No tenant configuration, assessment results or Microsoft tokens are sent.
 * **Logged on paid plans:** each download is logged with the tenant ID, installation ID, license key ID and the time, and pack and list downloads also with the benchmark, version and Level.
 * **Stored on your machine:** the downloaded content is saved in the app's encrypted storage for the selected tenant. It is never bundled in the installer.
 * **If blocked:** benchmarks you already loaded stay available on the device; new benchmarks or Levels cannot be loaded. Allow `https://www.tenuvault.com/cis/v1/` alongside `https://www.tenuvault.com/api/desktop-license/` if your proxy filters by path.

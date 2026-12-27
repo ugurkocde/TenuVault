@@ -123,7 +123,6 @@ export function describeCloudSchedule(config: CloudBackupConfig): string {
 }
 
 export function describeSchedule(schedule: BackupSchedule): string {
-  if (schedule.lastSkipped) return uiKnown(schedule.lastSkipped.reason)
   if (!schedule.enabled) return uiText("common.off")
   if (schedule.pausedReason) return uiKnown(schedule.pausedReason)
   if (schedule.fallbackWeekday !== undefined) return uiText("schedules.everyWeekdayAtTimeOn", { weekday: weekdayName(schedule.fallbackWeekday), time: formatScheduleTime(schedule.time) })

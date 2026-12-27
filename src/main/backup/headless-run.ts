@@ -11,6 +11,7 @@ export function isToastEmbeddingLaunch(argv: readonly string[]): boolean {
 }
 
 interface HeadlessRun {
+  schedulesReady?: boolean
   tick: () => Promise<void>
   drain: () => Promise<void>
   retryAudit: () => Promise<void>
@@ -25,7 +26,10 @@ export async function runHeadless(run: HeadlessRun): Promise<void> {
   let outcome = "completed"
   try {
     try {
-      await run.tick()
+      if (run.schedulesReady === false) {
+        run.log("Could not upgrade saved schedules. Skipping this run.")
+        outcome = "failed"
+      } else await run.tick()
     } finally {
       await run.drain()
     }

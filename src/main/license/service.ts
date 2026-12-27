@@ -1,6 +1,5 @@
 import { verifyAssessmentGrant } from "./cis-grant"
 import { tokenIdentity } from "../auth/token-identity"
-import type { HostedSettingsIdentity } from "../hosted-settings/client"
 import { ORGANIZATION_RENEWAL_NOTICE, TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
 import { organizationClientIds } from "./client-ids"
 import { readTenantTrials, TENANT_TRIAL_STATE_KEY, type StoredTenantTrial, type TrialTally } from "./tenant-trial-state"
@@ -1301,20 +1300,7 @@ export class LicenseService {
     this.accept(tenantId, data, "key")
   }
 
-  /** Uses the same tenant proof and installation fields as organization licensing. */
-  async hostedSettingsIdentity(tenantId: string, current: () => boolean, staged?: { clientId: string; idToken: string }): Promise<HostedSettingsIdentity | null> {
-    this.load()
-    const activeClient = () => staged?.clientId ?? this.clientId(tenantId)
-    const clientId = activeClient()
-    if (!clientId || !current()) return null
-    const token = staged?.idToken ?? await this.idToken(tenantId)
-    if (!token || tokenIdentity(token).tenantId !== tenantId.toLowerCase() || !current() || activeClient() !== clientId) return null
-    await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
-    if (!current() || activeClient() !== clientId) return null
-    return this.tenantProofFields(tenantId, token, isPublicClient(clientId))
-  }
-
-  private tenantProofFields(tenantId: string, token: string, publicProof: boolean): HostedSettingsIdentity {
+  private tenantProofFields(tenantId: string, token: string, publicProof: boolean) {
     return {
       ...(publicProof ? { publicClientProof: token } : { idToken: token }),
       ...this.tenantHashFields(tenantId, token),

@@ -9,7 +9,7 @@ Several admins can use TenuVault for the same tenant, each on their own computer
 
 ## Share a schedule on one Windows computer
 
-Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+Pro and Enterprise operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -108,11 +108,11 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 | Roles | Each admin needs [the roles for the services they use](/getting-started/requirements/#admins-who-use-tenuvault), including write access for supported restores. For Azure storage, each admin also needs **Storage Blob Data Contributor** and read access (for example **Reader**) on the storage account. The [storage setup script](/getting-started/create-storage-account/) grants both to one admin group. |
 | License | The key holder shares the license with the tenant, so the other admins need no key of their own. See [Share the license with your tenant's admins](/licensing/manage/#share-the-license-with-your-tenants-admins). Each tenant can be active on up to 5 installations. |
 | Backups | Choose the same storage account in **Your Azure storage account** on every computer. Backups made by one admin appear for all of them, for [drift detection](/drift/), [restore](/restore/) and download. |
-| Audit log | Kept in the same storage account, so every admin sees who started each action. See [Audit log](/audit-log/). |
+| Audit log | Kept in the same storage account. Admins with [audit log access](/audit-log/) can see who started each action. |
 
 ## Set up a second admin
 
-[Hosted settings sync](/settings/#hosted-settings-sync) is **optional and off by default for each tenant**. Once an eligible admin turns it on, admins with an active **Global Administrator** or **Intune Administrator** role who sign in to the same tenant receive the shared settings automatically, including on a new device, unless their profile opts out. The app registration must [include directory roles in the ID token](/getting-started/app-registration/#enable-directory-roles-for-hosted-settings). Each admin still needs their own Azure access.
+Each admin needs their own access to the Azure Storage account that holds the backups and audit log. You can hand over settings with a file or set up the second computer by hand.
 
 To share settings yourself, open **Settings** > **Import and export**, select **Export settings**, tick the tenant and **Include connection details**, and send the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
 
@@ -141,9 +141,9 @@ Treat write access to backup containers as privileged. An admin may restore conf
 
 | | What it means |
 | --- | --- |
-| Settings | Profiles can use their own settings, receive [hosted settings](/settings/#hosted-settings-sync), or review and apply a file from [Import and export](/settings/#import-and-export). |
-| Schedules | One participating installation runs the synced desktop schedule. Independent [schedules](/backups/schedules/) can still run when admins configure them separately. |
-| Retention | **Keep backups for** is shared by hosted sync. Independently configured profiles may apply different retention to the same Azure backups. See [Retention](/backups/storage/#retention). |
+| Settings | Each profile keeps its own settings. To copy them, use [Import and export](/settings/#import-and-export). |
+| Schedules | Each computer has its own [schedule](/backups/schedules/). To avoid duplicate backups, enable only one schedule for the tenant or use the [shared Windows service](#share-a-schedule-on-one-windows-computer) and pause personal schedules. |
+| Retention | Each computer has its own **Keep backups for** setting. Agree on the same [retention period](/backups/storage/#retention) because a shorter period can remove Azure backups for everyone. |
 | Backup Reader | A Backup Reader certificate belongs to one computer. See [Backup Reader for scheduled backups](/backups/backup-reader/). |
 | Sign-in | Each admin's sign-in and token cache stay on their computer. |
 | Recovery key | Only for backups kept on that computer, and for older Azure backups that an earlier TenuVault version encrypted. Azure backups made by this version do not need it. See [Encryption and recovery key](/security/encryption/). |

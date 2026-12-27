@@ -1,7 +1,7 @@
 import { parseConditions, parseDelivery } from "../../shared/notifications/alerts"
 import { MASS_CHANGE_EVENT, parseMassChange } from "../../shared/notifications/mass-change"
 import { canonicalJson, type NotificationSeverity } from "../../shared/notifications/envelope"
-import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../shared/notifications/layout"
+import { isDefaultLayout, parseCardLayout, styleIssues } from "../../shared/notifications/layout"
 import type { FeatureDeps } from "../features/deps"
 import { DOMAINS } from "../features/domains"
 import { ruleSummary } from "../features/notifications"
@@ -47,16 +47,6 @@ export function exportNotifications(deps: FeatureDeps, tenantId: string) {
   return { rules, ...(watch && { watch: watchFields(watch) }), ...(layout && { teamsCardLayout: layoutOf(deps, tenantId) }) }
 }
 
-/** Hosted documents describe the whole notification configuration, using local destinations by name. */
-export function exportHostedNotifications(deps: FeatureDeps, tenantId: string) {
-  const saved = exportNotifications(deps, tenantId)
-  return {
-    rules: saved?.rules ?? [],
-    watch: saved?.watch ?? watchFields(defaultAuditWatch()),
-    teamsCardLayout: saved?.teamsCardLayout ?? DEFAULT_CARD_LAYOUT,
-  }
-}
-
 interface NotificationImportItem {
   id: string
   label: string
@@ -68,20 +58,18 @@ interface NotificationImportItem {
   apply?: () => void
 }
 
-export function notificationImportItems(deps: FeatureDeps, tenantId: string, value: unknown, hosted = false): NotificationImportItem[] {
+export function notificationImportItems(deps: FeatureDeps, tenantId: string, value: unknown): NotificationImportItem[] {
   const config = object(value)
   const invalid = (id: string, label: string) => ({ id, label, current: "", next: "Not valid", same: false })
   if (!config) return [invalid("notifications", "Alerts and change watching")]
   const result: NotificationImportItem[] = []
   const actor = deps.actor(tenantId)?.name ?? null
-  const meta = { actor, reason: hosted ? "Applied shared tenant settings" : "Imported from a settings file" }
+  const meta = { actor, reason: "Imported from a settings file" }
   if (config.rules !== undefined) {
     const channels = channelsOf(deps, tenantId)
     const rules = rulesOf(deps, tenantId)
     if (!Array.isArray(config.rules) || config.rules.length > MAX_RULES) result.push(invalid("notification-rules", "Alert rules"))
     else {
-      const first = result.length
-      const nextRules: RuleRecord[] = []
       const identity = (entry: RuleRecord) => canonicalJson({ ...ruleFields(entry), channelIds: [...entry.channelIds].sort() })
       config.rules.forEach((value: unknown, index: number) => {
         const id = `notification-rule:${index}`
@@ -117,10 +105,6 @@ export function notificationImportItems(deps: FeatureDeps, tenantId: string, val
           conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), status: enabled ? "enabled" : "disabled", summary: "",
         }
         next.summary = ruleSummary(next)
-        if (hosted) {
-          nextRules.push(next)
-          return
-        }
         const same = rules.some((entry) => identity(entry) === identity(next))
         const note = [
           missing.length ? `Dropped channel references without a unique match: ${missing.join(", ")}.` : "",
@@ -137,30 +121,6 @@ export function notificationImportItems(deps: FeatureDeps, tenantId: string, val
           },
         })
       })
-      if (hosted && result.length === first) {
-        const used = new Set<string>()
-        const changes = nextRules.map((next) => {
-          const unused = rules.filter((rule) => !used.has(rule.id))
-          const exact = unused.find((rule) => identity(rule) === identity(next))
-          const titles = unused.filter((rule) => rule.title === next.title)
-          const match = exact ?? (titles.length === 1 ? titles[0] : undefined)
-          if (match) used.add(match.id)
-          return { next, match, same: !!exact }
-        })
-        const removed = rules.filter((rule) => !used.has(rule.id))
-        result.push({
-          id: "notification-rules", label: "Alert rules", current: String(rules.length), next: String(nextRules.length),
-          same: removed.length === 0 && changes.every((change) => change.same),
-          apply: () => deps.records.batch(() => {
-            for (const rule of removed) deps.records.remove(DOMAINS.notificationRules, tenantId, rule.id)
-            for (const { next, match, same } of changes) {
-              if (same) continue
-              if (match) deps.records.update<RuleRecord>(DOMAINS.notificationRules, tenantId, match.id, () => next, meta)
-              else deps.records.create<RuleRecord>(DOMAINS.notificationRules, tenantId, next, meta)
-            }
-          }),
-        })
-      }
     }
   }
   if (config.watch !== undefined) {

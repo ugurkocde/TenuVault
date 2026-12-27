@@ -1,5 +1,4 @@
 import { UiText, uiKnown, uiLocale, useUiText, uiEnglish } from "@desktop/lib/i18n"
-import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { useEffect, useMemo, useState } from "react"
 import { AlertCircle, CalendarClock, Check, CheckCircle2, Cloud, Copy, ExternalLink, RefreshCw, Trash2 } from "lucide-react"
@@ -89,7 +88,6 @@ function RunsCalendar({ runs, timeZone, hourly }: { runs: Date[]; timeZone: stri
 export function CloudBackupSettings({ tenant, plan, auditLog, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; plan: Plan | null; auditLog?: false; cloud: CloudBackupState; scopeVersion?: number }) {
   const ui = useUiText()
   const tenantId = tenant?.credentials?.tenantId ?? ""
-  const sharedSetup = useHostedSetup(tenantId)
   const tenantName = tenant?.name ?? ui("common.thisTenant")
   const storageAccount = tenant?.resources?.storageAccountName ?? ""
   const community = plan === "community"
@@ -200,13 +198,8 @@ export function CloudBackupSettings({ tenant, plan, auditLog, cloud, scopeVersio
   const auditNeedsReview = audit && (!audit.auditCapability || audit.auditStatusUnavailable || auditEventCount > 0 || audit.auditScanIncomplete || audit.auditOlderUnchecked || audit.auditReceiptFailed)
   const select = "h-10 rounded-full border border-gray-300 bg-white px-4 text-sm"
 
-  if (waitingForSharedAccess(sharedSetup)) return <SharedSetupNotice state={sharedSetup} tenantId={tenantId} />
-  if (tenantId && bridge.hostedSettings && !sharedSetup?.alternate && (!sharedSetup || sharedSetup.phase === "syncing")) {
-    return <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{ui("common.checkingForASharedBackup")}</p>
-  }
   return (
     <div className="space-y-5">
-      <SharedSetupNotice state={sharedSetup} tenantId={tenantId} />
       <NoticeCard summary={ui("settings.runScheduledBackupsForTenant", { tenantName })}
         details={ui("settings.theRunbookRunsInYour")} />
 

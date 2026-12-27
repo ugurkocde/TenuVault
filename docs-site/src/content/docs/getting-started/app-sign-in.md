@@ -53,7 +53,7 @@ A new tenant is connected with an administrator's sign-in as usual. Turn app sig
 * **Permissions decide what is read.** Types the Backup Reader has no permission for are left out of every backup, not only scheduled ones. Add the permission and verify the reader again to include them.
 * **Old backups in Azure.** The Backup Reader cannot delete backups. Older ones in Azure Storage are removed by the next backup made with an administrator's sign-in. Backups on this device follow your retention setting as before.
 * **Shared licenses and trials.** A license key on this computer renews itself. A trial, or a license your organization shares with the tenant, is renewed with an administrator's sign-in. TenuVault asks for one when it is due.
-* **Settings sync and email alerts** need a signed-in administrator, so they pause while nobody is signed in. Teams, webhook and local alerts continue.
+* **Email alerts** need a signed-in administrator, so they pause while nobody is signed in. Teams, webhook and local alerts continue.
 * **Conditional Access change alerts** need a permission the Backup Reader does not hold. Use the [Azure watcher](/notifications/) for them.
 * **If the identity stops working**, for example because its certificate expired, TenuVault asks for an administrator's sign-in instead. It never keeps reading with an identity it could not verify.
 * **Audit log.** Work without an administrator is recorded as **App sign-in (read-only)** or the Backup Reader. A change is recorded with the administrator's name.
