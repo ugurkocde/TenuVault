@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "serviceIncomplete": "Historique du service incomplet. Vérifiez la clé de récupération et relancez la copie.",
     "recoverExplain": "Envoyer les entrées en attente au stockage actuel ? Chaque entrée déplacée indique le compte initial.",
     "recoverService": "Récupérer les entrées en attente",
     "storageRetention": "Stockage et conservation",

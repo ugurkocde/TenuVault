@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",
     "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto.",
     "recoverService": "Wartende Einträge wiederherstellen",
     "storageRetention": "Speicher und Aufbewahrung",

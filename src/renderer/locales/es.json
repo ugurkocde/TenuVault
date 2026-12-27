@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "serviceIncomplete": "Historial del servicio incompleto. Compruebe la clave de recuperación y vuelva a copiar.",
     "recoverExplain": "¿Enviar las entradas pendientes al almacenamiento actual? Cada entrada trasladada indica la cuenta original.",
     "recoverService": "Recuperar entradas pendientes",
     "storageRetention": "Almacenamiento y retención",

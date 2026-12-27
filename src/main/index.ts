@@ -2857,16 +2857,18 @@ async function bootstrap(): Promise<void> {
       if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
       const source = join(process.env.ProgramData, "TenuVaultBackup-" + id, "Backups")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "question", title: "Copy service history",
-        message: `Copy encrypted service backups for ${id} to this profile?`,
+        message: `Copy encrypted service backups and audit entries for ${id} to this profile?`,
         detail: "Import the service recovery key first. Existing backups will be kept. No changes will be made to Microsoft Intune.",
         buttons: ["Cancel", "Copy and verify"], defaultId: 0, cancelId: 0 })
       if (choice.response !== 1) return current
       assertLocalFolderIdle(false)
       importingArchive = true
       try {
+        appStore.set("audit.serviceIncomplete." + id, "1")
         const { copied, skipped } = await copyVerifiedBackups(source, localFolder(), backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
+        if (!skipped) appStore.delete("audit.serviceIncomplete." + id)
         await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
           message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
           detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })

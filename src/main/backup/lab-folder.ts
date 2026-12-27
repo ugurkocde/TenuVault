@@ -64,6 +64,7 @@ export async function copyVerifiedBackups(source: string, target: string, keys: 
     if (!entry.isDirectory() || !/^tvlocal-[a-f0-9-]+$/i.test(entry.name)) continue
     const account = entry.name
     if (accountFilter && account !== accountFilter) continue
+    if (accountFilter) skipped += await copyServiceAudit(reader, writer, account)
     const verifiedLarge = new Set<string>()
     for (const container of [LARGE_BACKUP_CONTAINER, BACKUP_CONTAINER]) {
       if (!await reader.containerExists(account, container)) continue
@@ -122,4 +123,44 @@ export async function copyVerifiedBackups(source: string, target: string, keys: 
     }
   }
   return { copied, skipped }
+}
+
+
+// Service history is a snapshot. Each operator can repeat the import independently.
+async function copyServiceAudit(reader: LocalBlobStore, writer: LocalBlobStore, account: string) {
+  const container = "audit-logs"
+  if (!await reader.containerExists(account, container)) return 0
+  const tenant = account.slice("tvlocal-".length)
+  const files = await reader.list(account, container)
+  const damage = await reader.damage(account, container)
+  let skipped = damage.unattributed + damage.unavailable.size
+  await writer.createContainer(account, container)
+  const existing = new Set((await writer.list(account, container)).map(file => file.name))
+  const copy = async (name: string, source: Awaited<ReturnType<LocalBlobStore["get"]>>) => {
+    if (!existing.has(name)) {
+      await writer.put(account, container, name, source.data, source.blob.contentType, true, source.blob.metadata)
+      existing.add(name)
+    }
+    if (!(await writer.get(account, container, name)).data.equals(source.data)) throw new Error("Conflicting service audit history")
+  }
+  for (const file of files) {
+    if (file.name.startsWith("job-details/")) continue
+    try {
+      const root = await reader.get(account, container, file.name)
+      const { entries } = JSON.parse(root.data.toString())
+      if (!Array.isArray(entries) || !entries.length || entries.some(entry => entry?.user?.tenantId !== tenant)) throw new Error("Unexpected service tenant")
+      for (const entry of entries) {
+        const pages = entry.job?.detailPages ?? 0
+        if (!Number.isSafeInteger(pages) || pages < 0 || pages > files.length) throw new Error("Missing audit details")
+        for (let index = 0; index < pages; index++) {
+          const path = `job-details/${entry.timestamp.slice(0, 10)}/${entry.id}/${index}.json`
+          const page = await reader.get(account, container, path)
+          if (JSON.parse(page.data.toString()).tenantId !== tenant) throw new Error("Unexpected page tenant")
+          await copy(path, page)
+        }
+      }
+      await copy(file.name, root)
+    } catch { skipped++ }
+  }
+  return skipped
 }

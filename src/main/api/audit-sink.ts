@@ -414,6 +414,10 @@ export class AuditSink {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId === tenant.toLowerCase() && entry.job?.producer === producer)
   }
 
+  serviceIncomplete(tenant: string) {
+    return !!this.options.store?.get('audit.serviceIncomplete.' + tenant)
+  }
+
   pendingForTenant(tenant: string): number {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId?.toLowerCase() === tenant.toLowerCase())
   }

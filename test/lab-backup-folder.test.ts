@@ -109,3 +109,21 @@ it("limits shared history to the selected account and keeps the encrypted source
   expect(await copy.containerExists(other, BACKUP_CONTAINER)).toBe(false)
   expect((await store.get(account, BACKUP_CONTAINER, name)).blob.etag).toBe(original.blob.etag)
 })
+
+it("copies service audit pages and roots once per operator without replacing conflicts or leaking tenants", async () => {
+  const { stable, lab, guard, store } = await setup()
+  const tenantId = account.slice(8)
+  const container = "audit-logs"
+  await store.createContainer(account, container)
+  const put = (name: string, value: unknown) => store.put(account, container, name, Buffer.from(JSON.stringify(value)), "application/json")
+  await put("job-details/2026-01-01/id/0.json", { tenantId, items: [] })
+  await put("audit-event-id.json", { entries: [{ user: { tenantId }, id: "id", timestamp: "2026-01-01", job: { detailPages: 1 } }] })
+  for (const target of [lab, lab + "2"]) {
+    const operator = new LocalBlobStore(target, keys)
+    for (let i = 0; i < 2; i++) await copyVerifiedBackups(stable, target, keys, guard, account)
+    expect(await operator.list(account, container)).toHaveLength(2)
+  }
+  await put("foreign.json", { entries: [{ user: { tenantId: "foreign" } }] })
+  expect((await copyVerifiedBackups(stable, lab, keys, guard, account)).skipped).toBeGreaterThan(0)
+  expect(await new LocalBlobStore(lab, keys).list(account, container)).toHaveLength(2)
+})
