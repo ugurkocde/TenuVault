@@ -417,16 +417,16 @@
     },
     {
       "id": "FV-45",
-      "title": "Validate OpenIntuneBaseline policies",
+      "title": "Validate a baseline policy",
       "docsFile": "src/content/docs/baselines/quick-start.md",
       "docsSection": "policy-validation",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/67d3ad347a3df7fe/fv-45-oib-validation.vtt",
-      "transcriptMarkdown": "# Validate OpenIntuneBaseline policies\n\n**00:00:04.000** In Policy Validation, choose the platforms to validate. Here, Windows.\n\n**00:00:12.833** Validate all compares each matched policy setting by setting. It only reads the tenant.\n\n**00:00:23.833** Accepted shows differences an admin chose to keep, with the reason. They count as matching.\n\n**00:00:32.667** Drift lists value mismatches and settings missing in the tenant, with the OIB and tenant values.\n\n**00:00:41.967** Accept a difference you intend to keep and add a reason. This does not change Intune.\n\n**00:00:53.833** Fix drift opens a review of the remaining differences. Nothing is applied until you confirm.\n",
-      "videoSha256": "67d3ad347a3df7feca1467cb7fe09e3a7e32140c8366ddcb77d770e8658f4e24",
-      "publishedAt": "2026-12-14T11:24:06.101Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/2c48039ac50a2206/fv-45-oib-validation.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/2c48039ac50a2206/fv-45-oib-validation-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-45-oib-validation/2c48039ac50a2206/fv-45-oib-validation.vtt",
+      "transcriptMarkdown": "# Validate a baseline policy\n\n**00:00:02.400** Select Windows in Policy validation.\n\n**00:00:05.867** Continue to the deployed policies.\n\n**00:00:09.200** Validate all four policies.\n\n**00:00:12.367** BitLocker matches 9 of 12 settings.\n\n**00:00:15.767** Filter for drift.\n\n**00:00:18.933** Open the BitLocker details.\n\n**00:00:22.100** Find the startup authentication setting.\n\n**00:00:25.833** The baseline also requires a startup PIN.\n\n**00:00:29.633** Accept only an intentional difference.\n\n**00:00:33.233** Record the reason for this exception.\n\n**00:00:36.767** Confirm the exception.\n\n**00:00:39.933** The setting now shows as Accepted.\n\n**00:00:43.267** The match count rises to 10 of 12.\n",
+      "videoSha256": "2c48039ac50a22069c90ca6a5de334ced70d462db55c14ca55bc80966a70f797",
+      "publishedAt": "2026-12-27T22:10:45.268Z"
     },
     {
       "id": "FV-46",
