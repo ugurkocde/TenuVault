@@ -806,6 +806,19 @@
       "transcriptMarkdown": "# Verify deployment policies\n\n**00:00:02.400** After a restart, open Settings.\n\n**00:00:05.567** Select Updates.\n\n**00:00:08.733** Check who manages updates.\n\n**00:00:11.700** Automatic updates should be locked off.\n\n**00:00:15.367** Open About to check diagnostics.\n\n**00:00:18.567** Check that sharing is locked off.\n\n**00:00:21.833** Look for the policy message.\n\n**00:00:24.800** Open More in the sidebar.\n\n**00:00:27.967** Select Local MCP.\n\n**00:00:31.100** Confirm Local MCP is disabled by policy.\n",
       "videoSha256": "05de8b92f6888555d0e08a4b9ea153def4d7f3c4ea1efd19dcdd1d903c627fd4",
       "publishedAt": "2026-12-27T22:18:24.360Z"
+    },
+    {
+      "id": "FV-77",
+      "title": "Check the sign-in for scheduled backups",
+      "docsFile": "src/content/docs/security/conditional-access.md",
+      "docsSection": "ways-to-keep-scheduled-backups-running",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-77-conditional-access/f2d1e4884db0b6eb/fv-77-conditional-access.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-77-conditional-access/f2d1e4884db0b6eb/fv-77-conditional-access-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-77-conditional-access/f2d1e4884db0b6eb/fv-77-conditional-access.vtt",
+      "transcriptMarkdown": "# Check the sign-in for scheduled backups\n\n**00:00:02.400** Open Schedule in Backup & Restore.\n\n**00:00:05.733** Check where the backup runs.\n\n**00:00:08.700** Find the overnight sign-in guidance.\n\n**00:00:12.167** Check which identity runs the schedule.\n\n**00:00:15.833** Your session can expire overnight.\n\n**00:00:19.167** Open Background backups in Settings.\n\n**00:00:22.633** Find the optional read-only Backup Reader.\n\n**00:00:26.500** Start setup with your Entra admin.\n",
+      "videoSha256": "f2d1e4884db0b6eb3acb9dbcad175065c3eb3899a04bea1d10c1a72275c5aba3",
+      "publishedAt": "2026-12-27T22:19:41.745Z"
     }
   ]
 }
