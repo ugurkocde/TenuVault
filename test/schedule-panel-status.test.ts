@@ -5,19 +5,12 @@ import { describe, expect, it, vi } from "vitest"
 import { BackupSchedulePanel } from "../src/renderer/components/BackupSchedulePanel"
 import type { BackupSchedule } from "../src/shared/ipc"
 
-const state = vi.hoisted(() => ({ warm: false, schedules: [] as BackupSchedule[] }))
+const state = vi.hoisted(() => ({ schedules: [] as BackupSchedule[] }))
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { hostedSettings: {} } }))
-vi.mock("@desktop/components/SharedSetupNotice", async original => ({
-  ...await original<typeof import("../src/renderer/components/SharedSetupNotice")>(),
-  useHostedSetup: () => state.warm ? {
-    enabled: true, sharing: true, scheduleUsesValidatedStorage: true,
-    needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
-  } : undefined,
-}))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: {} }))
 vi.mock("@desktop/lib/schedules", async (original) => ({
   ...await original<typeof import("../src/renderer/lib/schedules")>(),
   useSchedules: () => ({ schedules: state.schedules, error: null, loading: false, reload: () => undefined }),
@@ -35,15 +28,23 @@ function lastAttempt(status: BackupSchedule["lastStatus"]): string {
 }
 
 describe("schedule panel last attempt", () => {
-  it("shows upcoming runs during a warm access timeout and keeps editing gated", () => {
+  it.each([false, true])("shows the sync removal notice only while disabled (enabled=%s)", enabled => {
+    state.schedules = [{ ...schedule, enabled, pausedAfterSyncRemoval: true, nextRunAt: enabled ? schedule.nextRunAt : null }]
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+    expect(markup.includes("Paused after settings sync was removed. Turn it on under Schedule")).toBe(!enabled)
+  })
+
+  it("hides upcoming runs when the scheduler has no next run", () => {
+    state.schedules = [{ ...schedule, nextRunAt: null }]
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+    expect(markup).not.toContain("Upcoming backups on this computer")
+    expect(markup).not.toContain("Next runs")
+  })
+
+  it("shows upcoming runs for an active schedule", () => {
     state.schedules = [schedule]
-    state.warm = true
-    try {
-      const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
-      expect(markup).toContain("Upcoming backups on this computer")
-      expect(markup).toContain("Confirm Azure access before editing")
-      expect(markup).not.toContain("paused in this profile")
-    } finally { state.warm = false }
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+    expect(markup).toContain("Upcoming backups on this computer")
   })
 
   it.each([

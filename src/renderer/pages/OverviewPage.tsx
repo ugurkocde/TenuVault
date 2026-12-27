@@ -1,6 +1,5 @@
 import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { trialName } from "../../shared/trial-notices"
-import { useHostedSetup } from "../components/SharedSetupNotice"
 import { ServiceBackupNotice } from "../components/ServiceBackupNotice"
 import { useEffect, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
@@ -20,14 +19,6 @@ import { formatDate, planName, tenantPlanName, tenantLicense, tenantPlan, useLic
 import { localTenantIds, useBackupSettings, useLocalInventoryProblems } from "../lib/local-inventory"
 import { describeSchedule, formatWhen, useSchedules } from "../lib/schedules"
 import { toast } from "../lib/toast"
-
-function RetentionNotice({ tenantId }: { tenantId: string }) {
-  const review = useHostedSetup(tenantId)?.retentionReview
-  if (!review) return null
-  return <p role="status" className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-    <UiText id="overview.aShorterRetentionPeriodIs" components={{ a: <Link className="font-medium underline underline-offset-2" to={`/portal/settings?section=transfer&tenant=${tenantId}#hosted-settings`} /> }} />
-  </p>
-}
 
 /** All connected tenants at a glance: sign-in, license, storage, schedule and last backup. */
 export default function OverviewPage() {
@@ -69,9 +60,9 @@ export default function OverviewPage() {
   // A failed read leaves its count unknown, never zero.
   const signedInCount = accountsError ? null : tenantIds.filter((id) => accounts.some((a) => a.tenantId === id)).length
   const licensedCount = tenantIds.filter((id) => tenantPlan(tenantLicense(status, id))).length
-  const runningCount = tenantIds.filter(id => schedules.some(s => s.tenantId === id && s.enabled && !s.pausedReason && !s.lastSkipped)).length
+  const runningCount = tenantIds.filter(id => schedules.some(s => s.tenantId === id && s.enabled && !s.pausedReason)).length
   const paused = tenants.filter(tenant => schedules.some(s => s.tenantId === tenant.credentials?.tenantId?.toLowerCase() &&
-    (s.lastSkipped || (s.enabled && s.pausedReason))))
+    (s.enabled ? s.pausedReason : s.pausedAfterSyncRemoval)))
   const openSchedule = (tenant: Tenant) => open(tenant, "/portal/backup?tab=schedule")
 
   return (
@@ -142,7 +133,8 @@ export default function OverviewPage() {
           const tenantId = tenant.credentials?.tenantId?.toLowerCase() ?? ""
           const account = accounts.find((a) => a.tenantId === tenantId)
           const schedule = schedules.find((s) => s.tenantId === tenantId)
-          const pauseReason = schedule?.lastSkipped?.reason ?? (schedule?.enabled && schedule.pausedReason)
+          const pauseReason = schedule?.enabled ? uiKnown(schedule.pausedReason)
+            : schedule?.pausedAfterSyncRemoval ? ui("common.pausedAfterSyncRemoval") : null
           const failed = schedule?.lastStatus === "Failed"
           const license = tenantLicense(status, tenantId)
           return (
@@ -157,7 +149,6 @@ export default function OverviewPage() {
                   <RoundIconButton icon={ArrowUpRight} label={ui("overview.openTheDashboardOfTenant", { tenantName: tenant.name })} onClick={() => open(tenant)} />
                 </div>
               </div>
-              <RetentionNotice tenantId={tenantId} />
               <ServiceBackupNotice tenantId={tenantId} />
               <dl className="mt-6 grid flex-1 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
                 <Fact label={ui("overview.account")}>
@@ -212,7 +203,7 @@ export default function OverviewPage() {
                     <CalendarClock className="h-4 w-4 shrink-0 text-gray-400" />
                     <span className="min-w-0">
                       {schedulesError ? ui("common.couldNotBeLoaded") : pauseReason ? (
-                        <button type="button" className="break-words text-left text-amber-700 hover:underline" onClick={() => openSchedule(tenant)}>{uiKnown(pauseReason)}</button>
+                        <button type="button" className="break-words text-left text-amber-700 hover:underline" onClick={() => openSchedule(tenant)}>{pauseReason}</button>
                       ) : schedule?.enabled ? (
                         <>
                           <span className="block break-words">{describeSchedule(schedule)}</span>

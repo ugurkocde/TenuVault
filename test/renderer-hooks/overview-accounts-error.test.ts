@@ -117,11 +117,11 @@ describe("Overview tenant license labels", () => {
 
 })
 
-it.each(["coverage", "skipped"])("links a %s pause to the affected tenant and counts only running schedules", async kind => {
-  const reason = kind === "coverage" ? "Paused: Azure storage needs Pro" : "Paused: another computer runs this tenant's schedule"
+it("links a coverage pause to the affected tenant and counts only running schedules", async () => {
+  const reason = "Paused: Azure storage needs Pro"
   state.schedules = [
     { tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00", nextRunAt: "2026-12-19T02:00:00Z" },
-    { tenantId: "second", enabled: true, ...(kind === "coverage" ? { pausedReason: reason } : { lastSkipped: { reason } }) },
+    { tenantId: "second", enabled: true, pausedReason: reason },
   ]
   state.accounts.mockResolvedValue([])
   const root = createRoot(document.body.appendChild(document.createElement("div")))

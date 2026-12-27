@@ -226,17 +226,11 @@ export class PdfBrandingStore {
     }
   }
 
-  prepare(value: unknown): PdfBranding {
+  /** Checks the branding and stores it with the logo re-encoded; throws BrandingError for anything that cannot be saved. */
+  set(value: unknown): PdfBranding {
     const checked = validateBranding(value)
     const image = checked.logo && canonicalLogo(checked.logo, this.decodeLogo)
-    return { ...checked, ...(image && { logo: image }) }
-  }
-
-  set(value: unknown): PdfBranding {
-    return this.savePrepared(this.prepare(value))
-  }
-
-  savePrepared(branding: PdfBranding): PdfBranding {
+    const branding: PdfBranding = { ...checked, ...(image && { logo: image }) }
     this.store.set(PDF_BRANDING_KEY, JSON.stringify(branding))
     return branding
   }
@@ -280,15 +274,6 @@ export class PdfBrandingPolicy {
   set(value: unknown): PdfBranding {
     if (!this.available()) throw new PlanRequired("pdfBranding")
     return this.branding.set(value)
-  }
-
-  prepare(value: unknown): PdfBranding {
-    return this.branding.prepare(value)
-  }
-
-  savePrepared(branding: PdfBranding): PdfBranding {
-    if (!this.available()) throw new PlanRequired("pdfBranding")
-    return this.branding.savePrepared(branding)
   }
 
   /** Back to the TenuVault design; always allowed, also after a plan ended. */

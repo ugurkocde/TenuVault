@@ -1,6 +1,5 @@
 import type { RetentionPolicy } from "./backup-retention"
 import type { Language, LanguagePreference } from "./localize"
-import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
 import type { AppSignInState, ReaderCredentialChoice, ReaderCredentialKind, WindowsCertificate, WindowsCertificateStore } from "./app-sign-in"
@@ -329,9 +328,8 @@ export interface BackupSchedule extends ScheduleInput {
   azurePauseNotified?: boolean
   choicePauseNotified?: boolean
   signInMethodPauseNotified?: boolean
+  pausedAfterSyncRemoval?: boolean
   pausedReason?: string
-  /** Latest gate refusal, separate from the attempt budget so a later check can recover. */
-  lastSkipped?: { slot: string; reason: string; retryAt?: string; retryDelayMs?: number }
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string
   /** The last successful automatic backup. */
@@ -354,8 +352,6 @@ export interface BackupRefusal {
   tenantName: string
   /** Started by the tenant's schedule, or by "Back up all tenants now" in the tray. */
   trigger: "scheduled" | "tray"
-  /** The due slot when a schedule check refused the backup. */
-  slot?: string
   reason: string
 }
 
@@ -923,7 +919,6 @@ export interface TenuVaultBridge {
     clear: () => Promise<PdfBrandingState>
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
-  hostedSettings: HostedSettingsBridge
   settingsTransfer: {
     joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */
