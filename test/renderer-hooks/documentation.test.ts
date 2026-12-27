@@ -117,6 +117,19 @@ it("cancels the job on tenant switch and releases a late reply without reusing t
   expect(button("Preview").disabled).toBe(true)
 })
 
+it("shows incomplete discovery separately from the saved report and clears it after retry", async () => {
+  const last = { at: "2026-02-01", outcome: "saved", message: "report.pdf" }
+  const warning = "Some backup history could not be read. Check access and retention before retrying."
+  api.schedule.mockResolvedValue({ ...rule, enabled: true, last, warnings: [warning] })
+  api.retry.mockResolvedValue({ ...rule, enabled: true, last })
+  await show("pro")
+  expect(host.textContent).toMatch(/saved · report.pdf/i)
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(warning)
+  await click(button("Retry"))
+  expect(host.textContent).not.toContain(warning)
+  expect(host.textContent).toContain("report.pdf")
+})
+
 it("offers retry and disable when the saved schedule cannot be loaded", async () => {
   api.schedule.mockRejectedValue(new Error("Unreadable schedule"))
   await show("pro")

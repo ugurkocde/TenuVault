@@ -5,6 +5,7 @@ import { isBackupName, isFailedItemBackup } from "../../shared/intune/backup-nam
 import { auditHistory, intuneHistory } from "./evidence-audit"
 import { Chapter, Period, capacity, check, governance, iso, nativeHistory, sha, time, type EvidenceInput } from "./evidence-history"
 import { compareDocuments } from "./compare"
+import { canPrintTenantName } from "./render-pdf"
 
 type Evidence = { document: TenantDocument; files: Record<string, string> }
 const limit = 32 * 1024 * 1024
@@ -16,6 +17,7 @@ async function snapshots(p: Period, eligible: DocumentSource[]) {
     "Snapshots show documented fields at capture only. Changes reversed between captures and redacted values may be invisible.",
   )
   const cache = new Map<string, TenantDocument>()
+  const excludedBoundaries: Array<{ position: string; backupId: string; capturedAt: string }> = []
   async function boundary(at: number, inclusive: boolean) {
     // Listing timestamps can precede completion. Never move a later completion
     // backwards across a period boundary because of the folder name.
@@ -27,12 +29,21 @@ async function snapshots(p: Period, eligible: DocumentSource[]) {
         capacity(cache.size < 6)
         doc = await p.input.read(source.id)
         p.owner(doc.tenantId)
-        check(doc.backupId === source.id && !doc.unverified)
+        check(doc.backupId === source.id)
         cache.set(source.id, doc)
       }
       const captured = time(doc.capturedAt)
       if (captured > at || (!inclusive && captured === at)) continue
       const position = inclusive ? "start" : "end"
+      if (doc.unverified) {
+        // Never substitute a different snapshot or compare an unverified one.
+        // Other chapters have their own provenance and can still be exported.
+        excludedBoundaries.push({ position, backupId: source.id, capturedAt: iso(captured) })
+        configuration.warnings.add(inclusive
+          ? "The start backup could not be verified and was excluded from the comparison."
+          : "The end backup could not be verified and was excluded from the comparison.")
+        return
+      }
       if (captured < p.start) configuration.warnings.add("A pre-period backup provides context only.")
       if (doc.warnings.length || doc.sections.some((s) => s.status !== "complete"))
         configuration.warnings.add("A boundary backup has incomplete coverage.")
@@ -75,7 +86,7 @@ async function snapshots(p: Period, eligible: DocumentSource[]) {
       }
     }
   }
-  return { configuration, comparison, last }
+  return { configuration, comparison, excludedBoundaries, last }
 }
 
 export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
@@ -109,7 +120,7 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
             : "unknown",
       })
   }
-  const { configuration, comparison, last } = await snapshots(p, eligible)
+  const { configuration, comparison, excludedBoundaries, last } = await snapshots(p, eligible)
   const { trail, coverage } = await auditHistory(p)
   const { intune, windows } = await intuneHistory(p, eligible)
   storage.signal.throwIfAborted()
@@ -121,9 +132,10 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   if (runs.rows.some((row) => row.outcome === "completedwithwarnings"))
     runs.warnings.add("Some backups completed with warnings.")
   const version = input.deps.appVersion?.() ?? last?.version ?? "unknown"
+  const printName = canPrintTenantName(storage.tenantName)
   const document: TenantDocument = {
     tenantId: p.tenant,
-    tenantName: storage.tenantName,
+    tenantName: printName ? storage.tenantName : "Tenant name in coverage.json",
     version,
     generatedAt,
     backupId: last?.backupId ?? "No boundary backup",
@@ -135,6 +147,8 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   }
   if (p.end < p.requestedEnd)
     document.warnings.push(`Evidence includes activity only through the preview time of ${generatedAt}.`)
+  if (!printName)
+    document.warnings.push("The PDF cannot display the tenant name. The exact name is in coverage.json.")
   const files: Record<string, string> = {}
   let total = 0
   function save(name: string, value: object) {
@@ -205,6 +219,8 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   })
   save("comparison", { boundaries: configuration.rows, comparison })
   save("coverage", {
+    tenantName: storage.tenantName,
+    excludedBoundaries,
     start: request.start,
     end: request.end,
     endExclusive: iso(p.requestedEnd),

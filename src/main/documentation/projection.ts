@@ -87,9 +87,9 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       visit(value[i], i)
     }
   }
-  function field(label: string, value: string) {
+  function field(label: string, value: string, setting?: DocumentItem["fields"][number]["setting"]) {
     if (item.fields.length >= LIMIT) return warn(truncated)
-    item.fields.push({ label, value })
+    item.fields.push(setting ? { label, value, setting } : { label, value })
   }
   function assign(value: string) {
     if (item.assignments.length >= LIMIT) return warn(truncated)
@@ -208,6 +208,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       if (Array.isArray(value)) each(value, show)
       else show(value)
     }
+    container(source, "id displayName description createdDateTime modifiedDateTime deletedDateTime templateId state conditions grantControls sessionControls")
     const conditions = container(source.conditions, "users applications clientApplications locations platforms devices authenticationFlows clientAppTypes signInRiskLevels userRiskLevels servicePrincipalRiskLevels insiderRiskLevels agentIdRiskLevels")
     const grant = container(source.grantControls, "operator builtInControls termsOfUse customAuthenticationFactors authenticationStrength")
     const controls = {
@@ -301,7 +302,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     }
   }
 
-  function setting(raw: unknown, path: string, depth: number) {
+  function setting(raw: unknown, path: string, depth: number, parent?: number) {
     if (depth > 10) return warn(truncated)
     const wrapper = object(raw)
     const instance = object(wrapper?.settingInstance) ?? wrapper
@@ -309,34 +310,37 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (!instance || !definition) return warn(incomplete)
     const settings = catalog?.catalog.settings
     const known = settings && Object.hasOwn(settings, definition) ? settings[definition] : undefined
+    const identity = { definitionId: definition, parent }
+    const emit = (title: string, value: string) => field(title, value, identity)
     const label = path + " " + (text(known?.n) || definition)
     const sensitive = (entry?: Item) => entry?.isEncrypted === true || /secret|credential|encrypted|certificate|scriptcontent/i.test(idType(entry))
-    if (isSecretKey(definition) || /passcode|pinvalue|privatekey|preshared|certificate|scriptcontent/i.test(definition) || sensitive(instance) || sensitive(wrapper)) return field(label, hidden)
+    if (isSecretKey(definition) || /passcode|pinvalue|privatekey|preshared|certificate|scriptcontent/i.test(definition) || sensitive(instance) || sensitive(wrapper)) return emit(label, hidden)
     const kind = ["choiceSettingValue", "simpleSettingValue", "choiceSettingCollectionValue", "simpleSettingCollectionValue", "groupSettingCollectionValue", "groupSettingValue"].find(k => Object.hasOwn(instance, k))
     if (!kind) {
       warn(incomplete)
-      return field(label, "Unsupported setting")
+      return emit(label, "Unsupported setting")
     }
     function visit(entry: unknown, at: number) {
       const value = object(entry)
       const current = Array.isArray(rawValue) ? `${path}[${at + 1}]` : path
       const title = current + label.slice(path.length)
-      if (sensitive(value)) return field(title, hidden)
-      if (entry === null) return field(title, "Unset")
+      if (sensitive(value)) return emit(title, hidden)
+      if (entry === null) return emit(title, "Unset")
       if (!value) return warn(incomplete)
       const v = value.value
-      if (typeof v === "string" && /^\*{3,}$/.test(v)) return field(title, "Masked")
+      if (typeof v === "string" && /^\*{3,}$/.test(v)) return emit(title, "Masked")
       if (v === undefined && !kind?.startsWith("group")) warn(incomplete)
       if (kind?.startsWith("group") && !Array.isArray(value.children)) warn(incomplete)
       const option = kind?.startsWith("choice") && typeof v === "string" && known?.o && Object.hasOwn(known.o, v) ? text(known.o[v]) : ""
       const numericChoice = kind?.startsWith("choice") && typeof v === "string" && v.startsWith(definition + "_") && /^(?:\d{1,8}|true|false)$/i.test(v.slice(definition.length + 1))
       const shown = scalar(v) || option || (numericChoice ? String(v).slice(definition.length + 1) : "")
-      field(title, shown || (kind?.startsWith("group") ? "Group" : hidden))
-      if (value.children != null) each(value.children, (child, i) => setting(child, current + "." + (i + 1), depth + 1))
+      const index = item.fields.length
+      emit(title, shown || (kind?.startsWith("group") ? "Group" : hidden))
+      if (value.children != null) each(value.children, (child, i) => setting(child, current + "." + (i + 1), depth + 1, index))
     }
     const rawValue = instance[kind]
     if (Array.isArray(rawValue)) {
-      if (!rawValue.length) field(label, "Empty collection")
+      if (!rawValue.length) emit(label, "Empty collection")
       each(rawValue, visit)
     } else visit(rawValue, 0)
   }
@@ -358,12 +362,13 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     // Count only top-level properties. Never expose the names of omitted keys.
     const shown = new Set(["id", "name", "displayName", ...paths.map(path => path.split(".")[0])])
     if (item.assignments.length) shown.add("assignments")
-    if (folder === "ConfigurationPolicies" || folder === "ComplianceSettingsPolicies") shown.add("settings")
+    const catalogPolicy = folder === "ConfigurationPolicies" || folder === "ComplianceSettingsPolicies"
+    if (catalogPolicy) shown.add("settings")
     if (folder === "Groups") shown.add("groupTypes")
     if (folder === "AuthenticationMethodsPolicy") shown.add("authenticationMethodConfigurations")
     const omitted = Object.keys(source).filter(k => !k.includes("@odata.") && !shown.has(k)).length
     if (omitted) field("Top-level properties omitted", String(omitted))
-    else if (!item.fields.length) field("Coverage", "Inventory only")
+    else if (!item.fields.length && !catalogPolicy) field("Coverage", "Inventory only")
   }
   return item
 }

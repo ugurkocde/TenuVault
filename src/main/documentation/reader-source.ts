@@ -18,6 +18,7 @@ import { isGraphId } from "../../shared/security"
 
 export class SourceError extends DocumentationError {}
 export class AccessError extends SourceError {}
+export class UnavailableFile extends SourceError {}
 export interface Reference { path: string; expected?: ManifestEntry; sha256?: string }
 
 function check(valid: unknown): asserts valid {
@@ -28,6 +29,7 @@ export async function readBytes(storage: DocumentStorage, path: string, limit = 
   storage.signal.throwIfAborted()
   const response = await storage.read(path)
   if (response.status === 401 || response.status === 403) throw new AccessError("Access to backup storage was denied.")
+  if (response.status === 404 || response.status >= 500) throw new UnavailableFile("The backup inventory is invalid or incomplete.")
   check(response.ok)
   const bytes = await readBytesCapped(response, limit)
   storage.signal.throwIfAborted()

@@ -7,7 +7,7 @@ import { BACKUP_WARNINGS_NOTE } from "../../shared/intune/drill"
 import type { FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
 import { operationAudit } from "../api/operation-audit"
-import { digestOf, inspectFolder, matchingReport, outsideBackups, publishDocument, removeGenerated, type Destination } from "./files"
+import { digestOf, inspectFolder, matchingReport, outsideBackups, probePublication, publishDocument, removeGenerated, type Destination } from "./files"
 import { documentPartial } from "./compare"
 import { renderDocument } from "./render"
 import { sourceHistory } from "./storage"
@@ -18,6 +18,7 @@ const ruleSchema = z.strictObject({
   keep: z.int().min(0).max(365), cadence: z.enum(["each", "weekly", "monthly"]),
 })
 const empty: DocumentSchedule = { enabled: false, format: "pdf", keep: 12, cadence: "each" }
+const historyGap = "Some backup history could not be read. Check access and retention before retrying."
 interface Saved {
   version: 1
   revision: string
@@ -25,6 +26,8 @@ interface Saved {
   directory: Destination
   account: string
   since: string
+  pruneFailed?: boolean
+  historyIncomplete?: boolean
   last?: DocumentSchedule["last"]
   files: { name: string; digest: string }[]
   done: string[]
@@ -76,7 +79,11 @@ export class DocumentationScheduler {
     const tenant = tenantSchema.parse(id)
     if (!this.io.deps.tenant(tenant)) throw new DocumentationError("Choose a connected tenant.")
     const saved = this.state(tenant)
-    return saved ? { ...saved.rule, destination: saved.directory.path, last: saved.last } : { ...empty }
+    if (!saved) return { ...empty }
+    const warnings: string[] = []
+    if (saved.historyIncomplete && saved.last?.message !== historyGap) warnings.push(historyGap)
+    if (saved.pruneFailed) warnings.push("A previous report could not be removed. Check the destination.")
+    return { ...saved.rule, destination: saved.directory.path, last: saved.last, warnings }
   }
 
   async configure(id: string, input: DocumentRule): Promise<DocumentSchedule> {
@@ -93,6 +100,7 @@ export class DocumentationScheduler {
     if (!path) return this.status(tenant)
     const directory = await inspectFolder(path)
     await outsideBackups(directory.path, this.io.backupFolder?.())
+    await probePublication(directory)
     if (account !== await this.io.authorize(tenant) || this.io.store.get(key(tenant)) !== previous) throw new DocumentationError("The documentation schedule changed. Try again.")
     const prior = this.state(tenant)
     const same = prior?.directory.identity === directory.identity && prior.directory.path === directory.path && prior.account === account
@@ -153,7 +161,28 @@ export class DocumentationScheduler {
           delete state.publishing
         }
       }
+      // Each saved ledger includes all outstanding deletions. A restart can
+      // safely replay a deletion if the file disappeared before the next write.
+      delete state.pruneFailed
+      const prune = async () => {
+        while (!state.pruneFailed && state.rule.keep && state.files.length > state.rule.keep) {
+          const entry = state.files[0]!
+          try {
+            await validate()
+            await removeGenerated(state.directory, entry.name, entry.digest)
+          } catch {
+            state.pruneFailed = true
+            if (active()) store.set(key(tenant), JSON.stringify(state))
+            return
+          }
+          if (!active()) return
+          state.files.shift()
+          store.set(key(tenant), JSON.stringify(state))
+        }
+      }
+      await prune()
       const { sources, incomplete } = await sourceHistory(deps, tenant)
+      state.historyIncomplete = incomplete
       if (sources.length > 10_000) {
         note("skipped", "Too many retained backups. Review the tenant's retention settings.")
         return
@@ -179,8 +208,8 @@ export class DocumentationScheduler {
         for (const id of warned) if (!available.has(id)) warned.delete(id)
       }
       state.warned = [...warned]
-      const historyGap = "Some backup history could not be read. Check access and retention before retrying."
-      if (missing) setLast("skipped", historyGap)
+      if (missing && state.last?.outcome !== "saved") setLast("skipped", historyGap)
+      if (missing) state.historyIncomplete = true
       store.set(key(tenant), JSON.stringify(state))
       let newWarning = false
       let attempts = 0
@@ -229,7 +258,6 @@ export class DocumentationScheduler {
           state.failed = state.failed.filter(f => f.bucket !== bucket)
           state.skipped = state.skipped.filter(id => id !== row.id)
           if (state.rule.keep) state.files.push({ name, digest })
-          const prune = state.files.splice(0, Math.max(0, state.files.length - state.rule.keep))
           // Limit the retained cursor without treating an incomplete scan as a watermark.
           if (state.done.length > 4096 && !incomplete && !state.failed.length && !missing) {
             state.done = state.done.slice(-2048)
@@ -237,15 +265,7 @@ export class DocumentationScheduler {
           }
           note("saved", name)
           record("succeeded")
-          for (const entry of prune) {
-            try {
-              await validate()
-              await removeGenerated(state.directory, entry.name, entry.digest)
-            } catch {
-              note("failed", "A previous report could not be removed. Check the destination.")
-              break
-            }
-          }
+          await prune()
         } catch {
           delete state.publishing
           record("failed")
@@ -255,9 +275,7 @@ export class DocumentationScheduler {
           note("failed", "A report could not be saved. Check the backup, destination, file format and plan, then retry.")
         }
       }
-      if (incomplete || missing) {
-        note("skipped", historyGap)
-      } else if (state.failed.length) note("failed", "Some reports were not saved. Check the source and destination, then retry.")
+      if (state.failed.length) note("failed", "Some reports were not saved. Check the source and destination, then retry.")
       else if (newWarning && active()) store.set(key(tenant), JSON.stringify(state))
     } catch { note("failed", "Documentation is paused. Check this tenant's plan and storage connection.") }
   }

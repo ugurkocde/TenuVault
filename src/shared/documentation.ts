@@ -3,7 +3,12 @@ export type DocumentFormat = "pdf" | "docx"
 export interface DocumentItem {
   id: string
   name: string
-  fields: Array<{ label: string; value: string }>
+  fields: Array<{
+    label: string
+    value: string
+    /** Within this item, parent indexes reconstruct the definition path and group instances. */
+    setting?: { definitionId: string; parent?: number }
+  }>
   assignments: string[]
 }
 export interface DocumentSection {
@@ -70,6 +75,7 @@ export interface DocumentRule {
   cadence: "each" | "weekly" | "monthly"
 }
 export interface DocumentSchedule extends DocumentRule {
+  warnings?: string[]
   destination?: string
   last?: { at: string; outcome: "saved" | "failed" | "skipped"; message: string }
 }

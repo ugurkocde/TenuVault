@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "Le même instantané sert de référence pour le début et la fin de la période. Aucune comparaison n'est possible.",
       "theSavedFrameworkHistoryIs": "L'historique enregistré du référentiel est vide.",
       "theSelectedBackupCouldNot": "Impossible de lire ou de vérifier la sauvegarde sélectionnée.",
-      "theSelectedPeriodContainsAn": "La période sélectionnée comporte une sauvegarde non vérifiée en début ou en fin de période.",
       "theSelectedStorageBelongsTo": "Le stockage sélectionné appartient à un autre locataire.",
       "theTenantPlanOrSource": "Le locataire, la formule ou la source a changé. Affichez à nouveau l'aperçu du rapport.",
       "thereIsNotEnoughSpace": "L'espace disponible est insuffisant pour enregistrer ce rapport.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "Impossible de préparer le rapport. Vérifiez la formule du locataire, l'accès au stockage et la destination.",
       "unassignedAuditEventsExcluded": "{{1}} événements d'audit sans affectation exclus.",
       "unsupportedDocumentFormat": "Format de document non pris en charge.",
-      "valueWithheld": "Valeur non divulguée"
+      "valueWithheld": "Valeur non divulguée",
+      "invalidHardLink": "Lien physique non valide",
+      "notPresent": "Absent",
+      "scheduledReportsRequireHardLinks": "Les rapports planifiés nécessitent des liens physiques. Choisissez un autre dossier local qui les prend en charge.",
+      "setting": "Paramètre · ",
+      "tenantNameInCoverageJson": "Nom du locataire dans coverage.json",
+      "theEndBackupCouldNot": "La sauvegarde de fin de période n’a pas pu être vérifiée et a été exclue de la comparaison.",
+      "thePdfCannotDisplayThe": "Le PDF ne peut pas afficher le nom du locataire. Le nom exact figure dans coverage.json.",
+      "theStartBackupCouldNot": "La sauvegarde de début de période n’a pas pu être vérifiée et a été exclue de la comparaison."
     }
   },
   "largeInventory": {

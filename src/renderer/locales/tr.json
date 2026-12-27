@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "Her iki dönem sınırı için de aynı anlık görüntü kullanılıyor. Karşılaştırma yapılamaz.",
       "theSavedFrameworkHistoryIs": "Kayıtlı çerçeve geçmişi boş.",
       "theSelectedBackupCouldNot": "Seçili yedek okunamadı veya doğrulanamadı.",
-      "theSelectedPeriodContainsAn": "Seçili dönemin sınırlarından birinde doğrulanmamış bir yedek var.",
       "theSelectedStorageBelongsTo": "Seçili depolama alanı başka bir kiracıya ait.",
       "theTenantPlanOrSource": "Kiracı, plan veya kaynak değişti. Raporu yeniden önizleyin.",
       "thereIsNotEnoughSpace": "Bu raporu kaydetmek için yeterli alan yok.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "Rapor hazırlanamadı. Kiracının planını, depolama alanına erişimini ve hedefi denetleyin.",
       "unassignedAuditEventsExcluded": "Atanmamış {{1}} denetim olayı dışlandı.",
       "unsupportedDocumentFormat": "Desteklenmeyen belge biçimi.",
-      "valueWithheld": "Değer gizlendi"
+      "valueWithheld": "Değer gizlendi",
+      "invalidHardLink": "Geçersiz sabit bağlantı",
+      "notPresent": "Yok",
+      "scheduledReportsRequireHardLinks": "Zamanlanmış raporlar için sabit bağlantılar gerekir. Sabit bağlantıları destekleyen başka bir yerel klasör seçin.",
+      "setting": "Ayar · ",
+      "tenantNameInCoverageJson": "Kiracı adı coverage.json dosyasında",
+      "theEndBackupCouldNot": "Dönem sonundaki yedek doğrulanamadığı için karşılaştırmadan hariç tutuldu.",
+      "thePdfCannotDisplayThe": "PDF, kiracı adını görüntüleyemiyor. Tam ad coverage.json dosyasında bulunur.",
+      "theStartBackupCouldNot": "Dönem başındaki yedek doğrulanamadığı için karşılaştırmadan hariç tutuldu."
     }
   },
   "largeInventory": {

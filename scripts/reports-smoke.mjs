@@ -62,7 +62,7 @@ async function mount(plan, tenantId) {
         fixture.previews.push({ request, job })
         return {
           handle: "preview-evidence", backupId: "current", capturedAt: backups[0].timestamp,
-          partial: true, warnings: ["Partial period"],
+          partial: true, warnings: ["Partial period", "The PDF cannot display the tenant name. The exact name is in coverage.json."],
           sections: [{ folder: "trail", label: "Audit trail", status: "partial", count: 17, warnings: [],
             observations: { count: 17, first: "2026-11-02T00:00:00Z", latest: "2026-11-03T00:00:00Z", ageHours: 48 } }],
         }
@@ -77,6 +77,11 @@ async function mount(plan, tenantId) {
         fixture.rules.push([id, rule])
         return { ...rule, destination: "/fixture/reports" }
       },
+      retry: async () => ({
+        ...fixture.rules[0][1], destination: "/fixture/reports",
+        last: { at: backups[0].timestamp, outcome: "saved", message: "weekly-report.pdf" },
+        warnings: ["Some backup history could not be read. Check access and retention before retrying."],
+      }),
     },
   }
   document.querySelectorAll('link[rel="stylesheet"]').forEach(link => doc.head.appendChild(link.cloneNode()))
@@ -140,6 +145,8 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
         await click("Choose folder and enable")
         await expect('f.doc.body.innerText.includes("/fixture/reports")', "schedule confirmation missing")
         deepStrictEqual(await run("f.rules"), [[tenantId, { enabled: true, format: "pdf", cadence: "weekly", keep: 7 }]])
+        await click("Retry")
+        await expect('f.doc.body.innerText.includes("weekly-report.pdf") && f.doc.body.innerText.includes("Some backup history could not be read.")', "schedule warning replaced the last save")
       }
     })
     await evaluate("window.__reports?.frame.remove(); delete window.__reports")
@@ -151,6 +158,7 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
     await run('f.change(f.doc.querySelectorAll("input[type=date]")[1], "2026-11-04")')
     await click("Preview")
     await expect('f.doc.body.innerText.includes("Latest observation 48 h")', "evidence dates missing")
+    assert(await run('f.doc.body.innerText.includes("The exact name is in coverage.json.")'), "tenant name disclosure missing")
     deepStrictEqual(await run("f.previews[0].request"), {
       tenantId, start: "2026-11-01", end: "2026-11-04", includeActors: false, frameworks: ["iso-27001", "soc2"],
     })

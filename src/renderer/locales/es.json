@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "Se usa la misma instantánea para ambos extremos del período. No es posible realizar una comparación.",
       "theSavedFrameworkHistoryIs": "El historial guardado del marco está vacío.",
       "theSelectedBackupCouldNot": "No se pudo leer o verificar la copia de seguridad seleccionada.",
-      "theSelectedPeriodContainsAn": "El período seleccionado incluye una copia de seguridad sin verificar en uno de sus extremos.",
       "theSelectedStorageBelongsTo": "El almacenamiento seleccionado pertenece a otro inquilino.",
       "theTenantPlanOrSource": "El inquilino, el plan o el origen han cambiado. Vuelva a abrir la vista previa del informe.",
       "thereIsNotEnoughSpace": "No hay espacio suficiente para guardar este informe.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "No se pudo preparar el informe. Compruebe el plan del inquilino, el acceso al almacenamiento y el destino.",
       "unassignedAuditEventsExcluded": "Se excluyeron {{1}} eventos de auditoría sin asignar.",
       "unsupportedDocumentFormat": "Formato de documento no compatible.",
-      "valueWithheld": "Valor oculto"
+      "valueWithheld": "Valor oculto",
+      "invalidHardLink": "Enlace físico no válido",
+      "notPresent": "Ausente",
+      "scheduledReportsRequireHardLinks": "Los informes programados requieren enlaces físicos. Elija otra carpeta local que admita enlaces físicos.",
+      "setting": "Configuración · ",
+      "tenantNameInCoverageJson": "Nombre del inquilino en coverage.json",
+      "theEndBackupCouldNot": "No se pudo verificar la copia de seguridad del final del período y se excluyó de la comparación.",
+      "thePdfCannotDisplayThe": "El PDF no puede mostrar el nombre del inquilino. El nombre exacto figura en coverage.json.",
+      "theStartBackupCouldNot": "No se pudo verificar la copia de seguridad del inicio del período y se excluyó de la comparación."
     }
   },
   "largeInventory": {

@@ -5,6 +5,24 @@ import { drawRule, PALETTE, setFont } from "../../shared/pdf/kit"
 import { PAGE, useArimoFont } from "../../shared/pdf/layout"
 import { typography, type Report } from "./render-style"
 
+type FontFace = { characterToGlyph(code: number): number }
+
+function printable(face: FontFace, char: string) {
+  return char.length === 1 && !/[\p{Mark}\p{Cf}]/u.test(char) && !!face.characterToGlyph(char.charCodeAt(0))
+}
+
+// The evidence ZIP always needs a PDF. Check its tenant line with the exact
+// embedded face at preview, before deciding how to identify the tenant.
+export function canPrintTenantName(name: string) {
+  if (!name.trim() || name.length > 1024 || /\p{Cc}/u.test(name)) return false
+  const doc = new jsPDF()
+  useArimoFont(doc)
+  setFont(doc, 11, "bold")
+  const face = doc.getFont().metadata as FontFace
+  for (const char of name.normalize("NFC")) if (!printable(face, char)) return false
+  return true
+}
+
 // Measure once per character, including spaces. jsPDF's default wrapping
 // collapses whitespace and can split or lose long technical identifiers.
 function* wrap(text: string, widths: Map<string, number>, available: number) {
@@ -38,10 +56,10 @@ export async function renderPdf({ theme, logo, paragraphs, signal }: Report): Pr
     const { size, font } = typography(p.kind, theme)
     setFont(doc, size, font)
     const widths = metrics.get(p.kind) ?? new Map<string, number>()
-    const face = doc.getFont().metadata as { characterToGlyph(code: number): number }
+    const face = doc.getFont().metadata as FontFace
     for (const char of p.text) {
       if (char === "\n" || widths.has(char)) continue
-      if (char.length !== 1 || /[\p{Mark}\p{Cf}]/u.test(char) || !face.characterToGlyph(char.charCodeAt(0))) {
+      if (!printable(face, char)) {
         throw new DocumentationError(`The PDF font cannot display text in “${p.section}”. Export as Word instead.`)
       }
       widths.set(char, doc.getTextWidth(char))

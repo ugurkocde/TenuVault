@@ -63,7 +63,7 @@ function fixture(plan: Plan = "community", second: Plan = plan) {
     token: async () => { throw Error("Unexpected cloud token request") }, folder: async () => undefined,
   })
   const output = () => readFileSync(join(dir, destination.mock.lastCall![0]))
-  return { service, deps, dir, destination, output, meta, seed, fetcher, api }
+  return { service, deps, dir, destination, output, meta, seed, fetcher, api, blobs }
 }
 
 // Arimo is embedded with per-face glyph codes. Decode the visible text before checking redaction.
@@ -239,6 +239,89 @@ describe("documentation service", () => {
     const second = await service.evidence(batch[0], randomUUID())
     seed(TENANT_A, backupId, "Changed before save")
     await expect(service.save(second.handle, "zip", true)).rejects.toThrow(stale)
+  })
+
+  it("reports no change in a comparison or evidence ZIP when the catalog settings are only reordered", async () => {
+    const { service, blobs, api, output } = fixture("msp")
+    const folder = "ConfigurationPolicies"
+    const snapshots = [
+      { id: earlier, timestamp: "2026-12-09T12:05:00.000Z", owned: true, status: "Success" },
+      { id: backupId, timestamp, owned: true, status: "Success" },
+    ]
+    api.mockImplementation(async () => Response.json({ backups: snapshots }))
+    const origin = "https://" + localStorageAccountName(TENANT_A) + ".blob.core.windows.net/"
+    for (const row of snapshots) {
+      const settings = ["alpha", "beta"].map((settingDefinitionId, value) => ({ settingDefinitionId, simpleSettingValue: { value } }))
+      const item = { id: "p", name: "Policy", assignments: [], settingCount: 2, settings: row.id === earlier ? settings : settings.reverse() }
+      blobs.set(origin + backupStoragePath(row.id + "/metadata.json"), {
+        BackupFolder: row.id, TenantId: TENANT_A, Status: row.status, CompletedAt: row.timestamp,
+        Items: { [folder + "/p"]: { file: "p.json", hash: snapshotHash(item), sha256: sha(JSON.stringify(item)) } },
+      })
+      blobs.set(origin + backupStoragePath(row.id + "/" + folder + "/p.json"), item)
+    }
+    const comparison = await service.preview({ ...request, folders: [folder], compareTo: earlier }, randomUUID())
+    expect(comparison.sections.find(s => s.folder === folder)).toMatchObject({ count: 0, status: "complete" })
+    await service.save(comparison.handle, "docx", false)
+    expect(await docxText(output())).not.toContain("Changed · Policy")
+    const evidence = await service.evidence(batch[0], randomUUID())
+    await service.save(evidence.handle, "zip", true)
+    const zip = await JSZip.loadAsync(output())
+    expect(JSON.parse(await zip.file("comparison.json")!.async("string")).comparison).toEqual([
+      { folder, status: "complete", changes: [] },
+    ])
+  })
+
+  it.each(["Αθήνα ΑΕ", "Банка ДСК", "株式会社", "İstanbul GmbH"])("preserves the original tenant name %s in evidence", async name => {
+    const { service, deps, output } = fixture("msp")
+    const tenant = deps.tenant(TENANT_A)!
+    deps.tenant = () => ({ ...tenant, name })
+    const preview = await service.evidence(batch[0], randomUUID())
+    const fallback = name !== "İstanbul GmbH"
+    expect(preview.warnings.some(w => w.includes("coverage.json"))).toBe(fallback)
+    expect((await service.save(preview.handle, "zip", true)).saved).toBe(true)
+    const zip = await JSZip.loadAsync(output())
+    const summary = pdfText(await zip.file("summary.pdf")!.async("nodebuffer"))
+    expect(summary).toContain(TENANT_A)
+    expect(summary).toContain(fallback ? "Tenant name in coverage.json" : name)
+    const coverage = JSON.parse(await zip.file("coverage.json")!.async("string"))
+    expect(coverage).toMatchObject({ tenantId: TENANT_A, tenantName: name })
+  })
+
+  it("requires another preview even if both tenant names use the same PDF placeholder", async () => {
+    const { service, deps, dir } = fixture("msp")
+    const tenant = deps.tenant(TENANT_A)!
+    deps.tenant = () => ({ ...tenant, name: "Αθήνα" })
+    const preview = await service.evidence(batch[0], randomUUID())
+    deps.tenant = () => ({ ...tenant, name: "Банка" })
+    await expect(service.save(preview.handle, "zip", true)).rejects.toThrow(stale)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it.each(["legacy", "imported", "unavailable"])("omits a %s snapshot without losing independent evidence", async source => {
+    const { service, deps, output, meta, blobs } = fixture("msp")
+    if (source === "legacy") Reflect.deleteProperty(meta, "Items")
+    if (source === "imported") Object.assign(meta, { Import: { source: "other" } })
+    if (source === "unavailable") for (const path of blobs.keys()) if (path.endsWith("app1.json")) blobs.delete(path)
+    deps.store.set("framework.workspace." + TENANT_A + ".cis-benchmarks", JSON.stringify({
+      tenantId: TENANT_A, frameworkId: "cis-benchmarks",
+      exceptions: [{ id: "exception", createdAt: timestamp, expiresOn: "2027-01-01" }],
+    }))
+    const preview = await service.evidence(batch[0], randomUUID())
+    expect(preview.sections.find(s => s.folder === "configuration")?.warnings.join()).toContain("end backup could not be verified")
+    expect((await service.save(preview.handle, "zip", true)).saved).toBe(true)
+    const zip = await JSZip.loadAsync(output())
+    const coverage = JSON.parse(await zip.file("coverage.json")!.async("string"))
+    expect(coverage.excludedBoundaries).toEqual([{ position: "end", backupId, capturedAt: timestamp }])
+    expect(JSON.parse(await zip.file("exceptions.json")!.async("string")).count).toBe(1)
+    expect(JSON.parse(await zip.file("configuration.json")!.async("string")).count).toBe(0)
+  })
+
+  it("blocks damaged or foreign evidence boundaries even if other chapters have data", async () => {
+    const { service, meta } = fixture("msp")
+    meta.Items["Apps/app1"].sha256 = "0".repeat(64)
+    await expect(service.evidence(batch[0], randomUUID())).rejects.toThrow(/read or verified/)
+    Object.assign(meta, { TenantId: TENANT_B, Import: {} })
+    await expect(service.evidence(batch[0], randomUUID())).rejects.toThrow(/ownership/)
   })
 
   it("exports separate evidence archives with verifiable manifests for both eligible tenants", async () => {

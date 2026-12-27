@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "Voor beide periodegrenzen wordt dezelfde momentopname gebruikt. Er is geen vergelijking mogelijk.",
       "theSavedFrameworkHistoryIs": "De opgeslagen frameworkgeschiedenis is leeg.",
       "theSelectedBackupCouldNot": "De geselecteerde back-up kon niet worden gelezen of geverifieerd.",
-      "theSelectedPeriodContainsAn": "De geselecteerde periode bevat een niet-geverifieerde back-up op een periodegrens.",
       "theSelectedStorageBelongsTo": "De geselecteerde opslag hoort bij een andere tenant.",
       "theTenantPlanOrSource": "De tenant, het abonnement of de bron is gewijzigd. Bekijk het rapportvoorbeeld opnieuw.",
       "thereIsNotEnoughSpace": "Er is onvoldoende ruimte om dit rapport op te slaan.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "Het rapport kan niet worden voorbereid. Controleer het abonnement van de tenant, de toegang tot de opslag en de bestemming.",
       "unassignedAuditEventsExcluded": "{{1}} niet-toegewezen auditgebeurtenissen uitgesloten.",
       "unsupportedDocumentFormat": "Niet-ondersteunde documentindeling.",
-      "valueWithheld": "Waarde afgeschermd"
+      "valueWithheld": "Waarde afgeschermd",
+      "invalidHardLink": "Ongeldige harde koppeling",
+      "notPresent": "Niet aanwezig",
+      "scheduledReportsRequireHardLinks": "Geplande rapporten vereisen harde koppelingen. Kies een andere lokale map die harde koppelingen ondersteunt.",
+      "setting": "Instelling · ",
+      "tenantNameInCoverageJson": "Tenantnaam in coverage.json",
+      "theEndBackupCouldNot": "De back-up aan het einde van de periode kon niet worden geverifieerd en is uitgesloten van de vergelijking.",
+      "thePdfCannotDisplayThe": "De PDF kan de tenantnaam niet weergeven. De exacte naam staat in coverage.json.",
+      "theStartBackupCouldNot": "De back-up aan het begin van de periode kon niet worden geverifieerd en is uitgesloten van de vergelijking."
     }
   },
   "largeInventory": {

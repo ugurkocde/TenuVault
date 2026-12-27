@@ -115,11 +115,8 @@ export class DocumentationService {
   private async assemble(request: Request, binding: Binding, generatedAt: string, signal: AbortSignal, pendingAtPreview: number | null) {
     const { deps, appStore } = this.io
     return this.sources(binding, signal, async ({ storage, audit }) => {
-      const read = async (id: string, folders?: string[]) => {
-        const doc = await readDocument(storage, id, folders, generatedAt, deps.appVersion?.() ?? "unknown")
-        if (doc.unverified && "frameworks" in request) throw new DocumentationError("The selected period contains an unverified boundary backup.")
-        return doc
-      }
+      const read = (id: string, folders?: string[]) =>
+        readDocument(storage, id, folders, generatedAt, deps.appVersion?.() ?? "unknown", "frameworks" in request ? "evidence" : "document")
       if ("frameworks" in request) {
         const { sources, incomplete } = await sourceHistory(deps, request.tenantId)
         const result = await buildEvidence({ request, generatedAt, pendingAtPreview, sources, deps, storage, appStore, audit, read })

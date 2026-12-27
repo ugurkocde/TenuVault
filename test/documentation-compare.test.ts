@@ -1,0 +1,72 @@
+import { expect, it } from "vitest"
+import { compareDocuments } from "../src/main/documentation/compare"
+import { projectSections } from "../src/main/documentation/projection"
+import type { Item } from "../src/shared/intune/registry"
+
+const simple = (settingDefinitionId: string, value: number) => ({ settingDefinitionId, simpleSettingValue: { value } })
+const groups = (...rows: Item[][]) => ({
+  settingDefinitionId: "rows", groupSettingCollectionValue: rows.map(children => ({ children })),
+})
+
+async function changes(before: Item[], after: Item[]) {
+  async function capture(settings: Item[], day: string) {
+    const { sections } = await projectSections({
+      snapshots: new Map([["ConfigurationPolicies", [{ id: "p", name: "Policy", assignments: [], settings }]]]),
+      groupNames: new Map(), signal: new AbortController().signal,
+    })
+    return {
+      tenantId: "t", tenantName: "Tenant", version: "1", generatedAt: "", warnings: [],
+      backupId: day, capturedAt: "2026-01-" + day, sections,
+    }
+  }
+  return compareDocuments(await capture(before, "01"), await capture(after, "02")).sections[1]!.items
+}
+
+it("ignores positions and shows only the inserted or removed definition", async () => {
+  const a = simple("alpha", 1), b = simple("beta", 2), c = simple("gamma", 3)
+  expect(await changes([a, b], [b, a])).toEqual([])
+  expect((await changes([], [a]))[0]?.fields.map(f => f.value)).toEqual(["Not present", "1"])
+  expect((await changes([a, b], [c, a, b]))[0]?.fields).toEqual([
+    { label: "Setting · 1 gamma · Before", value: "Not present" },
+    { label: "Setting · 1 gamma · After", value: "3" },
+  ])
+  expect((await changes([c, a, b], [a, b]))[0]?.fields.map(f => f.value)).toEqual(["3", "Not present"])
+})
+
+it("matches reordered nested groups and repeated instances without dropping duplicates", async () => {
+  const a = simple("key", 1), b = simple("key", 2), x = simple("data", 10), y = simple("data", 20)
+  const before = [groups([a, groups([x, y])], [b, x], [b, x])]
+  expect(await changes(before, [groups([x, b], [groups([y, x]), a], [b, x])])).toEqual([])
+  const edited = await changes(before, [groups([x, b], [groups([y, x]), a], [b, y])])
+  expect(edited[0]?.fields.map(f => f.value)).toEqual(["10", "20"])
+  const removed = await changes(before, [groups([a, groups([x, y])], [b, x])])
+  expect(removed[0]?.fields.map(f => f.value)).toEqual(["Group", "Not present", "2", "Not present", "10", "Not present"])
+})
+
+it("detects swapped associations even when the flattened child multisets are identical", async () => {
+  const a = simple("key", 1), b = simple("key", 2), x = simple("data", 10), y = simple("data", 20)
+  const items = await changes([groups([a, x], [b, y])], [groups([a, y], [b, x])])
+  expect(items[0]?.fields.map(f => f.value)).toEqual(["10", "20", "20", "10"])
+})
+
+it("keeps a repeated child definition under its own parent even across reorders", async () => {
+  const parent = (settingDefinitionId: string, value: number) => ({
+    settingDefinitionId, groupSettingValue: { children: [simple("child", value)] },
+  })
+  const items = await changes([parent("left", 1), parent("right", 2)], [parent("right", 1), parent("left", 2)])
+  expect(items[0]?.fields.map(f => f.value)).toEqual(["1", "2", "2", "1"])
+})
+
+it("cancels repeated scalar values before comparing the remaining occurrences", async () => {
+  const setting = (values: number[]) => ({
+    settingDefinitionId: "numbers", simpleSettingCollectionValue: values.map(value => ({ value })),
+  })
+  const items = await changes([setting([1, 2, 1])], [setting([2, 3, 1])])
+  expect(items[0]?.fields.map(f => f.value)).toEqual(["1", "3"])
+})
+
+it("removes one group without attributing another group's edit to it", async () => {
+  const a = simple("key", 1), b = simple("key", 2)
+  const items = await changes([groups([a, simple("data", 10)], [b, simple("data", 20)])], [groups([b, simple("data", 30)])])
+  expect(items[0]?.fields.map(f => f.value)).toEqual(["Group", "Not present", "1", "Not present", "10", "Not present", "20", "30"])
+})

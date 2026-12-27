@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "The same snapshot serves both boundaries. No comparison is possible.",
       "theSavedFrameworkHistoryIs": "The saved framework history is empty.",
       "theSelectedBackupCouldNot": "The selected backup could not be read or verified.",
-      "theSelectedPeriodContainsAn": "The selected period contains an unverified boundary backup.",
       "theSelectedStorageBelongsTo": "The selected storage belongs to another tenant.",
       "theTenantPlanOrSource": "The tenant, plan or source changed. Preview the report again.",
       "thereIsNotEnoughSpace": "There is not enough space to save this report.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "Unable to prepare the report. Check the tenant's plan, storage access and destination.",
       "unassignedAuditEventsExcluded": "{{1}} unassigned audit events excluded.",
       "unsupportedDocumentFormat": "Unsupported document format.",
-      "valueWithheld": "Value withheld"
+      "valueWithheld": "Value withheld",
+      "invalidHardLink": "Invalid hard link",
+      "notPresent": "Not present",
+      "scheduledReportsRequireHardLinks": "Scheduled reports require hard links. Choose a different local folder that supports hard links.",
+      "setting": "Setting · ",
+      "tenantNameInCoverageJson": "Tenant name in coverage.json",
+      "theEndBackupCouldNot": "The end backup could not be verified and was excluded from the comparison.",
+      "thePdfCannotDisplayThe": "The PDF cannot display the tenant name. The exact name is in coverage.json.",
+      "theStartBackupCouldNot": "The start backup could not be verified and was excluded from the comparison."
     }
   },
   "largeInventory": {

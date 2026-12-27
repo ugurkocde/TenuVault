@@ -14,17 +14,104 @@ function byId(section: DocumentSection) {
   return items
 }
 
-/** Preserve repeated fields such as nested Settings Catalog choices. No live actor lookup. */
+/** Catalog settings are compared as trees below. */
 function values(item: DocumentItem) {
   const fields = new Map<string, string[]>()
   fields.set("Display name", [item.name])
-  for (const { label, value } of item.fields) {
+  for (const { label, value, setting } of item.fields) {
+    if (setting) continue
     const key = "Setting · " + label
     const entries = fields.get(key) ?? []
     entries.push(value)
     fields.set(key, entries)
   }
   return fields
+}
+
+interface SettingNode {
+  definition: string
+  label: string
+  value: string
+  children: SettingNode[]
+  signature: number
+}
+
+function settingTree(item: DocumentItem, signatures: Map<string, number>) {
+  const roots: SettingNode[] = []
+  const nodes = new Map<number, SettingNode>()
+  item.fields.forEach(({ setting, label, value }, index) => {
+    if (!setting) return
+    const node: SettingNode = { definition: setting.definitionId, label, value, children: [], signature: 0 }
+    const siblings = setting.parent === undefined ? roots : nodes.get(setting.parent)!.children
+    siblings.push(node)
+    nodes.set(index, node)
+  })
+  // Intern bottom-up across both documents. Sorting retains duplicate children
+  // and their group boundaries without encoding presentation order in the key.
+  for (const node of [...nodes.values()].reverse()) {
+    const key = JSON.stringify([node.definition, node.value, node.children.map(c => c.signature).sort()])
+    node.signature = signatures.get(key) ?? signatures.size
+    signatures.set(key, node.signature)
+  }
+  return roots
+}
+
+function overlap(a: SettingNode, b: SettingNode) {
+  const remaining = b.children.map(c => c.signature)
+  let score = Number(a.value === b.value)
+  for (const child of a.children) {
+    const index = remaining.indexOf(child.signature)
+    if (index < 0) continue
+    remaining.splice(index, 1)
+    score++
+  }
+  return score
+}
+
+function compareSettings(before: SettingNode[], after: SettingNode[], fields: DocumentItem["fields"]) {
+  const remaining = [...after]
+  // Cancel equal instances before pairing edits, so inserts cannot displace a match.
+  const changed = before.filter(a => {
+    const index = remaining.findIndex(b => a.signature === b.signature)
+    if (index < 0) return true
+    remaining.splice(index, 1)
+    return false
+  })
+  function difference(a?: SettingNode, b?: SettingNode) {
+    if (a?.value !== b?.value) {
+      fields.push({ label: "Setting · " + (a ?? b)!.label + " · Before", value: a?.value ?? "Not present" })
+      fields.push({ label: "Setting · " + (b ?? a)!.label + " · After", value: b?.value ?? "Not present" })
+    }
+    if (a?.children.length || b?.children.length) compareSettings(a?.children ?? [], b?.children ?? [], fields)
+  }
+  // Repeated groups have no immutable instance ID. Pair the strongest
+  // content matches first so a removed group cannot steal an edited one.
+  const candidates: Array<{ a: SettingNode; b: SettingNode; score: number }> = []
+  for (const a of changed) {
+    if (!a.children.length) continue
+    for (const b of remaining) {
+      if (a.definition !== b.definition || !b.children.length) continue
+      const score = overlap(a, b)
+      if (score) candidates.push({ a, b, score })
+    }
+  }
+  const pairs = new Map<SettingNode, SettingNode>()
+  for (const { a, b } of candidates.sort((x, y) => y.score - x.score)) {
+    if (pairs.has(a)) continue
+    const index = remaining.indexOf(b)
+    if (index < 0) continue
+    pairs.set(a, b)
+    remaining.splice(index, 1)
+  }
+  for (const a of changed) {
+    const paired = pairs.get(a)
+    if (paired) difference(a, paired)
+    else {
+      const index = remaining.findIndex(b => a.definition === b.definition)
+      difference(a, index < 0 ? undefined : remaining.splice(index, 1)[0])
+    }
+  }
+  for (const b of remaining) difference(undefined, b)
 }
 
 function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | undefined {
@@ -37,6 +124,8 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
     for (const value of a ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
     for (const value of b ?? ["Not captured"]) fields.push({ label: key + " · After", value })
   }
+  const signatures = new Map<string, number>()
+  compareSettings(settingTree(before, signatures), settingTree(after, signatures), fields)
   // Count occurrences so reordering is ignored and repeated targets survive.
   const deltas = new Map<string, number>()
   for (const target of before.assignments) deltas.set(target, (deltas.get(target) ?? 0) - 1)

@@ -56,6 +56,7 @@ export function SchedulePanel({ tenantId }: { tenantId: string }) {
         <p className="text-gray-600">{schedule.destination}</p>
       </div>}
       {last && <p role="status">{last.at} · {last.outcome === "failed" ? ui("common.failed") : last.outcome === "skipped" ? ui("common.skipped") : ui("tenants.saved")} · {uiKnown(last.message)}</p>}
+      {schedule.warnings?.map(warning => <p role="alert" key={warning}>{uiKnown(warning)}</p>)}
       {editing ? <RuleEditor schedule={schedule} busy={busy} onSave={update} cancel={() => setEditing(false)} /> :
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={busy} onClick={() => setEditing(true)}>{schedule.enabled ? ui("common.edit") : ui("documentation.setup")}</Button>

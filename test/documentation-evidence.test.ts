@@ -340,7 +340,7 @@ describe("retained period evidence", () => {
     await expect(buildEvidence(input)).rejects.toThrow(/No usable/)
   })
 
-  it("discloses reused context and inaccessible windows, and refuses unverified or foreign boundary documents", async () => {
+  it("discloses reused context and inaccessible windows, excludes unverified boundaries and refuses foreign documents", async () => {
     const { input } = fixture()
     input.sources = input.sources.slice(0, 1)
     input.audit = {
@@ -357,8 +357,15 @@ describe("retained period evidence", () => {
     expect(JSON.stringify(result)).not.toContain("Secret")
     const read = input.read
     input.read = async (id) => ({ ...(await read(id)), unverified: true })
-    await expect(buildEvidence(input)).rejects.toThrow(/corrupt/)
-    input.read = async (id) => ({ ...(await read(id)), tenantId: other })
+    await expect(buildEvidence(input)).rejects.toThrow(/No usable/)
+    input.sources.push({ id: last, capturedAt: at, scheduled: true, status: "Success" })
+    const { files } = await buildEvidence(input)
+    expect(JSON.parse(files["coverage.json"]!).excludedBoundaries).toMatchObject([
+      { position: "start", backupId: first }, { position: "end", backupId: last },
+    ])
+    expect(JSON.parse(files["comparison.json"]!)).toMatchObject({ boundaries: [], comparison: [] })
+    expect(files["configuration.json"]).toContain("The start backup could not be verified")
+    input.read = async (id) => ({ ...(await read(id)), tenantId: other, unverified: true })
     await expect(buildEvidence(input)).rejects.toThrow(/tenant mismatch/)
   })
   it("omits out-of-period reports and records the absence of a start baseline", async () => {

@@ -9878,7 +9878,6 @@
       "theSameSnapshotServesBoth": "Für Anfang und Ende des Zeitraums wird dieselbe Momentaufnahme verwendet. Ein Vergleich ist nicht möglich.",
       "theSavedFrameworkHistoryIs": "Der gespeicherte Framework-Verlauf ist leer.",
       "theSelectedBackupCouldNot": "Die ausgewählte Sicherung konnte nicht gelesen oder überprüft werden.",
-      "theSelectedPeriodContainsAn": "Eine Sicherung am Anfang oder Ende des ausgewählten Zeitraums wurde nicht überprüft.",
       "theSelectedStorageBelongsTo": "Der ausgewählte Speicher gehört zu einem anderen Mandanten.",
       "theTenantPlanOrSource": "Der Mandant, der Plan oder die Quelle hat sich geändert. Öffnen Sie die Berichtsvorschau erneut.",
       "thereIsNotEnoughSpace": "Zum Speichern dieses Berichts ist nicht genügend Speicherplatz verfügbar.",
@@ -9889,7 +9888,15 @@
       "unableToPrepareTheReport": "Der Bericht konnte nicht vorbereitet werden. Prüfen Sie den Plan des Mandanten, den Speicherzugriff und das Ziel.",
       "unassignedAuditEventsExcluded": "{{1}} nicht zugeordnete Überwachungsereignisse ausgeschlossen.",
       "unsupportedDocumentFormat": "Nicht unterstütztes Dokumentformat.",
-      "valueWithheld": "Wert nicht offengelegt"
+      "valueWithheld": "Wert nicht offengelegt",
+      "invalidHardLink": "Ungültiger Hardlink",
+      "notPresent": "Nicht vorhanden",
+      "scheduledReportsRequireHardLinks": "Für geplante Berichte sind Hardlinks erforderlich. Wählen Sie einen anderen lokalen Ordner, der Hardlinks unterstützt.",
+      "setting": "Einstellung · ",
+      "tenantNameInCoverageJson": "Mandantenname in coverage.json",
+      "theEndBackupCouldNot": "Die Sicherung zum Ende des Zeitraums konnte nicht überprüft werden und wurde vom Vergleich ausgeschlossen.",
+      "thePdfCannotDisplayThe": "Die PDF-Datei kann den Mandantennamen nicht anzeigen. Der genaue Name steht in coverage.json.",
+      "theStartBackupCouldNot": "Die Sicherung zum Beginn des Zeitraums konnte nicht überprüft werden und wurde vom Vergleich ausgeschlossen."
     }
   },
   "largeInventory": {

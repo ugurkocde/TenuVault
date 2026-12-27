@@ -5,7 +5,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { isGraphId } from "../../shared/security"
 import { projectSections } from "./projection"
-import { AccessError, decode, readBytes, readSources, references, SourceError, type Source } from "./reader-source"
+import { AccessError, decode, readBytes, readSources, references, SourceError, UnavailableFile, type Source } from "./reader-source"
 
 // Bound both retained JSON and failed read attempts. Large directory sections
 // must leave space for policies, including when a tenant has 500,000 groups.
@@ -64,7 +64,9 @@ function evidence(source: Source, folder: string, count: number) {
   return { warnings, empty }
 }
 
-async function generate(storage: DocumentStorage, backupId: string, folders: string[] | undefined, generatedAt: string, version: string): Promise<TenantDocument> {
+type Purpose = "document" | "evidence"
+
+async function generate(storage: DocumentStorage, backupId: string, folders: string[] | undefined, generatedAt: string, version: string, purpose: Purpose): Promise<TenantDocument> {
   const { parts, groupNames } = await readSources(storage, backupId)
   const primary = parts[0]!.data
   const timestamp = primary.CompletedAt ?? parseBackupName(backupId)!.timestamp
@@ -72,6 +74,13 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
   const sources = new Map<string, Source>()
   const warnings = new Set<string>()
   let unverified = parts.some(part => part.legacy || part.data.Import !== undefined)
+  const identity = {
+    tenantId: storage.tenantId, tenantName: storage.tenantName, backupId,
+    capturedAt: new Date(timestamp).toISOString(), generatedAt, version,
+  }
+  // Return only provenance for exclusions. Ownership and the structural
+  // inventory have already been checked by readSources.
+  if (purpose === "evidence" && unverified) return { ...identity, unverified, warnings: [], sections: [] }
   for (const part of parts) {
     if (part.legacy) warnings.add("Legacy backup without an inventory. Item fingerprints cannot be verified.")
     if (part.data.Import !== undefined) warnings.add("Imported backup. The original source identity is unverified.")
@@ -147,6 +156,11 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
       } catch (error) {
         storage.signal.throwIfAborted()
         if (error instanceof AccessError || error instanceof DuplicateIdentity) throw error
+        // A missing file excludes this boundary. A failed integrity check
+        // still blocks the entire evidence export, even after a missing file.
+        if (purpose === "evidence" && !(error instanceof UnavailableFile)) {
+          throw new SourceError("The selected backup could not be read or verified.")
+        }
         unverified = true
         omitted++
       }
@@ -163,6 +177,7 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
   }
 
   storage.signal.throwIfAborted()
+  if (purpose === "evidence" && unverified) return { ...identity, unverified, warnings: [], sections: [] }
   const projected = await projectSections({ snapshots, groupNames, signal: storage.signal })
   storage.signal.throwIfAborted()
   const byFolder = new Map(projected.sections.map(section => [section.folder, section]))
@@ -195,15 +210,14 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
     throw new SourceError("No usable items or confirmed empty collections remain in this selection.")
   }
   return {
-    tenantId: storage.tenantId, tenantName: storage.tenantName, backupId,
-    capturedAt: new Date(timestamp).toISOString(), generatedAt, version,
+    ...identity,
     catalogHash: projected.catalogHash, ...(unverified && { unverified }), warnings: [...warnings], sections: [...selected].map(folder => sections.get(folder)!),
   }
 }
 
-export async function readDocument(storage: DocumentStorage, backupId: string, folders: string[] | undefined, generatedAt: string, version: string): Promise<TenantDocument> {
+export async function readDocument(storage: DocumentStorage, backupId: string, folders: string[] | undefined, generatedAt: string, version: string, purpose: Purpose = "document"): Promise<TenantDocument> {
   try {
-    return await generate(storage, backupId, folders, generatedAt, version)
+    return await generate(storage, backupId, folders, generatedAt, version, purpose)
   } catch (error) {
     if (storage.signal.aborted) throw new DOMException("Documentation cancelled.", "AbortError")
     if (error instanceof SourceError) throw error

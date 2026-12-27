@@ -45,6 +45,33 @@ const stagePrefix = "documentation.staging."
 const fileId = (info: { dev: bigint; ino: bigint; birthtimeNs: bigint }) =>
   [info.dev, info.ino, info.birthtimeNs].join(":")
 
+/** Exercise the same exclusive, same-directory publication used by the scheduler. */
+export async function probePublication(folder: Destination) {
+  const source = join(folder.path, ".tv-doc-" + randomUUID() + ".tmp")
+  const target = source + ".link"
+  try {
+    await checkFolder(folder)
+    const file = await open(source, "wx", 0o600)
+    try {
+      const identity = fileId(await file.stat({ bigint: true }))
+      const clean = async (path: string) => {
+        const info = await lstat(path, { bigint: true })
+        if (info.isFile() && fileId(info) === identity) await unlink(path)
+      }
+      try {
+        await link(source, target)
+        try {
+          const info = await lstat(target, { bigint: true })
+          if (fileId(info) !== identity || info.nlink !== 2n) throw new Error("Invalid hard link")
+          await checkFolder(folder)
+        } finally { await clean(target) }
+      } finally { await clean(source) }
+    } finally { await file.close() }
+  } catch {
+    throw new DocumentationError("Scheduled reports require hard links. Choose a different local folder that supports hard links.")
+  }
+}
+
 /** Called once under the profile lock. Never scan user folders or remove a
  * similarly named file which has replaced an interrupted export. */
 export async function recoverStaging(store: KeyValueStore & { keys(): string[] }) {
@@ -104,7 +131,10 @@ export async function matchingReport(folder: Destination, name: string, digest: 
   if (basename(name) !== name || !/^TenuVault-[\da-f-]+-\d{8}T\d{6}Z-[\da-f]{20}\.(pdf|docx)$/.test(name)) return
   await checkFolder(folder)
   const path = join(folder.path, name)
-  const info = await lstat(path).catch(() => undefined)
+  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error
+    return undefined
+  })
   if (!info?.isFile() || info.nlink !== 1 || info.size > MAX_OUTPUT) return
   const file = await open(path, "r")
   try {

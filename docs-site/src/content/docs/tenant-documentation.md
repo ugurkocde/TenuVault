@@ -11,6 +11,8 @@ Use **Reports → Tenant documentation** to show how a tenant was configured whe
 2. Choose PDF or Word. Leave **All** selected or use **Custom** to choose sections.
 3. Select **Preview**. Check the tenant, capture time, item counts and warnings. Acknowledge any gaps before saving to a secure location.
 
+Choose Word if the PDF font cannot display characters in a name or setting. Desktop identifies the affected section and stops the PDF export to avoid losing text.
+
 Coverage depends on [what the backup captured](/backups/coverage/). The report can show Settings Catalog settings, assignments, Conditional Access rules and selected details from other supported Intune and Entra collections. Some entries show only counts or IDs. Desktop omits secrets and script contents and withholds unsupported values. It never looks up today's configuration to fill historical gaps.
 
 **Complete** applies only to the documented scope. **Partial** means some details are missing, for example after a failed read or a size limit. **Excluded** means the backup omitted that collection by choice. **Unavailable** means Desktop cannot confirm a usable capture. An **Inventory only** entry lists an object without its settings. The report flags omitted properties and marks unsupported Conditional Access conditions as partial. A zero count in an incomplete section cannot establish that the tenant had no such objects.
@@ -19,15 +21,17 @@ Coverage depends on [what the backup captured](/backups/coverage/). The report c
 
 On Pro or Enterprise, select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
 
-The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
+The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
 
 ## Schedule local reports
 
 On Pro or Enterprise, open **After scheduled backup** and select **Set up scheduled reports**. Choose the format, sections and frequency. Set **Reports to keep** to a number from 1 to 365, or enter 0 to keep all reports. Select **Choose folder and enable** and use the system folder picker to choose a private local folder outside backup storage.
 
+The folder must support hard links so scheduled reports cannot overwrite an existing file. Desktop checks this when you select the folder.
+
 Desktop uses successful scheduled backups captured after setup. Choose every scheduled backup, or limit output to one report per week or month. The Desktop background scheduler can write reports with the app window closed. For backups run by a provider, Desktop processes eligible backups on the next app sync. Keep the source backups available until then.
 
-Check the last result in **After scheduled backup**. Desktop skips backups that finish with warnings. For those backups or incomplete coverage, review and export manually. For a failed save, check storage access and the destination, then select **Retry**. After a successful save, Desktop removes older scheduled reports beyond the limit. Backup retention is separate.
+Check the last result in **After scheduled backup**. Desktop skips backups that finish with warnings. For those backups or incomplete coverage, review and export manually. For a failed save, check storage access and the destination, then select **Retry**. After a successful save, Desktop removes older scheduled reports beyond the limit. Desktop retries failed removals on the next sync. A separate history warning can appear alongside a saved report. Backup retention is separate.
 
 ## Period evidence
 
@@ -35,7 +39,9 @@ On Enterprise, open **Reports → Period evidence**. Choose up to 366 days inclu
 
 For a period that includes today, the preview time is the cutoff for new events. The pending delivery count is also taken at preview. If a retained observation changes before you save, preview again. In `coverage.json`, `endExclusive` is the requested boundary and `observedEndExclusive` is the cutoff used for the evidence.
 
-Start with `summary.pdf` and `coverage.json`. Check the first and last observations, warnings and distance of each backup from the period boundary. A backup from before the period provides context only. If both boundaries use the same backup, there is no comparison.
+Start with `summary.pdf` and `coverage.json`. If the font cannot display the tenant name, the summary identifies the tenant by ID and points to the exact name in `coverage.json`. Check the first and last observations, warnings and distance of each backup from the period boundary. A backup from before the period provides context only. If both boundaries use the same backup, there is no comparison.
+
+Legacy snapshots without an inventory, imported snapshots and snapshots with unavailable item files cannot serve as comparison boundaries. Check `excludedBoundaries` in `coverage.json` for their IDs and capture times. Other evidence remains available. A tenant mismatch or failed integrity check blocks the export.
 
 Desktop checks retained Intune audit archives, including later backups whose audit windows overlap the period. If the evidence exceeds the export limit, select a shorter period or fewer frameworks.
 

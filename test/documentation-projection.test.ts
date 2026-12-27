@@ -42,7 +42,7 @@ it("uses the bundled en-US option names and hash offline, preserving nested grou
   expect(result.sections[0]?.warnings).toEqual([])
   const item = result.sections[0]!.items[0]!
   expect(item.name).toBe("東京 🚀 Köln")
-  expect(item.fields).toEqual([
+  expect(item.fields).toMatchObject([
     { label: "1 Allow Camera", value: "True" }, { label: "1.1[1] nested", value: "Group" },
     { label: "1.1[1].1 zero", value: "0" }, { label: "1.1[1].2 off", value: "false" }, { label: "1.1[1].3 blank", value: "Unset" },
   ])
@@ -163,7 +163,10 @@ const blockPolicy = {
 
 it("accepts v1 user and workload policy shapes without treating empty properties or OData metadata as controls", async () => {
   const section = (await run({ ConditionalAccessPolicies: [
-    blockPolicy, { ...blockPolicy, id: "w", ...graphWorkloadPolicy, sessionControls: { newer: null, extras: [], empty: {} } },
+    { ...blockPolicy, displayName: "Standard", description: canary, templateId: canary,
+      createdDateTime: canary, modifiedDateTime: canary, deletedDateTime: null,
+      "@odata.context": canary, "@odata.type": canary, "@odata.etag": canary, unused: [], empty: {} },
+    { ...blockPolicy, id: "w", ...graphWorkloadPolicy, sessionControls: { newer: null, extras: [], empty: {} } },
   ] })).sections[0]!
   expect(section.status).toBe("complete")
   expect(JSON.stringify(section)).toContain("ServicePrincipalsInMyTenant")
@@ -200,6 +203,7 @@ it("shows flow restrictions, insider risk, custom factor counts and session deta
 it("flags undocumented CA restrictions on the item and section without printing keys or values", async () => {
   const unknown = { [canary + "Password"]: { secret: canary } }
   const changes: Item[] = [
+    unknown, { [canary]: false }, { [canary]: 0 },
     { conditions: { ...blockPolicy.conditions, ...unknown } },
     { conditions: { ...blockPolicy.conditions, authenticationFlows: { transferMethods: canary } } },
     { conditions: { ...blockPolicy.conditions, users: { includeUsers: ["All"], [canary]: false } } },

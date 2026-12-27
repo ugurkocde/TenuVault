@@ -1,4 +1,4 @@
-import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -9,6 +9,10 @@ import type { FeatureDeps } from "../src/main/features/deps"
 import type { KeyValueStore } from "../src/main/storage/secure-store"
 import type { DocumentRule, TenantDocument } from "../src/shared/documentation"
 
+vi.mock("node:fs/promises", async original => {
+  const fs = await original<typeof import("node:fs/promises")>()
+  return { ...fs, link: vi.fn(fs.link), unlink: vi.fn(fs.unlink), lstat: vi.fn(fs.lstat) }
+})
 vi.mock("../src/main/documentation/render", () => ({ renderDocument: vi.fn() }))
 
 const tenant = "11111111-2222-4333-8444-555555555555"
@@ -304,6 +308,96 @@ describe("scheduled documentation", () => {
     backups.push(monday)
     await restart().reconcile(tenant)
     expect(await readdir(folder)).toHaveLength(3)
+  })
+
+  it("persists new saves behind a blocked deletion and resumes after the old file disappears", async () => {
+    const { scheduler, enable, backups, values, restart, read } = setup()
+    await enable({ keep: 1 })
+    backups.push(saturday)
+    await scheduler.reconcile(tenant)
+    const first = join(folder, (await readdir(folder))[0]!)
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    vi.mocked(unlink).mockImplementation(async path => {
+      if (path === first) throw new Error("Busy")
+      await fs.unlink(path)
+    })
+    try {
+      backups.push(sunday, monday)
+      await scheduler.reconcile(tenant)
+      expect(scheduler.status(tenant).last?.outcome).toBe("saved")
+      expect(JSON.parse([...values.values()][0]!).files).toHaveLength(3)
+    } finally { vi.mocked(unlink).mockReset() }
+    await unlink(first)
+    await restart().reconcile(tenant)
+    expect(await readdir(folder)).toEqual([expect.stringContaining("20260202T120000Z")])
+    expect(JSON.parse([...values.values()][0]!).files).toHaveLength(1)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it.each(["lstat", "unlink"])("retries the entire outstanding batch after a transient %s error and restart", async operation => {
+    const { scheduler, enable, backups, values, restart, read } = setup()
+    await enable()
+    backups.push(saturday, sunday, monday)
+    await scheduler.reconcile(tenant)
+    const names = (await readdir(folder)).sort()
+    await scheduler.configure(tenant, { ...rule, keep: 1 })
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    const denied = Object.assign(new Error("Busy"), { code: "EACCES" })
+    if (operation === "unlink") vi.mocked(unlink).mockRejectedValueOnce(denied)
+    else vi.mocked(lstat).mockImplementation((async (...args: Parameters<typeof lstat>) => {
+      if (args[0] === join(folder, names[0]!)) throw denied
+      return fs.lstat(...args)
+    }) as typeof lstat)
+    try {
+      await restart().reconcile(tenant)
+      expect(scheduler.status(tenant).warnings).toContainEqual(expect.stringMatching(/could not be removed/))
+      expect(JSON.parse([...values.values()][0]!).files.map((entry: { name: string }) => entry.name)).toEqual(names)
+      expect((await readdir(folder)).sort()).toEqual(names)
+    } finally { vi.mocked(lstat).mockReset() }
+    await restart().reconcile(tenant)
+    expect(await readdir(folder)).toEqual([names[2]])
+    expect(scheduler.status(tenant).warnings).toEqual([])
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it("keeps a successful save visible across incomplete listings and clears the warning on recovery", async () => {
+    const { scheduler, enable, backups, api, restart } = setup()
+    await enable()
+    backups.push(monday)
+    for (let scan = 0; scan < 2; scan++) {
+      api.mockResolvedValueOnce(Response.json({ backups, unresolved: true }))
+      await restart().reconcile(tenant)
+      expect(scheduler.status(tenant)).toMatchObject({
+        last: { outcome: "saved", message: (await readdir(folder))[0] },
+        warnings: [expect.stringMatching(/history could not be read/)],
+      })
+    }
+    await restart().reconcile(tenant)
+    expect(scheduler.status(tenant)).toMatchObject({ warnings: [], last: { outcome: "saved" } })
+  })
+
+  it("refuses a destination without hard links and cleans the probe without replacing the schedule", async () => {
+    const { scheduler, enable } = setup()
+    await enable()
+    const previous = scheduler.status(tenant)
+    vi.mocked(link).mockRejectedValueOnce(Object.assign(new Error("Unsupported"), { code: "ENOTSUP" }))
+    await expect(scheduler.configure(tenant, { ...rule, keep: 1 })).rejects.toThrow(/different local folder.*hard links/)
+    expect(await readdir(folder)).toEqual([])
+    expect(scheduler.status(tenant)).toEqual(previous)
+  })
+
+  it("never deletes a colliding probe target", async () => {
+    const { scheduler } = setup()
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises")
+    vi.mocked(link).mockImplementationOnce(async (source, target) => {
+      await writeFile(target, "unrelated")
+      await fs.link(source, target)
+    })
+    await expect(scheduler.configure(tenant, rule)).rejects.toThrow(/different local folder/)
+    const names = await readdir(folder)
+    expect(names).toHaveLength(1)
+    expect(await readFile(join(folder, names[0]!), "utf8")).toBe("unrelated")
+    expect(scheduler.status(tenant).enabled).toBe(false)
   })
 
   it("prunes only unchanged files in the ledger", async () => {
