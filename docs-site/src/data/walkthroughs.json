@@ -563,6 +563,18 @@
       "transcriptMarkdown": "# Copy a live policy to another tenant\n\n**00:00:02.400** Select a live policy in Contoso.\n\n**00:00:05.600** Open the target selection.\n\n**00:00:08.767** Choose Fabrikam as the target.\n\n**00:00:11.933** Leave assignments out of the copy.\n\n**00:00:15.267** Review the target tenant.\n\n**00:00:18.433** Confirm this creates a new policy.\n\n**00:00:21.767** Keep the target backup enabled.\n\n**00:00:24.900** Approve the copy to Fabrikam.\n\n**00:00:28.033** Verify the copy and the backup.\n",
       "videoSha256": "b02d4b0bfb37d88cf8110ea57461f14084d28281b8cb2b0ff73ea06992353b84",
       "publishedAt": "2026-12-27T22:11:43.028Z"
+    },
+    {
+      "id": "FV-57",
+      "title": "Turn on and test Local MCP",
+      "docsFile": "src/content/docs/mcp/index.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-57-mcp/77449dff17b32a72/fv-57-mcp.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-57-mcp/77449dff17b32a72/fv-57-mcp-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-57-mcp/77449dff17b32a72/fv-57-mcp.vtt",
+      "transcriptMarkdown": "# Turn on and test Local MCP\n\n**00:00:02.400** Check which tenants you want to share.\n\n**00:00:06.000** Keep client access read-only.\n\n**00:00:09.000** Turn on the local server.\n\n**00:00:12.167** Review what the AI provider can receive.\n\n**00:00:15.900** Confirm only if sharing is approved.\n\n**00:00:19.367** Test the server on this computer.\n\n**00:00:22.633** Check that the server responded.\n",
+      "videoSha256": "77449dff17b32a72f200a996766392a548081a8031c4a2ef65c1d734f15aa158",
+      "publishedAt": "2026-12-27T22:12:06.543Z"
     }
   ]
 }
