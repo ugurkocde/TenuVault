@@ -315,7 +315,14 @@
     "recordingFailed": "Error al registrar. Algunas entradas no se pudieron poner en cola.",
     "lastServicePending": "Último recuento conocido: {{total}}",
     "serviceWaiting": "En espera en el servicio de Windows ({{total}})",
-    "unknownCoverage": "La cobertura es incompleta o desconocida.",
+    "unknownCoverage": "Este registro de auditoría podría estar incompleto",
+    "retireService": "Servicio retirado, aceptar la brecha restante",
+    "openCloud": "Abrir copia de seguridad en la nube",
+    "cloudQueue": "Entradas de auditoría de copia en la nube ({{total}})",
+    "includedUntil": "Entradas del servicio incluidas hasta {{time}}",
+    "missingTenant": "Entradas sin inquilino ({{total}})",
+    "recoverBeforeCopy": "El servicio tiene entradas pendientes. Recupérelas antes de volver a copiar.",
+    "acceptedRetirement": "Se aceptó la brecha del servicio retirado",
     "acknowledgeFailed": "No se pudo confirmar el error de registro.",
     "serviceIncomplete": "Historial del servicio incompleto. Compruebe la clave de recuperación y vuelva a copiar.",
     "recoverExplain": "¿Enviar las entradas pendientes al almacenamiento actual? Cada entrada trasladada indica la cuenta original. Una ejecución puede quedar como incierta.",
@@ -3046,7 +3053,22 @@
       "throttledByMicrosoftRetryingIn": "Microsoft ha limitado las solicitudes, se reintentará en {{1}} s",
       "undoOpenintunebaselineRun": "Deshacer ejecución de OpenIntuneBaseline",
       "unexpectedError": "Error inesperado",
-      "unknownUser": "Usuario desconocido"
+      "unknownUser": "Usuario desconocido",
+      "cloudAuditDeliveryGaps": "Errores de entrega de auditoría en la nube: ",
+      "cloudBackupQueueUnknown": "Se desconoce el estado de la cola de copia en la nube.",
+      "entriesWithIncompleteDetails": "Entradas con detalles incompletos: ",
+      "eventsWaitingToBeSaved": "No se pudieron contar los eventos pendientes de guardar.",
+      "recordedEventsAreStillWaiting": "Hay {{1}} eventos registrados pendientes de guardar.",
+      "recordingFailed": "Error de registro: ",
+      "serviceEntriesCopiedUpTo": "Entradas del servicio copiadas hasta ",
+      "serviceEntriesIncludedUpTo": "Entradas del servicio incluidas hasta ",
+      "serviceRetired": "Servicio retirado.",
+      "serviceUnavailable": "Servicio no disponible",
+      "thisAuditTrailMayBe": "Este registro de auditoría podría estar incompleto.",
+      "unassignedEntriesExcludedInThis": "Entradas sin inquilino excluidas en este período: ",
+      "unreadableFiles": "Archivos ilegibles: ",
+      "waitingInWindowsService": "En espera en el servicio de Windows: ",
+      "windowsServiceQueueUnknown": "Se desconoce el estado de la cola del servicio de Windows."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "¿Copiar las copias cifradas del servicio y las entradas de auditoría de {{1}} en este perfil?",
@@ -3263,7 +3285,9 @@
       "waitForThisBackupTo": "Espere a que finalice esta copia de seguridad.",
       "windowsCertificatesAndManagedIdentities": "Los certificados de Windows y las identidades administradas están disponibles en Windows.",
       "yourAccountCannotWriteTo": "Su cuenta no puede escribir en el contenedor de estado del watcher. Necesita el rol Storage Blob Data Contributor en la cuenta de almacenamiento de copias de seguridad, que concede New-TenuVaultStorage.ps1.",
-      "yourProxyAsksTenuvaultTo": "Su proxy solicita que TenuVault inicie sesión"
+      "yourProxyAsksTenuvaultTo": "Su proxy solicita que TenuVault inicie sesión",
+      "chooseRecoverWaitingEntriesBefore": "Seleccione Recuperar entradas pendientes antes de volver a copiar el historial del servicio.",
+      "refreshServiceStatusBeforeCopying": "Actualice el estado del servicio antes de volver a copiar el historial."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Una asignación de dispositivos incluye este PC.",
@@ -4188,11 +4212,8 @@
       "yourComputersClockDiffersFrom": "El reloj de su equipo difiere de la hora de Microsoft en unas {{1}} horas. Las copias de seguridad antiguas se conservan hasta que se corrija."
     },
     "backupApi": {
-      "unassignedEntriesExcludedInThis": "Entradas sin asignar excluidas en este periodo: {{1}}.",
       "thisExportMayBeIncomplete": "Esta exportación puede estar incompleta.",
       "invalidPage": "Página no válida",
-      "recordingFailed": "Error al registrar ({{1}}): {{2}}, {{3}} / {{4}}.",
-      "serviceEntriesCopiedUpTo": "Entradas del servicio copiadas hasta {{1}}",
       "auditCapacityReservedForOperations": "Capacidad de auditoría reservada para operaciones",
       "aBackupFileCouldNot": "No se pudo leer un archivo de la copia de seguridad ({{1}})",
       "aBackupFileCouldNotBe": "No se pudo leer a tiempo un archivo de la copia de seguridad",
@@ -4326,7 +4347,6 @@
       "error": "ERROR",
       "eventId": "Id. del evento",
       "eventType": "Tipo de evento",
-      "eventsWaitingToBeSaved": "No se pudieron contar los eventos pendientes de guardar; es posible que esta exportación esté incompleta.",
       "expectedABackupReaderAudit": "Se esperaba un evento de auditoría de Backup Reader",
       "expectedAFrameworkRequest": "Se esperaba una solicitud de marco.",
       "expectedAnOpenintunebaselineRequest": "Se esperaba una solicitud de OpenIntuneBaseline.",
@@ -4432,7 +4452,6 @@
       "noLongerAppliedToDevices": "Ya no se aplica a los dispositivos: {{label1}}",
       "noMetadataFoundForThis": "No se encontraron metadatos de este inquilino",
       "noPoliciesOrAppsWere": "No se escribió ninguna directiva ni aplicación. Revise los cambios de grupos de Entra con error e inicie una nueva restauración.",
-      "noRecordedEventsWereWaiting": "No había eventos registrados pendientes de guardar.",
       "noRecordedFingerprintInThis": "No hay ninguna huella digital registrada en esta copia de seguridad.",
       "noSettingsCatalogSettingsWere": "No se proporcionó ninguna opción del catálogo de configuración para comprobar.",
       "notCheckedTheFileCould": "Sin comprobar: no se pudo leer el archivo.",
@@ -4461,7 +4480,6 @@
       "previewTheSelectedPoliciesIn": "Vuelva a obtener la vista previa de las directivas seleccionadas en TenuVault.",
       "readableAndDecryptable": "Se puede leer y descifrar",
       "readingSettingNames": "Leyendo los nombres de las opciones de configuración",
-      "recordedEventsAreStillWaiting": "{{1}} eventos registrados siguen pendientes de guardarse en el almacenamiento y no están en esta exportación.",
       "recordedFingerprint": "Huella digital registrada",
       "recoveryCouldNotBeRead": "No se pudo leer la recuperación.",
       "recreatingGroupsRequiresTheDelegated": "Volver a crear grupos requiere el permiso delegado {{1}}. Aún puede reasignar las asignaciones a grupos existentes.",
@@ -7300,7 +7318,8 @@
       "waitForActiveWorkTo": "Espere a que finalice el trabajo activo e inténtelo de nuevo.",
       "waitForTheCurrentTransfer": "Espere a que finalice la transferencia actual.",
       "windowsInstallationRequired": "Se requiere la instalación de Windows",
-      "workerInitializationFailed": "Error al inicializar el proceso de trabajo"
+      "workerInitializationFailed": "Error al inicializar el proceso de trabajo",
+      "serviceIsStillConnected": "El servicio sigue conectado"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Una restauración requiere aprobación en la aplicación.",

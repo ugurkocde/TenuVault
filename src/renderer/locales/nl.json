@@ -315,7 +315,14 @@
     "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
     "lastServicePending": "Laatst bekende aantal: {{total}}",
     "serviceWaiting": "In behandeling bij de Windows-service ({{total}})",
-    "unknownCoverage": "De dekking is onvolledig of onbekend.",
+    "unknownCoverage": "Dit auditspoor is mogelijk onvolledig",
+    "retireService": "Service buiten gebruik, resterende hiaten accepteren",
+    "openCloud": "Cloudback-up openen",
+    "cloudQueue": "Audititems van cloudback-up ({{total}})",
+    "includedUntil": "Service-items opgenomen tot {{time}}",
+    "missingTenant": "Items zonder tenant ({{total}})",
+    "recoverBeforeCopy": "Er staan nog service-items in de wachtrij. Herstel ze voordat u opnieuw kopieert.",
+    "acceptedRetirement": "Hiaten van buiten gebruik gestelde service geaccepteerd",
     "acknowledgeFailed": "De registratiefout kon niet worden bevestigd.",
     "serviceIncomplete": "Servicegeschiedenis onvolledig. Controleer de herstelsleutel en kopieer opnieuw.",
     "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account. Een uitvoering kan onzeker blijven.",
@@ -3046,7 +3053,22 @@
       "throttledByMicrosoftRetryingIn": "Beperkt door Microsoft, nieuwe poging over {{1}}s",
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-uitvoering ongedaan maken",
       "unexpectedError": "Onverwachte fout",
-      "unknownUser": "Onbekende gebruiker"
+      "unknownUser": "Onbekende gebruiker",
+      "cloudAuditDeliveryGaps": "Hiaten in de levering van cloudaudititems: ",
+      "cloudBackupQueueUnknown": "Status van de cloudback-upwachtrij onbekend.",
+      "entriesWithIncompleteDetails": "Items met onvolledige details: ",
+      "eventsWaitingToBeSaved": "De nog op te slaan gebeurtenissen konden niet worden geteld.",
+      "recordedEventsAreStillWaiting": "Er wachten nog {{1}} geregistreerde gebeurtenissen op opslag.",
+      "recordingFailed": "Registratie mislukt: ",
+      "serviceEntriesCopiedUpTo": "Service-items gekopieerd tot ",
+      "serviceEntriesIncludedUpTo": "Service-items opgenomen tot ",
+      "serviceRetired": "Service buiten gebruik.",
+      "serviceUnavailable": "Service niet beschikbaar",
+      "thisAuditTrailMayBe": "Dit auditspoor is mogelijk onvolledig.",
+      "unassignedEntriesExcludedInThis": "Uitgesloten items zonder tenant in deze periode: ",
+      "unreadableFiles": "Onleesbare bestanden: ",
+      "waitingInWindowsService": "Wachtend in de Windows-service: ",
+      "windowsServiceQueueUnknown": "Status van de Windows-servicewachtrij onbekend."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Versleutelde serviceback-ups en auditvermeldingen voor {{1}} naar dit profiel kopiëren?",
@@ -3263,7 +3285,9 @@
       "waitForThisBackupTo": "Wacht tot deze back-up is voltooid.",
       "windowsCertificatesAndManagedIdentities": "Windows-certificaten en beheerde identiteiten zijn beschikbaar in Windows.",
       "yourAccountCannotWriteTo": "Uw account kan niet schrijven naar de statuscontainer van de watcher. Het account heeft Storage Blob Data Contributor nodig voor het opslagaccount voor back-ups, zoals New-TenuVaultStorage.ps1 toekent.",
-      "yourProxyAsksTenuvaultTo": "Uw proxy vraagt TenuVault om zich aan te melden"
+      "yourProxyAsksTenuvaultTo": "Uw proxy vraagt TenuVault om zich aan te melden",
+      "chooseRecoverWaitingEntriesBefore": "Kies Wachtende items herstellen voordat u de servicegeschiedenis opnieuw kopieert.",
+      "refreshServiceStatusBeforeCopying": "Vernieuw de servicestatus voordat u de geschiedenis opnieuw kopieert."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -4188,11 +4212,8 @@
       "yourComputersClockDiffersFrom": "De klok van uw computer wijkt ongeveer {{1}} uur af van de tijd van Microsoft. Oude back-ups worden bewaard totdat dit is gecorrigeerd."
     },
     "backupApi": {
-      "unassignedEntriesExcludedInThis": "Uitgesloten niet-toegewezen vermeldingen in deze periode: {{1}}.",
       "thisExportMayBeIncomplete": "Deze export is mogelijk onvolledig.",
       "invalidPage": "Ongeldige pagina",
-      "recordingFailed": "Registratie mislukt ({{1}}): {{2}}, {{3}} / {{4}}.",
-      "serviceEntriesCopiedUpTo": "Servicevermeldingen gekopieerd tot {{1}}",
       "auditCapacityReservedForOperations": "Auditcapaciteit gereserveerd voor bewerkingen",
       "aBackupFileCouldNot": "Een back-upbestand kon niet worden gelezen ({{1}})",
       "aBackupFileCouldNotBe": "Een back-upbestand kon niet op tijd worden gelezen",
@@ -4326,7 +4347,6 @@
       "error": "FOUT",
       "eventId": "Gebeurtenis-id",
       "eventType": "Gebeurtenistype",
-      "eventsWaitingToBeSaved": "Gebeurtenissen die nog moeten worden opgeslagen, konden niet worden geteld; deze export is mogelijk onvolledig.",
       "expectedABackupReaderAudit": "Auditgebeurtenis van de Backup Reader verwacht",
       "expectedAFrameworkRequest": "Frameworkaanvraag verwacht.",
       "expectedAnOpenintunebaselineRequest": "OpenIntuneBaseline-aanvraag verwacht.",
@@ -4432,7 +4452,6 @@
       "noLongerAppliedToDevices": "Niet meer toegepast op apparaten: {{label1}}",
       "noMetadataFoundForThis": "Geen metagegevens gevonden voor deze tenant",
       "noPoliciesOrAppsWere": "Er zijn geen beleidsregels of apps geschreven. Controleer de mislukte wijzigingen van Entra-groepen en start een nieuw herstel.",
-      "noRecordedEventsWereWaiting": "Er waren geen geregistreerde gebeurtenissen die nog moesten worden opgeslagen.",
       "noRecordedFingerprintInThis": "Geen geregistreerde vingerafdruk in deze back-up.",
       "noSettingsCatalogSettingsWere": "Er zijn geen instellingen uit de instellingencatalogus opgegeven om te controleren.",
       "notCheckedTheFileCould": "Niet gecontroleerd: het bestand kon niet worden gelezen.",
@@ -4461,7 +4480,6 @@
       "previewTheSelectedPoliciesIn": "Bekijk opnieuw een voorbeeld van de geselecteerde beleidsregels in TenuVault.",
       "readableAndDecryptable": "Leesbaar en te ontsleutelen",
       "readingSettingNames": "Namen van instellingen lezen",
-      "recordedEventsAreStillWaiting": "{{1}} geregistreerde gebeurtenissen moeten nog in de opslag worden opgeslagen en staan niet in deze export.",
       "recordedFingerprint": "Geregistreerde vingerafdruk",
       "recoveryCouldNotBeRead": "Herstelgegevens konden niet worden gelezen.",
       "recreatingGroupsRequiresTheDelegated": "Voor het opnieuw maken van groepen is de gedelegeerde machtiging {{1}} vereist. U kunt toewijzingen nog wel aan bestaande groepen koppelen.",
@@ -7300,7 +7318,8 @@
       "waitForActiveWorkTo": "Wacht tot actieve bewerkingen zijn voltooid en probeer het opnieuw.",
       "waitForTheCurrentTransfer": "Wacht op de huidige overdracht.",
       "windowsInstallationRequired": "Windows-installatie vereist",
-      "workerInitializationFailed": "Initialisatie van werkproces mislukt"
+      "workerInitializationFailed": "Initialisatie van werkproces mislukt",
+      "serviceIsStillConnected": "De service is nog verbonden"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Voor herstel is goedkeuring in de app vereist.",

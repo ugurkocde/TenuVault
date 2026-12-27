@@ -403,15 +403,66 @@ it("shows missing service copies and lets admins acknowledge a recording failure
       expect(input.acknowledgeFailure).toEqual({ ...gap, acknowledged: false })
       acknowledged = true
     }
-    return Response.json({ gaps: true, servicePending: 4, serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
+    return Response.json({ sources: { serviceQueue: { state: "gap", count: 4 }, serviceCopy: { state: "gap" },
+      recordingFailures: { state: acknowledged ? "complete" : "gap", count: 2 } }, serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
   }))
   await render()
   expect(text().indexOf("Audit trail")).toBeLessThan(text().indexOf("Recording failed"))
-  expect(text()).toContain("Service entries not copied yet")
+  expect(text()).toContain("Recover them before copying again")
   expect(text()).toContain("Waiting in Windows service (4)")
-  expect(text()).toContain("Coverage is incomplete or unknown.")
-  expect(button("Copy service history…")).toBeTruthy()
+  expect(text()).toContain("This audit trail may be incomplete")
+  expect(button("Recover waiting entries")).toBeTruthy()
   await act(async () => button("Acknowledge").click())
   expect(acknowledged).toBe(true)
   expect(text()).not.toContain("Recording failed")
+})
+
+it.each([51, 52, 500])("healthy paging has no coverage warning (%i)", async total => {
+  state.selected = tenant(1, "one")
+  stubApi(() => total)
+  await render()
+  expect(text()).not.toContain("This audit trail may be incomplete")
+  expect(text()).not.toContain("Coverage is incomplete or unknown")
+}, 30000)
+
+it("combines gaps and clears retired service notice without hiding cloud status", async () => {
+  state.selected = tenant(1, "one")
+  let retired = false
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("stats")) return Response.json({})
+    if (JSON.parse(String(init.body)).retireService) retired = true
+    return Response.json({ data: [], pendingCount: 0, sources: {
+      serviceQueue: { state: "unknown", disconnected: true, retired }, cloudQueue: { state: "gap", count: 3 },
+    } })
+  }))
+  await render()
+  expect(text()).toContain("This audit trail may be incomplete")
+  expect(text()).toContain("Open cloud backup")
+  expect(document.querySelectorAll('[data-audit-notice]')).toHaveLength(1)
+  await act(async () => button("Service retired, accept remaining gap").click())
+  expect(retired).toBe(true)
+  expect(text()).not.toContain("Service retired, accept remaining gap")
+  expect(text()).toContain("Open cloud backup")
+})
+
+it.each(["desktopQueue", "serviceQueue", "unassigned", "incompleteDetails", "unreadableFiles"])("clears the %s notice after refresh confirms recovery", async key => {
+  state.selected = tenant(1, "one")
+  let healthy = false
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], pendingCount: 0, sources: { [key]: { state: healthy ? "complete" : "unknown" } } })))
+  await render()
+  const notice = document.querySelector("[data-audit-notice]")
+  expect(notice).toBeTruthy()
+  healthy = true
+  await act(async () => notice!.querySelector("button")!.click())
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
+})
+
+it("shows a recent copy quietly with no notice or copy action", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], pendingCount: 0, serviceCopiedAt: new Date().toISOString(), sources: { serviceCopy: { state: "complete" } } })))
+  await render()
+  expect(text()).toContain("Service entries included up to")
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
 })

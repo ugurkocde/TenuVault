@@ -2913,9 +2913,11 @@ async function bootstrap(): Promise<void> {
           appStore.set(serviceCopyKey(id, folder), snapshot)
           appStore.delete("audit.serviceIncomplete." + id)
         }
-        await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
+        await dialog.showMessageBox(mainWindow!, { type: skipped || current.auditPending !== 0 ? "warning" : "info", title: "Shared backup history",
           message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
-          detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })
+          detail: current.auditPending == null ? "Refresh service status before copying history again."
+            : current.auditPending > 0 ? "Choose Recover waiting entries before copying service history again."
+            : "If backups are missing, check the service recovery key and try again after the backup finishes." })
       } finally { importingArchive = false }
       return current
     }

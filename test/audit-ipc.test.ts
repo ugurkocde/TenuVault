@@ -127,14 +127,17 @@ it("records only activation when Replace license installs the first key", async 
 
 it.each([null, undefined, 2, 0])("only records a complete history copy with a confirmed empty queue (%s)", async auditPending => {
   const keys: string[] = []
+  const messages: string[] = []
   const { invoke } = harness("backups:managed", {
     process: { platform: "win32", env: { ProgramData: "shared" } }, join: String,
     managed: { request: async () => ({ status: { account: "local", auditPending } }) },
-    dialog: { showMessageBox: async () => ({ response: 1 }) }, assertLocalFolderIdle: () => {}, importingArchive: false,
+    dialog: { showMessageBox: async (_: unknown, box: { detail: string }) => { messages.push(box.detail); return { response: 1 } } }, assertLocalFolderIdle: () => {}, importingArchive: false,
     localFolder: () => "folder", backupKeys: { existingKeyring: () => [] }, serviceCopyKey: () => "copy",
     copyVerifiedBackups: async () => ({ copied: 1, skipped: 0 }),
     appStore: { set: (key: string) => keys.push(key), delete: () => {} },
   })
   await invoke(id, { action: "history" })
   expect(keys.includes("copy")).toBe(auditPending === 0)
+  if (auditPending) expect(messages.at(-1)).toContain("Recover waiting entries")
+  if (auditPending == null) expect(messages.at(-1)).toContain("Refresh")
 })

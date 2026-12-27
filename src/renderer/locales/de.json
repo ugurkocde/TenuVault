@@ -315,7 +315,14 @@
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
     "lastServicePending": "Letzter bekannter Stand: {{total}}",
     "serviceWaiting": "Im Windows-Dienst ausstehend ({{total}})",
-    "unknownCoverage": "Die Abdeckung ist unvollständig oder unbekannt.",
+    "unknownCoverage": "Dieser Prüfverlauf ist möglicherweise unvollständig",
+    "retireService": "Dienst stillgelegt, verbleibende Lücke akzeptieren",
+    "openCloud": "Cloudsicherung öffnen",
+    "cloudQueue": "Prüfeinträge der Cloudsicherung ({{total}})",
+    "includedUntil": "Diensteinträge bis {{time}} enthalten",
+    "missingTenant": "Einträge ohne Mandanten ({{total}})",
+    "recoverBeforeCopy": "Einträge des Dienstes stehen noch aus. Stellen Sie diese vor dem erneuten Kopieren wieder her.",
+    "acceptedRetirement": "Lücke des stillgelegten Dienstes akzeptiert",
     "acknowledgeFailed": "Der Aufzeichnungsfehler konnte nicht bestätigt werden.",
     "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",
     "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto. Ein Lauf kann den Status „Ungewiss“ behalten.",
@@ -3046,7 +3053,22 @@
       "throttledByMicrosoftRetryingIn": "Von Microsoft gedrosselt, neuer Versuch in {{1}} s",
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-Lauf rückgängig machen",
       "unexpectedError": "Unerwarteter Fehler",
-      "unknownUser": "Unbekannter Benutzer"
+      "unknownUser": "Unbekannter Benutzer",
+      "cloudAuditDeliveryGaps": "Lücken bei der Cloud-Protokollierung: ",
+      "cloudBackupQueueUnknown": "Status der Cloud-Warteschlange unbekannt.",
+      "entriesWithIncompleteDetails": "Einträge mit unvollständigen Details: ",
+      "eventsWaitingToBeSaved": "Ausstehende Ereignisse konnten nicht gezählt werden.",
+      "recordedEventsAreStillWaiting": "{{1}} aufgezeichnete Ereignisse warten noch auf das Speichern.",
+      "recordingFailed": "Aufzeichnung fehlgeschlagen: ",
+      "serviceEntriesCopiedUpTo": "Diensteinträge kopiert bis ",
+      "serviceEntriesIncludedUpTo": "Diensteinträge enthalten bis ",
+      "serviceRetired": "Dienst stillgelegt.",
+      "serviceUnavailable": "Dienst nicht verfügbar",
+      "thisAuditTrailMayBe": "Dieser Prüfverlauf ist möglicherweise unvollständig.",
+      "unassignedEntriesExcludedInThis": "Ausgeschlossene Einträge ohne Mandanten in diesem Zeitraum: ",
+      "unreadableFiles": "Nicht lesbare Dateien: ",
+      "waitingInWindowsService": "Im Windows-Dienst ausstehend: ",
+      "windowsServiceQueueUnknown": "Status der Windows-Dienstwarteschlange unbekannt."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Verschlüsselte Dienstsicherungen und Protokolleinträge für {{1}} in dieses Profil kopieren?",
@@ -3263,7 +3285,9 @@
       "waitForThisBackupTo": "Warten Sie, bis diese Sicherung abgeschlossen ist.",
       "windowsCertificatesAndManagedIdentities": "Windows-Zertifikate und verwaltete Identitäten sind unter Windows verfügbar.",
       "yourAccountCannotWriteTo": "Ihr Konto kann nicht in den Statuscontainer des Watchers schreiben. Es benötigt die Rolle \"Mitwirkender an Storage-Blobdaten\" (Storage Blob Data Contributor) für das Speicherkonto für Sicherungen, wie sie New-TenuVaultStorage.ps1 zuweist.",
-      "yourProxyAsksTenuvaultTo": "Ihr Proxy fordert TenuVault zur Anmeldung auf"
+      "yourProxyAsksTenuvaultTo": "Ihr Proxy fordert TenuVault zur Anmeldung auf",
+      "chooseRecoverWaitingEntriesBefore": "Wählen Sie „Ausstehende Einträge wiederherstellen“, bevor Sie den Dienstverlauf erneut kopieren.",
+      "refreshServiceStatusBeforeCopying": "Aktualisieren Sie den Dienststatus, bevor Sie den Verlauf erneut kopieren."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -4188,11 +4212,8 @@
       "yourComputersClockDiffersFrom": "Die Uhr Ihres Computers weicht um etwa {{1}} Stunden von der Microsoft-Zeit ab. Alte Sicherungen werden beibehalten, bis dies korrigiert ist."
     },
     "backupApi": {
-      "unassignedEntriesExcludedInThis": "Ausgeschlossene nicht zugewiesene Einträge in diesem Zeitraum: {{1}}.",
       "thisExportMayBeIncomplete": "Dieser Export ist möglicherweise unvollständig.",
       "invalidPage": "Ungültige Seite",
-      "recordingFailed": "Aufzeichnung fehlgeschlagen ({{1}}): {{2}}, {{3}} / {{4}}.",
-      "serviceEntriesCopiedUpTo": "Diensteinträge kopiert bis {{1}}",
       "auditCapacityReservedForOperations": "Protokollkapazität für Vorgänge reserviert",
       "aBackupFileCouldNot": "Eine Sicherungsdatei konnte nicht gelesen werden ({{1}})",
       "aBackupFileCouldNotBe": "Eine Sicherungsdatei konnte nicht rechtzeitig gelesen werden",
@@ -4326,7 +4347,6 @@
       "error": "FEHLER",
       "eventId": "Ereignis-ID",
       "eventType": "Ereignistyp",
-      "eventsWaitingToBeSaved": "Die Anzahl der noch zu speichernden Ereignisse konnte nicht ermittelt werden; dieser Export ist möglicherweise unvollständig.",
       "expectedABackupReaderAudit": "Ein Überwachungsereignis des Backup Readers wurde erwartet",
       "expectedAFrameworkRequest": "Eine Framework-Anforderung wurde erwartet.",
       "expectedAnOpenintunebaselineRequest": "Eine OpenIntuneBaseline-Anforderung wurde erwartet.",
@@ -4432,7 +4452,6 @@
       "noLongerAppliedToDevices": "Nicht mehr auf Geräte angewendet: {{label1}}",
       "noMetadataFoundForThis": "Keine Metadaten für diesen Mandanten gefunden",
       "noPoliciesOrAppsWere": "Es wurden keine Richtlinien oder Apps geschrieben. Prüfen Sie die fehlgeschlagenen Änderungen an Entra-Gruppen, und starten Sie eine neue Wiederherstellung.",
-      "noRecordedEventsWereWaiting": "Es waren keine aufgezeichneten Ereignisse zu speichern.",
       "noRecordedFingerprintInThis": "Kein erfasster Fingerabdruck in dieser Sicherung.",
       "noSettingsCatalogSettingsWere": "Es wurden keine Einstellungen aus dem Einstellungskatalog zur Prüfung angegeben.",
       "notCheckedTheFileCould": "Nicht geprüft: Die Datei konnte nicht gelesen werden.",
@@ -4461,7 +4480,6 @@
       "previewTheSelectedPoliciesIn": "Rufen Sie die Vorschau der ausgewählten Richtlinien in TenuVault erneut auf.",
       "readableAndDecryptable": "Lesbar und entschlüsselbar",
       "readingSettingNames": "Einstellungsnamen werden gelesen",
-      "recordedEventsAreStillWaiting": "{{1}} aufgezeichnete Ereignisse wurden noch nicht im Speicher gespeichert und sind nicht in diesem Export enthalten.",
       "recordedFingerprint": "Erfasster Fingerabdruck",
       "recoveryCouldNotBeRead": "Die Wiederherstellung konnte nicht gelesen werden.",
       "recreatingGroupsRequiresTheDelegated": "Das Neuerstellen von Gruppen erfordert die delegierte Berechtigung {{1}}. Sie können Zuweisungen weiterhin vorhandenen Gruppen neu zuordnen.",
@@ -7300,7 +7318,8 @@
       "waitForActiveWorkTo": "Warten Sie, bis aktive Vorgänge abgeschlossen sind, und versuchen Sie es erneut.",
       "waitForTheCurrentTransfer": "Warten Sie auf die aktuelle Übertragung.",
       "windowsInstallationRequired": "Windows-Installation erforderlich",
-      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen"
+      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen",
+      "serviceIsStillConnected": "Der Dienst ist noch verbunden"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Eine Wiederherstellung erfordert eine Genehmigung in der App.",

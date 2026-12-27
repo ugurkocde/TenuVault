@@ -315,7 +315,14 @@
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
     "lastServicePending": "Bilinen son sayı: {{total}}",
     "serviceWaiting": "Windows hizmetinde bekleyen ({{total}})",
-    "unknownCoverage": "Kapsam eksik veya bilinmiyor.",
+    "unknownCoverage": "Bu denetim izi eksik olabilir",
+    "retireService": "Hizmet kullanımdan kaldırıldı, kalan boşluğu kabul et",
+    "openCloud": "Bulut yedeklemesini aç",
+    "cloudQueue": "Bulut yedeklemesi denetim kayıtları ({{total}})",
+    "includedUntil": "{{time}} tarihine kadar olan hizmet kayıtları dahil",
+    "missingTenant": "Kiracısı olmayan kayıtlar ({{total}})",
+    "recoverBeforeCopy": "Hizmet kayıtları bekliyor. Yeniden kopyalamadan önce bunları kurtarın.",
+    "acceptedRetirement": "Kaldırılan hizmetin eksik kayıtları kabul edildi",
     "acknowledgeFailed": "Kayıt hatası onaylanamadı.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",
     "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir. Çalışma durumu belirsiz kalabilir.",
@@ -3046,7 +3053,22 @@
       "throttledByMicrosoftRetryingIn": "Microsoft tarafından kısıtlandı, {{1}} sn sonra yeniden denenecek",
       "undoOpenintunebaselineRun": "OpenIntuneBaseline çalıştırmasını geri al",
       "unexpectedError": "Beklenmeyen hata",
-      "unknownUser": "Bilinmeyen kullanıcı"
+      "unknownUser": "Bilinmeyen kullanıcı",
+      "cloudAuditDeliveryGaps": "Bulut denetimi teslimat eksikleri: ",
+      "cloudBackupQueueUnknown": "Bulut yedekleme kuyruğu bilinmiyor.",
+      "entriesWithIncompleteDetails": "Ayrıntıları eksik kayıtlar: ",
+      "eventsWaitingToBeSaved": "Kaydedilmeyi bekleyen olaylar sayılamadı.",
+      "recordedEventsAreStillWaiting": "{{1}} olay hâlâ kaydedilmeyi bekliyor.",
+      "recordingFailed": "Kayıt başarısız: ",
+      "serviceEntriesCopiedUpTo": "Hizmet kayıtlarının kopyalandığı son tarih: ",
+      "serviceEntriesIncludedUpTo": "Dahil edilen son hizmet kaydı tarihi: ",
+      "serviceRetired": "Hizmet kullanımdan kaldırıldı.",
+      "serviceUnavailable": "Hizmet kullanılamıyor",
+      "thisAuditTrailMayBe": "Bu denetim izi eksik olabilir.",
+      "unassignedEntriesExcludedInThis": "Bu dönemde hariç tutulan kiracısız kayıtlar: ",
+      "unreadableFiles": "Okunamayan dosyalar: ",
+      "waitingInWindowsService": "Windows hizmetinde bekleyen: ",
+      "windowsServiceQueueUnknown": "Windows hizmet kuyruğu bilinmiyor."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "{{1}} için şifreli hizmet yedekleri ve denetim kayıtları bu profile kopyalansın mı?",
@@ -3263,7 +3285,9 @@
       "waitForThisBackupTo": "Bu yedeklemenin tamamlanmasını bekleyin.",
       "windowsCertificatesAndManagedIdentities": "Windows sertifikaları ve yönetilen kimlikler Windows'ta kullanılabilir.",
       "yourAccountCannotWriteTo": "Hesabınız izleyicinin durum kapsayıcısına yazamıyor. Hesabın yedek depolama hesabında, New-TenuVaultStorage.ps1 betiğinin verdiği Storage Blob Data Contributor rolüne ihtiyacı var.",
-      "yourProxyAsksTenuvaultTo": "Ara sunucunuz TenuVault'tan oturum açmasını istiyor"
+      "yourProxyAsksTenuvaultTo": "Ara sunucunuz TenuVault'tan oturum açmasını istiyor",
+      "chooseRecoverWaitingEntriesBefore": "Hizmet geçmişini yeniden kopyalamadan önce Bekleyen kayıtları kurtar seçeneğini belirleyin.",
+      "refreshServiceStatusBeforeCopying": "Geçmişi yeniden kopyalamadan önce hizmet durumunu yenileyin."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -4188,11 +4212,8 @@
       "yourComputersClockDiffersFrom": "Bilgisayarınızın saati ile Microsoft'un saati arasında yaklaşık {{1}} saat fark var. Bu düzeltilene kadar eski yedekler tutulur."
     },
     "backupApi": {
-      "unassignedEntriesExcludedInThis": "Bu dönemde hariç tutulan atanmamış kayıtlar: {{1}}.",
       "thisExportMayBeIncomplete": "Bu dışa aktarma eksik olabilir.",
       "invalidPage": "Geçersiz sayfa",
-      "recordingFailed": "Kayıt başarısız ({{1}}): {{2}}, {{3}} / {{4}}.",
-      "serviceEntriesCopiedUpTo": "Hizmet kayıtlarının kopyalandığı son tarih {{1}}",
       "auditCapacityReservedForOperations": "Denetim kapasitesi işlemler için ayrıldı",
       "aBackupFileCouldNot": "Bir yedek dosyası okunamadı ({{1}})",
       "aBackupFileCouldNotBe": "Bir yedek dosyası zamanında okunamadı",
@@ -4326,7 +4347,6 @@
       "error": "HATA",
       "eventId": "Olay kimliği",
       "eventType": "Olay türü",
-      "eventsWaitingToBeSaved": "Kaydedilmeyi bekleyen olaylar sayılamadı; bu dışarı aktarma eksik olabilir.",
       "expectedABackupReaderAudit": "Bir Backup Reader denetim olayı bekleniyordu",
       "expectedAFrameworkRequest": "Bir çerçeve isteği bekleniyordu.",
       "expectedAnOpenintunebaselineRequest": "Bir OpenIntuneBaseline isteği bekleniyordu.",
@@ -4432,7 +4452,6 @@
       "noLongerAppliedToDevices": "Artık cihazlara uygulanmıyor: {{label1}}",
       "noMetadataFoundForThis": "Bu kiracı için meta veri bulunamadı",
       "noPoliciesOrAppsWere": "Hiçbir ilke veya uygulama yazılmadı. Başarısız Entra grubu değişikliklerini inceleyin ve yeni bir geri yükleme başlatın.",
-      "noRecordedEventsWereWaiting": "Kaydedilmeyi bekleyen olay yoktu.",
       "noRecordedFingerprintInThis": "Bu yedekte kaydedilmiş parmak izi yok.",
       "noSettingsCatalogSettingsWere": "Denetlenecek ayarlar kataloğu ayarı verilmedi.",
       "notCheckedTheFileCould": "Denetlenmedi: dosya okunamadı.",
@@ -4461,7 +4480,6 @@
       "previewTheSelectedPoliciesIn": "Seçilen ilkelerin TenuVault'ta yeniden önizlemesini yapın.",
       "readableAndDecryptable": "Okunabilir ve şifresi çözülebilir",
       "readingSettingNames": "Ayar adları okunuyor",
-      "recordedEventsAreStillWaiting": "{{1}} olay hâlâ depolamaya kaydedilmeyi bekliyor ve bu dışarı aktarmada yer almıyor.",
       "recordedFingerprint": "Kaydedilen parmak izi",
       "recoveryCouldNotBeRead": "Kurtarma okunamadı.",
       "recreatingGroupsRequiresTheDelegated": "Grupları yeniden oluşturmak için temsilci {{1}} izni gerekir. Atamaları yine de mevcut gruplara yeniden eşleyebilirsiniz.",
@@ -7300,7 +7318,8 @@
       "waitForActiveWorkTo": "Etkin işlerin bitmesini bekleyin ve yeniden deneyin.",
       "waitForTheCurrentTransfer": "Geçerli aktarımı bekleyin.",
       "windowsInstallationRequired": "Windows yüklemesi gerekli",
-      "workerInitializationFailed": "Çalışan işlemi başlatılamadı"
+      "workerInitializationFailed": "Çalışan işlemi başlatılamadı",
+      "serviceIsStillConnected": "Hizmet hâlâ bağlı"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Geri yükleme için uygulama içinde onay gerekir.",

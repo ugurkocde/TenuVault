@@ -315,7 +315,14 @@
     "recordingFailed": "Recording failed. Some entries could not be queued.",
     "lastServicePending": "Last known count: {{total}}",
     "serviceWaiting": "Waiting in Windows service ({{total}})",
-    "unknownCoverage": "Coverage is incomplete or unknown.",
+    "unknownCoverage": "This audit trail may be incomplete",
+    "retireService": "Service retired, accept remaining gap",
+    "openCloud": "Open cloud backup",
+    "cloudQueue": "Cloud backup audit entries ({{total}})",
+    "includedUntil": "Service entries included up to {{time}}",
+    "missingTenant": "Entries without a tenant ({{total}})",
+    "recoverBeforeCopy": "Service history still has waiting entries. Recover them before copying again.",
+    "acceptedRetirement": "Accepted retired service gap",
     "acknowledgeFailed": "Could not acknowledge the recording failure.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",
     "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account. A run may remain Uncertain.",
@@ -3046,7 +3053,22 @@
       "throttledByMicrosoftRetryingIn": "Throttled by Microsoft, retrying in {{1}}s",
       "undoOpenintunebaselineRun": "Undo OpenIntuneBaseline run",
       "unexpectedError": "Unexpected error",
-      "unknownUser": "Unknown user"
+      "unknownUser": "Unknown user",
+      "cloudAuditDeliveryGaps": "Cloud audit delivery gaps: ",
+      "cloudBackupQueueUnknown": "Cloud backup queue unknown.",
+      "entriesWithIncompleteDetails": "Entries with incomplete details: ",
+      "eventsWaitingToBeSaved": "Events waiting to be saved could not be counted.",
+      "recordedEventsAreStillWaiting": "{{1}} recorded events are still waiting to be saved.",
+      "recordingFailed": "Recording failed: ",
+      "serviceEntriesCopiedUpTo": "Service entries copied up to ",
+      "serviceEntriesIncludedUpTo": "Service entries included up to ",
+      "serviceRetired": "Service retired.",
+      "serviceUnavailable": "Service unavailable",
+      "thisAuditTrailMayBe": "This audit trail may be incomplete.",
+      "unassignedEntriesExcludedInThis": "Unassigned entries excluded in this period: ",
+      "unreadableFiles": "Unreadable files: ",
+      "waitingInWindowsService": "Waiting in Windows service: ",
+      "windowsServiceQueueUnknown": "Windows service queue unknown."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copy encrypted service backups and audit entries for {{1}} to this profile?",
@@ -3263,7 +3285,9 @@
       "waitForThisBackupTo": "Wait for this backup to finish.",
       "windowsCertificatesAndManagedIdentities": "Windows certificates and managed identities are available on Windows.",
       "yourAccountCannotWriteTo": "Your account cannot write to the watcher's state container. It needs Storage Blob Data Contributor on the backup storage account, as New-TenuVaultStorage.ps1 grants.",
-      "yourProxyAsksTenuvaultTo": "Your proxy asks TenuVault to sign in"
+      "yourProxyAsksTenuvaultTo": "Your proxy asks TenuVault to sign in",
+      "chooseRecoverWaitingEntriesBefore": "Choose Recover waiting entries before copying service history again.",
+      "refreshServiceStatusBeforeCopying": "Refresh service status before copying history again."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -4188,11 +4212,8 @@
       "yourComputersClockDiffersFrom": "Your computer's clock differs from Microsoft's time by about {{1}} hours. Old backups are kept until it is corrected."
     },
     "backupApi": {
-      "unassignedEntriesExcludedInThis": "Unassigned entries excluded in this period: {{1}}.",
       "thisExportMayBeIncomplete": "This export may be incomplete.",
       "invalidPage": "Invalid page",
-      "recordingFailed": "Recording failed ({{1}}): {{2}}, {{3}} / {{4}}.",
-      "serviceEntriesCopiedUpTo": "Service entries copied up to {{1}}",
       "auditCapacityReservedForOperations": "Audit capacity reserved for operations",
       "aBackupFileCouldNot": "A backup file could not be read ({{1}})",
       "aBackupFileCouldNotBe": "A backup file could not be read in time",
@@ -4326,7 +4347,6 @@
       "error": "ERROR",
       "eventId": "Event ID",
       "eventType": "Event type",
-      "eventsWaitingToBeSaved": "Events waiting to be saved could not be counted; this export may be incomplete.",
       "expectedABackupReaderAudit": "Expected a Backup Reader audit event",
       "expectedAFrameworkRequest": "Expected a framework request.",
       "expectedAnOpenintunebaselineRequest": "Expected an OpenIntuneBaseline request.",
@@ -4432,7 +4452,6 @@
       "noLongerAppliedToDevices": "{{label1}} no longer applied to devices",
       "noMetadataFoundForThis": "No metadata found for this tenant",
       "noPoliciesOrAppsWere": "No policies or apps were written. Review the failed Entra group changes and start a new restore.",
-      "noRecordedEventsWereWaiting": "No recorded events were waiting to be saved.",
       "noRecordedFingerprintInThis": "No recorded fingerprint in this backup.",
       "noSettingsCatalogSettingsWere": "No Settings Catalog settings were given to check.",
       "notCheckedTheFileCould": "Not checked: the file could not be read.",
@@ -4461,7 +4480,6 @@
       "previewTheSelectedPoliciesIn": "Preview the selected policies in TenuVault again.",
       "readableAndDecryptable": "Readable and decryptable",
       "readingSettingNames": "Reading setting names",
-      "recordedEventsAreStillWaiting": "{{1}} recorded events are still waiting to be saved to storage and are not in this export.",
       "recordedFingerprint": "Recorded fingerprint",
       "recoveryCouldNotBeRead": "Recovery could not be read.",
       "recreatingGroupsRequiresTheDelegated": "Recreating groups requires the delegated {{1}} permission. You can still remap assignments to existing groups.",
@@ -7300,7 +7318,8 @@
       "waitForActiveWorkTo": "Wait for active work to finish and try again.",
       "waitForTheCurrentTransfer": "Wait for the current transfer.",
       "windowsInstallationRequired": "Windows installation required",
-      "workerInitializationFailed": "Worker initialization failed"
+      "workerInitializationFailed": "Worker initialization failed",
+      "serviceIsStillConnected": "Service is still connected"
     },
     "mcp": {
       "aRestoreRequiresInApp": "A restore requires in-app approval.",
