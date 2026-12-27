@@ -575,6 +575,18 @@
       "transcriptMarkdown": "# Turn on and test Local MCP\n\n**00:00:02.400** Check which tenants you want to share.\n\n**00:00:06.000** Keep client access read-only.\n\n**00:00:09.000** Turn on the local server.\n\n**00:00:12.167** Review what the AI provider can receive.\n\n**00:00:15.900** Confirm only if sharing is approved.\n\n**00:00:19.367** Test the server on this computer.\n\n**00:00:22.633** Check that the server responded.\n",
       "videoSha256": "77449dff17b32a72f200a996766392a548081a8031c4a2ef65c1d734f15aa158",
       "publishedAt": "2026-12-27T22:12:06.543Z"
+    },
+    {
+      "id": "FV-58",
+      "title": "Add TenuVault to Codex",
+      "docsFile": "src/content/docs/mcp/clients.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-58-clients/497309e899d8310e/fv-58-clients.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-58-clients/497309e899d8310e/fv-58-clients-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-58-clients/497309e899d8310e/fv-58-clients.vtt",
+      "transcriptMarkdown": "# Add TenuVault to Codex\n\n**00:00:02.400** Find your approved client in Local MCP.\n\n**00:00:06.067** Select Install beside Codex.\n\n**00:00:09.233** Check the tenant you are sharing.\n\n**00:00:12.500** Review what the AI provider can receive.\n\n**00:00:16.233** Confirm the installation.\n\n**00:00:19.400** Configured means the entry was saved.\n\n**00:00:22.933** Start a new Codex session.\n\n**00:00:25.900** Ask Codex to list your shared tenants.\n",
+      "videoSha256": "497309e899d8310e7268fcc1afa508d115f1d58a098dbcf608f1dbff326e96f5",
+      "publishedAt": "2026-12-27T22:12:56.823Z"
     }
   ]
 }
