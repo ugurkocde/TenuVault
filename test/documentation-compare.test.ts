@@ -92,6 +92,21 @@ it("ignores absent versus null inventory properties while reporting actual value
   expect((await delta(undefined, true))[0]?.fields.map(f => f.value)).toEqual(["Not captured", "true"])
 })
 
+it("shows cleared versions as unset and keeps unsupported nonempty values withheld", async () => {
+  const capture = (day: "01" | "02", osMinimumVersion: string | null) => snapshot(day, {
+    DeviceConfigurations: [{ id: "p", assignments: [], osMinimumVersion }],
+  })
+  const delta = async (before: string | null, after: string | null) =>
+    compareDocuments(await capture("01", before), await capture("02", after)).sections[1]!.items
+  for (const blank of ["", "  "]) {
+    expect(await delta(null, blank)).toEqual([])
+    expect(await delta(blank, null)).toEqual([])
+    expect((await delta("10.0", blank))[0]?.fields.map(f => f.value)).toEqual(["10.0", "Unset"])
+    expect((await delta(blank, "10.0"))[0]?.fields.map(f => f.value)).toEqual(["Unset", "10.0"])
+  }
+  expect((await delta("10.0", "not-a-version"))[0]?.fields.map(f => f.value)).toEqual(["10.0", "Value withheld"])
+})
+
 it.each([
   ["CompliancePolicies", "scheduledActionsForRule"],
   ["DeviceConfigurations", "omaSettings"],

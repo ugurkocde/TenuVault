@@ -119,9 +119,11 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const label = humanize(path)
     if (Array.isArray(value)) {
       field(label + " (count)", String(value.length), { countOf: label, ...(value.length === 0 && { empty: true }) })
+    } else if (value === null || (typeof value === "string" && !value.trim())) {
+      field(label, "Unset", { empty: true })
     } else {
       const version = /version$/i.test(label) && typeof value === "string" && /^(Windows (10|11), version )?[0-9.H]{1,20}$/i.test(value)
-      field(label, scalar(value) || token(value) || (version ? value : hidden), value === null ? { empty: true } : undefined)
+      field(label, scalar(value) || token(value) || (version ? value : hidden))
     }
   }
   if (Array.isArray(source.omaSettings)) field("OMA values", hidden, { coverage: true })

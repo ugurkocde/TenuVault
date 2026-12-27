@@ -147,7 +147,7 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
   const fields = []
   for (const key of new Set([...old.keys(), ...current.keys()])) {
     const a = old.get(key), b = current.get(key)
-    // Missing, null and [] are equivalent for optional inventory properties.
+    // Missing, null, blank and [] are equivalent for optional inventory properties.
     // Keep the captured representation when the other side has a real value.
     if ((a?.empty ?? true) && (b?.empty ?? true)) continue
     if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
