@@ -3,9 +3,9 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "65 Intune object types in eleven areas, including four Windows 365 types and Cloud PKI authority records available by opt-in. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. Coverage spans eleven areas. To opt in to the four Windows 365 types or Cloud PKI authority records, you need TenuVault 0.7 or later. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
-    answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
+    answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or Enterprise for that tenant."
   - question: "Are the groups that assignments target backed up?"
     answer: "Assignments are saved as references to groups. With group read access, the backup also saves a snapshot of each group that an assignment targets, so restore can remap or recreate a deleted group. The full group inventory, with settings and members as IDs, is backed up only when the opt-in Groups area of Entra ID is turned on."
   - question: "Are Windows update rings included?"
@@ -14,12 +14,29 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With every service and opt-in area selected, TenuVault backs up 78 types. To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/); the same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+With all services and opt-in areas enabled, TenuVault 0.7 covers 78 types. Of these, 43 are fully restorable, 15 are partly covered and 20 are record only.
 
-| Service | Available types | Coverage |
-| --- | ---: | --- |
-| Entra ID | 13 | [Device, authentication and terms of use settings](/backups/entra/), opt-in groups and devices, and three [Conditional Access](/backups/conditional-access/) types. |
-| Intune | 65 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
+| Service | Total | Backed up and restorable | Partly | Record only |
+| --- | ---: | ---: | ---: | ---: |
+| [Intune](/backups/intune/) | 65 | 41 | 11 | 13 |
+| [Entra ID](/backups/entra/) | 13 | 2 | 4 | 7 |
+| Total | 78 | 43 | 15 | 20 |
+
+* **Backed up and restorable** means TenuVault saves settings and any supported assignments, compares them for drift and can restore them.
+* **Partly** means TenuVault backs up and compares the type but cannot read or restore every part.
+* **Record only** means TenuVault saves a record for drift comparison and never writes it back.
+
+The 11 partly covered Intune types are device configuration profiles, settings catalog and endpoint security policies, Windows feature update profiles, apps, Windows Information Protection (MDM), Windows 365 alert rules, Autopilot devices, Apple automated device enrollment, Remote Help settings, built-in role assignments and derived credential settings.
+
+Windows 365 restore has [additional limits](/restore/limitations/#windows-365).
+
+The four partly covered Entra ID types are [Conditional Access policies](/backups/conditional-access/), groups, MDM enrollment policies and MAM enrollment policies. Microsoft-managed policies are saved only for drift comparison. Only eligible cloud security groups can be restored. For both enrollment policies, TenuVault restores only the user scope in place. Service URLs and the device registration setting stay unchanged.
+
+Stable version 0.6.6 covers 69 types. Of the 56 Intune types, 37 are fully restorable, 8 are partly covered and 11 are record only. Of the 13 Entra ID types, 2 are fully restorable, 2 are partly covered and 9 are record only.
+
+Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tunnel types, Remote Help settings and Windows data processor settings. It also adds in-place restore of Apple automated device enrollment profiles and the MDM and MAM user scopes.
+
+To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. That table rates individual features, so its status can differ from the type counts here. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 ## Read the coverage count
 
@@ -29,7 +46,7 @@ With every service and opt-in area selected, TenuVault backs up 78 types. To loo
 
 ## Intune audit events
 
-Each Pro or MSP desktop or cloud configuration backup that includes Intune also saves an [Intune audit archive](/audit-log/#archived-intune-audit-events) when Microsoft Graph returns the events. For cloud backups, [turn archiving on in the setup](/backups/cloud/#archive-the-intune-audit-log) first. Backups made by the [shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) do not include it. The configured backup scope applies to policies and inventory. The audit archive covers tenant-wide events within its recorded window and can be exported from **Backup Details**. The Backup Reader and cloud managed identity already use the application permission required to read these events, `DeviceManagementApps.Read.All`.
+With [audit trail access](/audit-log/#plan-requirements), each desktop or cloud configuration backup that includes Intune also saves an [Intune audit archive](/audit-log/#archived-intune-audit-events) when Microsoft Graph returns the events. For cloud backups, [turn archiving on in the setup](/backups/cloud/#archive-the-intune-audit-log) first. Backups made by the [shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) do not include it. The configured backup scope applies to policies and inventory. The audit archive covers tenant-wide events within its recorded window and can be exported from **Backup Details**. The Backup Reader and cloud managed identity already use the application permission required to read these events, `DeviceManagementApps.Read.All`.
 
 ## How to read the tables
 

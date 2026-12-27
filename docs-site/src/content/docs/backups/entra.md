@@ -7,6 +7,8 @@ Turn on **Also back up Entra ID device and access settings** on the **Check** st
 
 ## Coverage
 
+Of the 13 Entra ID types in TenuVault 0.7, 2 are fully restorable, 4 are partly covered and 7 are record only. The two fully restorable types are named locations and authentication strengths.
+
 | Area | Types |
 | --- | --- |
 | Device settings | Device registration policy, including Windows LAPS, and MDM and MAM enrollment policies |

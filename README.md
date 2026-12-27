@@ -98,10 +98,16 @@ admin centers.
 
 ### What does TenuVault back up?
 
-65 Intune object types in eleven areas, from device configuration, compliance (including the tenant-wide
-compliance policy settings) and endpoint security to scripts, Windows updates, apps, app protection,
-enrollment and tenant administration, with their assignments where Intune has them. Four Windows 365 types and Cloud PKI authority records are available by opt-in. App installer
-files, Apple tokens and private keys cannot be exported by Microsoft Graph. See [What gets backed up](https://docs.tenuvault.com/backups/coverage/).
+Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only.
+The current stable version, 0.6.6, covers 56 Intune types.
+
+TenuVault backs up device configuration, compliance (including the tenant-wide compliance policy settings),
+endpoint security, scripts, Windows updates, apps, app protection, enrollment and tenant administration,
+with their assignments where Intune has them. In 0.7, four Windows 365 types and Cloud PKI authority
+records are available by opt-in. App installer files, Apple tokens and private keys cannot be exported by
+Microsoft Graph.
+See [What gets backed up](https://docs.tenuvault.com/backups/coverage/)
+for the Entra ID breakdown and restore limits.
 
 ### Where is my data stored?
 
