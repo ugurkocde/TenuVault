@@ -223,6 +223,7 @@ export function BackgroundTasksPanel() {
     })),
   ].sort((a, b) => (a.status === "running" ? 0 : 1) - (b.status === "running" ? 0 : 1) || b.startedAt - a.startedAt)
 
+  const hasFailed = tasks.some((task) => task.status === "failed")
   const runningCount = tasks.filter((task) => task.status === "running").length
   const shown = tasks.length > 0
 
@@ -266,13 +267,15 @@ export function BackgroundTasksPanel() {
         <div className="flex items-center gap-2 px-4 py-3">
           {runningCount > 0 ? (
             <LoaderCircle className="h-4 w-4 shrink-0 animate-spin text-blue-700" aria-hidden="true" />
+          ) : hasFailed ? (
+            <XCircle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
           ) : (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-green-700" aria-hidden="true" />
           )}
           <h2 className="flex-1 text-sm font-medium tracking-tight text-foreground">
             {ui("shell.backgroundActivity")}
             <span className="ml-2 font-normal text-muted-foreground">
-              {runningCount > 0 ? ui("common.countRunning", { count: runningCount }) : ui("common.done")}
+              {runningCount > 0 ? ui("common.countRunning", { count: runningCount }) : hasFailed ? ui("common.failed") : ui("common.done")}
             </span>
           </h2>
           {tasks.some((task) => task.status !== "running") && (
