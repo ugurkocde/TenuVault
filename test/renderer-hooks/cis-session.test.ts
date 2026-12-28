@@ -725,18 +725,20 @@ describe("Run again from a saved assessment of another pack", () => {
   })
 })
 
+const hubBenchmark = { id: "synthetic-os", name: "Synthetic OS", version: "9.9.9", levels: [1] }
+const reviewFindings = (container: HTMLElement) => [...container.querySelectorAll("button")].find(button => button.textContent.trim() === "Review findings")
+
 it("opens only the hub and routes through a saved result to the manual steps for one finding", async () => {
   appInfo.mockResolvedValue({ internalCisBenchmarks: false })
   stubService({ answer: body => body.action === "cis-catalog"
-    ? { body: { benchmarks: [{ id: "synthetic-os", name: "Synthetic OS", version: "9.9.9", levels: [1] }] } }
+    ? { body: { benchmarks: [hubBenchmark] } }
     : { body: { jobId: null } } })
   const { container } = render("/portal/frameworks/cis-benchmarks")
-  const review = () => [...container.querySelectorAll("button")].find(button => button.textContent.trim() === "Review findings")
-  await waitFor(() => !!review())
+  await waitFor(() => !!reviewFindings(container))
   expect(container.querySelector("footer details")?.hasAttribute("open")).toBe(true)
   expect(container.querySelector("#cis-results-header, #cis-delivered-title, [aria-label='CIS Benchmarks progress']")).toBeNull()
   expect(buttonNamed(container, "View read-only")).toBeUndefined()
-  await act(async () => review()!.click())
+  await act(async () => reviewFindings(container)!.click())
   await waitFor(() => !!buttonNamed(container, "Manual steps"))
   expect(buttonNamed(container, "Run again")?.disabled).toBe(false)
   expect(buttonNamed(container, "Fix")).toBeUndefined()
@@ -747,6 +749,41 @@ it("opens only the hub and routes through a saved result to the manual steps for
   await act(async () => buttonNamed(container, "Back to results")!.click())
   await waitFor(() => !container.querySelector("#hub-detail"))
   expect(document.activeElement?.id).toBe("finding-0:0")
+})
+
+it("returns from the hub to all open findings of the live run and opens another pack read-only", async () => {
+  appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+  const live = assessment("live", "Missing", "2026-10-17T10:00:00Z")
+  const other = { ...saved, reference: "synthetic-os 9.9.8 Level 1" }
+  const { state } = stubService({ answer: body => {
+    if (body.action === "cis-catalog") return { body: { benchmarks: [hubBenchmark, { ...hubBenchmark, version: "9.9.8" }] } }
+    if (body.action === "assess-start") return { body: { jobId: "job-1" } }
+    if (body.action === "assess-status") {
+      state.current = workspace([live, other])
+      state.current.history[1]!.policies = [{ ...policy, provenance: { ...policy.provenance, version: "9.9.8" } }]
+      return { body: snapshot("done", { assessment: live }) }
+    }
+    return { body: { jobId: null } }
+  } })
+  const { container } = render()
+  await waitFor(() => !!buttonNamed(container, "Run again"))
+  await act(async () => buttonNamed(container, "Run again")!.click())
+  await waitFor(() => !!buttonNamed(container, "Fix"))
+  const row = (version: string) => [...container.querySelectorAll("tr")].find(item => item.textContent.includes(version))?.querySelector("button")
+  const home = () => act(async () => buttonNamed(container, "CIS Benchmarks ›")!.click())
+  const status = container.querySelector<HTMLSelectElement>('select[aria-label="Result"]')!
+  await act(async () => { status.value = "Present"; status.dispatchEvent(new Event("change", { bubbles: true })) })
+  expect(buttonNamed(container, "Fix")).toBeUndefined()
+  await home()
+  await act(async () => row("9.9.9")!.click())
+  expect(buttonNamed(container, "Fix")?.disabled).toBe(false)
+  await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Assessment results"] input[type=checkbox]')!.click())
+  expect(buttonNamed(container, "Exclude from score (1)")?.disabled).toBe(false)
+  await home()
+  await act(async () => row("9.9.8")!.click())
+  expect(container.querySelector("#cis-results-header")?.textContent).toContain("9.9.8")
+  expect(container.textContent).toContain("Showing a saved assessment")
+  expect(buttonNamed(container, "Fix")).toBeUndefined()
 })
 
 it("never opens a positional finding from a missing or unspecified run", async () => {
@@ -775,6 +812,7 @@ async function pendingComparison() {
     targeting: { state: "configured", targets: [{ kind: "allDevices" }], limitations: [] } }] })
   after.findings.push(before.findings[1]!)
   const { state, actions } = stubService({ answer: body => {
+    if (body.action === "cis-catalog") return { body: { benchmarks: [hubBenchmark] } }
     if (body.action === "assess-start") return { body: { jobId: "job-1" } }
     if (body.action === "assess-status") return { body: snapshot("done", { assessment: before }) }
     return { body: { jobId: null } }
@@ -833,7 +871,7 @@ it("keeps following a pending comparison, refreshes protected sources and freeze
   expect(fixes[1]).toMatchObject({ id: "test2", contentHash: "content", targetFingerprint: "target" })
 })
 
-it("preserves typed exclusion text until the dialog closes before switching to the checked run", async () => {
+it("preserves typed exclusion text until the dialog closes and keeps the checked run live through the hub", async () => {
   const { container, finish } = await pendingComparison()
   await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Assessment results"] input[type=checkbox]')!.click())
   await act(async () => buttonNamed(container, "Exclude from score (1)")!.click())
@@ -849,6 +887,10 @@ it("preserves typed exclusion text until the dialog closes before switching to t
   await act(async () => buttonNamed(document.body, "Cancel")!.click())
   await waitFor(() => container.textContent.includes("1 finding to review"))
   expect(owner()).toBeNull()
+  await act(async () => buttonNamed(container, "CIS Benchmarks ›")!.click())
+  await act(async () => reviewFindings(container)!.click())
+  expect(buttonNamed(container, "Fix")?.disabled).toBe(false)
+  expect(container.textContent).not.toContain("Showing a saved assessment")
 })
 
 it("shows the Enterprise portfolio on Pro home", async () => {

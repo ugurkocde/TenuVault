@@ -397,6 +397,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const [recommendationList, setRecommendationList] = useState<RecommendationList | undefined>(undefined)
   const [exclusion, setExclusion] = useState<{ owner: string; reason: string; expiresOn: string; findings: Finding[]; runId: string; error: string } | null>(null)
   const excludeButton = useRef<HTMLButtonElement>(null)
+  const [cisScopeOpen, setCisScopeOpen] = useState(false)
   const [cisExceptionsOpen, setCisExceptionsOpen] = useState(false)
   const [cisRun, setCisRun] = useState<AssessJobSnapshot | null>(null)
   // The assessment a just-finished run produced: its results are revealed with a short animation.
@@ -986,7 +987,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       setExclusion(old => old && { ...old, findings: failed.map(item => item.finding), error: ui("frameworks.excludedExcludedOfTotalFindings", { excluded: targets.length - failed.length, total: targets.length, failures: failed.map(item => ui("frameworks.settingInPolicyError", { setting: settingDisplayName(item.finding.settingId, settingNames), policy: item.finding.policyName, error: uiKnown(item.error) })).join("; ") }) })
       return
     }
-    setExclusion(null); setSelected(hiddenSelected); setPreview(false); setConfirmed(false); setCisExceptionsOpen(true); scrollTo("exclusions")
+    setExclusion(null); setSelected(hiddenSelected); setPreview(false); setConfirmed(false)
+    setCisScopeOpen(true); setCisExceptionsOpen(true); scrollTo("exclusions")
   }
   const reviewLoadedPolicies = <details className="mt-4 text-sm"><summary className="cursor-pointer text-gray-700">{ui("frameworks.reviewPoliciesCountLoadedPolicies", { policiesCount: policies.length })}</summary><ul className="mt-3 max-h-64 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50">{policies.map((p, i) => <li key={`${p.name}:${i}`} className="flex items-center justify-between gap-3 p-3"><span>{p.name}<span className="ml-2 text-xs text-gray-500">{ui("frameworks.settingsCountRootSettings", { settingsCount: p.settings.length })}</span></span><button disabled={!!busy} className="text-blue-700 hover:underline disabled:opacity-50" aria-label={ui("frameworks.removePName", { pName: p.name })} onClick={() => { setLoadedKitLevel(null); setPolicies(policies.filter((_, index) => index !== i)); reset() }}>{ui("common.remove")}</button></li>)}</ul></details>
   /** Deletes the saved workspace, or resets one that cannot be read, and starts again with an empty one. */
@@ -1014,9 +1016,12 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     <p className="mt-1">{ui("frameworks.thePackAndSavedAssessments")}</p>
     <button type="button" className={cn(button, "mt-3")} disabled={!!busy} onClick={() => void deleteSavedWorkspace(true)}>{ui("frameworks.resetWorkspace")}</button>
   </div>
-  // The saved run the results show; its View read-only would show it again. A saved entry counts as
-  // shown only when it is the one entry with the shown run's id, date and reference, so an ambiguous
-  // match never disables opening a run that is not on screen.
+  const isCurrentRun = (id: string) => assessment?.runId === id && assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()
+  function showOpenFindings() {
+    setOpenNote("")
+    setFilter("Open"); setFindingFilter(NO_FINDING_FILTER); setStatusFilter("All"); setPage(0)
+    scrollTo("results")
+  }
   function openSaved(entry: WorkspaceView["history"][number]) {
     reset()
     setLoadedKitLevel(null)
@@ -1025,7 +1030,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     setAssessment(entry.assessment)
     setCreation(entry.creation ?? null)
     setHistorical(true)
-    if (isCis) { setFilter("Open"); setFindingFilter(NO_FINDING_FILTER); setStatusFilter("All"); scrollTo("results") }
+    if (isCis) showOpenFindings()
   }
   // Router updates may commit after the new assessment. Consume each address
   // once so an older URL cannot reinstall the prior run during that transition.
@@ -1042,7 +1047,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       setSearchParams({ view: "results", savedRun: assessment.runId }, { replace: true })
       return
     }
-    if (!savedRun || assessment?.runId === savedRun) return
+    if (!savedRun || isCurrentRun(savedRun)) return
     const entry = workspace.history.find(row => row.assessment.runId === savedRun && row.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
     if (entry) openSaved(entry)
     else setOpenNote(note => note || ui(assessment ? "frameworks.theSavedAssessmentWasNot" : "frameworks.theSavedAssessmentWasNotFound"))
@@ -1104,6 +1109,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     void poll()
     return () => { active = false; clearTimeout(timer) }
   }, [verification, credentials?.tenantId, view, savedRun, editingExclusion])
+  // Only a unique match disables View read-only in the saved history.
   const isShownEntry = (entry: { assessment: Assessment }) => !!assessment && entry.assessment.runId === assessment.runId && entry.assessment.assessedAt === assessment.assessedAt && entry.assessment.reference === assessment.reference
   const shownEntries = isCis && contentStage === "results" && workspace ? workspace.history.filter(isShownEntry) : []
   const savedHistoryRows = workspace?.history.map((entry, index) => { const shown = shownEntries.length === 1 && shownEntries[0] === entry; return <div key={`${entry.assessment.runId}:${index}`} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3 text-sm">
@@ -1237,7 +1243,11 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       <CisHome setup={() => setSetupRequested(true)} history={workspace.history} catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} historyBlocked={historyBlocked} disabled={!!busy || !!cisRun || !!pendingJob}
         open={id => {
           const entry = workspace.history.find(item => item.assessment.runId === id && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
-          if (entry) { openSaved(entry); navigateHub("results", id) }
+          if (!entry) return
+          // Hub counts cover all open findings. Keep the current run's live or read-only state.
+          if (isCurrentRun(id)) showOpenFindings()
+          else openSaved(entry)
+          navigateHub("results", id)
         }} assess={(benchmark, level) => { setSetupRequested(true); void loadDeliveredPack(benchmark, level, true) }} />}
 
       {hasPortfolio ? portfolioCard : <GatedButton feature="portfolio" plan={plan} variant="ghost" size="sm" onClick={() => undefined}>{ui("common.portfolio")}</GatedButton>}
@@ -1602,7 +1612,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           </DialogContent>
         </Dialog>
 
-        {readiness && <details className="mt-5 border-t pt-4" open={cisExceptionsOpen || undefined}>
+        {readiness && <details className="mt-5 border-t pt-4" open={cisScopeOpen} onToggle={e => setCisScopeOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer text-sm font-medium">{ui("frameworks.hubLimits")} · {ui("frameworks.cisReadiness")}</summary>
         {readiness && <section aria-label={ui("frameworks.cisReadiness")} className="mb-6 border-b border-gray-100 pb-6 text-sm text-gray-700">
           {/* The Level sentences and the CIS notice below say which recommendations need a manual check. */}
@@ -1684,7 +1694,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
             </div>
           }))}
           <CisRemediationLimits className="mt-4 border-t border-gray-100 pt-3" />
-          <details ref={exclusionsPanel} open={cisExceptionsOpen} onToggle={e => setCisExceptionsOpen((e.target as HTMLDetailsElement).open)} className="mt-2 scroll-mt-6 border-t border-gray-100">
+          <details ref={exclusionsPanel} open={cisExceptionsOpen} onToggle={e => setCisExceptionsOpen(e.currentTarget.open)} className="mt-2 scroll-mt-6 border-t border-gray-100">
             <summary id="cis-exclusions" className="cursor-pointer py-3 text-sm font-medium text-gray-800">{(() => {
               // One exclusion can count toward two Levels; the total counts it once.
               const inUse = distinctExclusions(readiness.levels.map(levelHeadline))
