@@ -1,6 +1,6 @@
 import { isHistoryFullError, MAX_WORKSPACE_HISTORY } from "../../../shared/frameworks/workspace-history"
-import { abandonedDialog, rejectChangeSet } from "../change-sets/engine"
-import { syncCisRemediationOutcome } from "./engine"
+import { abandonedDialog } from "../change-sets/engine"
+import { discardCisDialog } from "./engine"
 import { tenantWriteLabel, writeGeneration } from "../write-lock"
 import { assessPolicySet, cisBenchmarksAllowed, landscape, requireDeliveredCisPolicies, tokenFor } from "../../frameworks/service"
 import { loadWorkspace, saveWorkspace, setWorkspaceCheckProvider, workspaceCapacity } from "../../frameworks/workspaces"
@@ -124,17 +124,13 @@ export function startRechecks(deps: FeatureDeps) {
   const scan = () => {
     for (const tenant of deps.tenants()) {
       if (seen.has(tenant)) continue
+      seen.add(tenant)
       try {
         for (const set of deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenant)) {
-          if (abandonedDialog(set) && set.origin.recordId) {
-            const id = set.origin.recordId
-            void rejectChangeSet(deps, tenant, set.id, { note: "Abandoned review. Open a new preview." }, null)
-              .then(() => syncCisRemediationOutcome(deps, tenant, id)).catch(() => seen.delete(tenant))
-          }
+          if (abandonedDialog(set) && set.origin.recordId && discardCisDialog(deps, tenant, set.origin.recordId, set.id)) continue
           if (set.cisCheck?.state === "pending") pending.set(set.id, tenant)
         }
-        seen.add(tenant)
-      } catch { /* Retry once the tenant store opens. */ }
+      } catch { seen.delete(tenant) }
     }
   }
   const seen = new Set<string>()

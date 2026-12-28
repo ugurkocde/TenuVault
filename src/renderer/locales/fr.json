@@ -5079,6 +5079,7 @@
       "cisManualUndo": "Impossible de vérifier la stratégie ou ses affectations. Vérifiez la stratégie et restaurez-la manuellement dans Intune.",
       "cisUnreadableDefinition": "Un identifiant de paramètre est absent, illisible ou en double. Vérifiez la stratégie manuellement dans Intune.",
       "cisAcknowledgeDelete": "La stratégie créée a changé. Vérifiez et confirmez la stratégie actuelle avant de la supprimer.",
+      "onlyUnsubmittedDialogPreviewsCan": "Seuls les aperçus de la boîte de dialogue qui n'ont pas encore été soumis peuvent être abandonnés.",
       "plannedABenchmarkDeployment": "Déploiement de benchmark planifié",
       "provideASourceVersionUp": "Indiquez une version source de 200 caractères au maximum.",
       "runTheComparisonAgainFrom": "Réexécutez la comparaison depuis cet écran après une application ou une restauration de l'état antérieur pour vérifier quels constats sont clos ou rétablis.",

@@ -5079,6 +5079,7 @@
       "cisManualUndo": "The policy or its assignments could not be verified. Review the policy and restore it manually in Intune.",
       "cisUnreadableDefinition": "A setting ID is missing, unreadable or duplicated. Review the policy manually in Intune.",
       "cisAcknowledgeDelete": "The created policy changed. Review and acknowledge the current policy before deleting it.",
+      "onlyUnsubmittedDialogPreviewsCan": "Only unsubmitted dialog previews can be discarded.",
       "plannedABenchmarkDeployment": "Planned a benchmark deployment",
       "provideASourceVersionUp": "Provide a source version up to 200 characters.",
       "runTheComparisonAgainFrom": "Run the comparison again from this screen after an apply or rollback to verify which findings closed or recovered.",

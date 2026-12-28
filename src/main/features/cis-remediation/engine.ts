@@ -8,7 +8,7 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previewChangeSet, previewRollback, createRollbackChangeSet, type ChangeSetPreview, type OperationInput, type RollbackPreview } from "../change-sets/engine"
 import { readCurrent } from "../change-sets/graph"
-import { snapshotHash, MAX_OPERATIONS, type ChangeSetRecord } from "../change-sets/model"
+import { snapshotHash, MAX_OPERATIONS, type ChangeSetContent, type ChangeSetRecord } from "../change-sets/model"
 import { cisBenchmarksAllowed, FrameworkError, requireDeliveredCisPolicies } from "../../frameworks/service"
 import { PlanRequired } from "../../../shared/plans"
 import { findingRemediation } from "../../../shared/frameworks/cis-certification"
@@ -93,6 +93,33 @@ export function listCisRemediations(deps: FeatureDeps, tenantId: string): Listed
 
 export function getCisRemediation(deps: FeatureDeps, tenantId: string, id: string): Stored<CisRemediationRecord> {
   return loadCisRemediation(deps, tenantId, id)
+}
+
+/** Remove an unsubmitted dialog locally. Keep validation and deletion synchronous with respect to approval. */
+export function discardCisDialog({ records }: FeatureDeps, tenantId: string, id: string, expectedSetId?: string): boolean {
+  const deployments = records.current<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, row => row.id === id || row.assignmentOf === id)
+  const deployment = deployments.find(row => row.id === id)
+  if (!deployment?.changeSetId || deployment.tenantId !== tenantId || deployment.rollbackChangeSetId || deployment.pendingAssignment ||
+      deployments.some(row => row.assignmentOf === id) || (expectedSetId && deployment.changeSetId !== expectedSetId)) return false
+
+  const sets = records.list<ChangeSetRecord>(DOMAINS.changeSets, tenantId)
+  const set = sets.find(row => row.id === deployment.changeSetId)
+  // A revision clears the current review, but cannot undo an earlier audited decision.
+  if (!set || set.tenantId !== tenantId || set.targetTenantId !== tenantId || set.origin.workflow !== "cis-remediation" ||
+      set.origin.recordId !== id || set.kind !== "change" || set.rollbackOf || !set.dialogSession || set.status !== "in-review" ||
+      set.review !== null || set.preChange || set.attempts !== 0 || set.history.some(({ snapshot }) => snapshot.review)) return false
+
+  // The initial proposal predates the set ID. Revisions replace proposalId and name the set directly.
+  const proposals = new Set([set.proposalId, ...set.history.map(({ snapshot }) => snapshot.proposalId)])
+  const shared = new Set(sets.filter(row => row.id !== set.id).map(row => row.proposalId))
+  records.batch(() => {
+    records.prune<ChangeSetContent>(DOMAINS.changeSetContent, tenantId, 0, row =>
+      row.tenantId === tenantId && row.kind === "proposal" && !shared.has(row.id) &&
+      (row.changeSetId === set.id || (row.changeSetId === null && proposals.has(row.id))))
+    records.remove(DOMAINS.changeSets, tenantId, set.id)
+    records.remove(DOMAINS.cisRemediations, tenantId, id)
+  })
+  return true
 }
 
 /**

@@ -1,5 +1,5 @@
 import { recheck, startRechecks } from "../src/main/features/cis-remediation/recheck"
-import { getChangeSet } from "../src/main/features/change-sets/engine"
+import { getChangeSet, reviseChangeSet } from "../src/main/features/change-sets/engine"
 import { workspaceView, loadWorkspace, pruneHistory, saveWorkspace } from "../src/main/frameworks/workspaces"
 import { parsePolicies } from "../src/shared/frameworks/policies"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -8,7 +8,11 @@ import { applyChangeSet, approveChangeSet, previewChangeSet } from "../src/main/
 import { handleFramework, setCisRemediationProvider, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { upgradeMessage, type Plan } from "../src/shared/plans"
 import type { Finding } from "../src/shared/frameworks/policies"
-import { call, fakeDeps, TENANT_A } from "./feature-helpers"
+import { DOMAINS } from "../src/main/features/domains"
+import { withTenantWrite } from "../src/main/features/write-lock"
+import type { ChangeSetRecord } from "../src/main/features/change-sets/model"
+import type { CisRemediationRecord } from "../src/main/features/cis-remediation/engine"
+import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import { routes as cisRoutes } from "../src/main/features/cis-remediation/index"
 import { FakeTenant, setting, wire } from "./feature-change-sets-fakes"
 import type { Item } from "../src/shared/intune/registry"
@@ -729,9 +733,9 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
   expect(saved.policies).toEqual(pack.slice(1))
 })
 
-async function createReview(context: ReturnType<typeof setup>, count = 1) {
+async function createReview(context: ReturnType<typeof setup>, count = 1, dialog = false) {
   const findings = policies.slice(0, count).map((_, i) => finding({ key: i + ":0", policyIndex: i, settingIndex: 0, status: "Missing" }))
-  const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: findings.map(f => f.key) }, "Admin")
+  const deployment = await planCisRemediation(context.deps, TENANT_A, { dialog, title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: findings.map(f => f.key) }, "Admin")
   const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, deployment.id)
   const post = (body: Record<string, unknown>) => call(cisRoutes(context.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, ...body })
   const fix = { action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true }
@@ -857,7 +861,7 @@ it("classifies every CIS route action for disclaimer, connection and sign-in che
     cisRoutes(setup().deps)
     const [path, , handlers] = spy.mock.calls[0]!
     const local = new Set(["list", "get", "plan", "preview", "assignment-scope", "assignment-plan", "assignment-continue",
-      "approve", "reject", "rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "check-again", "retain"])
+      "approve", "reject", "rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "check-again", "retain", "discard"])
     for (const action of Object.keys(handlers)) {
       expect(tenantWriteTargets(path, { action, tenantId: TENANT_A }), action).toEqual(local.has(action) ? [] : [TENANT_A])
     }
@@ -943,18 +947,97 @@ it("does not allocate a check when backup fails or the write is refused", async 
   }
 })
 
-it("abandons only unsubmitted dialog reviews after a restart", async () => {
-  const c = setup()
-  const { deployment, post, fix } = await createReview(c)
-  const { DOMAINS } = await import("../src/main/features/domains")
-  c.deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, deployment.changeSetId!,
-    row => ({ ...row, dialogSession: "previous" }), { actor: null, reason: "Restart" })
-  expect((await post(fix)).status).toBe(409)
-  const stop = startRechecks(c.deps)
-  try {
-    await vi.waitFor(() => expect((getChangeSet(c.deps, TENANT_A, deployment.changeSetId!)).status).toBe("rejected"))
+describe("CIS dialog cleanup", () => {
+  const meta = { actor: null, reason: "Test" }
+
+  it("discards only the dialog and its frozen proposals in one batch, even after downgrade during another write", async () => {
+    const c = setup()
+    await createReview(c)
+    const { records, store } = c.deps
+    const before = new Map(store.values)
+    const { deployment, post } = await createReview(c, 2, true)
+    const set = getChangeSet(c.deps, TENANT_A, deployment.changeSetId!)
+    await reviseChangeSet(c.deps, TENANT_A, set.id, [set.operations[0]!.key], "Admin")
+    cisPlan = "community"
+    c.deps.plan = async () => "community"
+    const flush = vi.spyOn(store, "setMany")
+    const result = await withTenantWrite(TENANT_A, "Another deployment", () => post({ action: "discard" }))
+    expect(result.status).toBe(200)
+    expect(flush).toHaveBeenCalledOnce()
+    expect(store.values).toEqual(before)
+    expect(records.get(DOMAINS.changeSets, TENANT_A, set.id)).toBeNull()
+    expect(c.audits).toEqual([])
+  })
+
+  it.each([
+    "retained", "approved", "revised after approval", "applied", "rejected", "attempted", "preChange", "rollback",
+    "wrong origin", "wrong workflow", "linked rollback", "pending assignment", "linked assignment", "other tenant",
+  ])("preserves all records for %s", async state => {
+    const c = setup()
+    const { deployment, post, fix } = await createReview(c, 2, true)
+    const { records, store } = c.deps
+    const change = (patch: Partial<ChangeSetRecord>) => records.update<ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, deployment.changeSetId!, row => ({ ...row, ...patch }), meta)
+    if (state === "retained") expect((await post({ action: "retain" })).status).toBe(200)
+    if (state === "approved" || state === "revised after approval") {
+      const approved = await post({ ...fix, action: "approve" })
+      expect(approved.status).toBe(200)
+      const set = approved.body.changeSet
+      if (state === "revised after approval") await reviseChangeSet(c.deps, TENANT_A, set.id, [set.operations[0].key], "Admin")
+    }
+    if (state === "applied") expect((await post(fix)).body.changeSet.status).toBe("applied")
+    if (state === "rejected") expect((await post({ action: "reject" })).status).toBe(200)
+    if (state === "attempted") change({ attempts: 1 })
+    if (state === "preChange") change({ preChange: { backupFolder: "backup", capturedAt: "now", captureId: "capture", objects: [] } })
+    if (state === "rollback") change({ kind: "rollback" })
+    if (state === "wrong origin") change({ origin: { workflow: "cis-remediation", recordId: TENANT_B } })
+    if (state === "wrong workflow") change({ origin: { workflow: "sync", recordId: deployment.id } })
+    if (state === "linked rollback") records.update<CisRemediationRecord>(DOMAINS.cisRemediations, TENANT_A, deployment.id, row => ({ ...row, rollbackChangeSetId: TENANT_B }), meta)
+    if (state === "pending assignment") records.update(DOMAINS.cisRemediations, TENANT_A, deployment.id, row => ({ ...row, pendingAssignment: { allUsers: true } }), meta)
+    if (state === "linked assignment") records.create(DOMAINS.cisRemediations, TENANT_A, { assignmentOf: deployment.id }, meta)
+    const before = new Map(store.values)
+    const auditCount = c.audits.length
+    expect((await post({ action: "discard", tenantId: state === "other tenant" ? TENANT_B : TENANT_A })).status).toBe(409)
+    expect(store.values).toEqual(before)
+    expect(c.audits).toHaveLength(auditCount)
+  })
+
+  it("refuses an approval that finishes previewing after discard without auditing a decision", async () => {
+    const c = setup()
+    const { post, fix } = await createReview(c, 1, true)
+    let resume!: () => void
+    const paused = new Promise<void>(resolve => { resume = resolve })
+    const graph = c.deps.graph
+    c.deps.graph = vi.fn(async tenant => { await paused; return graph(tenant) })
+    const approval = post({ ...fix, action: "approve" })
+    await vi.waitFor(() => expect(c.deps.graph).toHaveBeenCalled())
+    const discarded = await post({ action: "discard" })
+    resume()
+    expect(discarded.status).toBe(200)
+    expect((await approval).status).toBe(409)
+    expect(c.audits).toEqual([])
     expect(c.tenant.writeCount()).toBe(0)
-  } finally { stop() }
+  })
+
+  it("retries a failed restart cleanup and leaves the current dialog alone", async () => {
+    const c = setup()
+    const current = await createReview(c, 1, true)
+    const { deployment, post, fix } = await createReview(c, 1, true)
+    c.deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, deployment.changeSetId!,
+      row => ({ ...row, dialogSession: "previous" }), meta)
+    expect((await post(fix)).status).toBe(409)
+    vi.spyOn(c.deps.store, "setMany").mockImplementationOnce(() => { throw new Error("Store unavailable") })
+    vi.useFakeTimers()
+    const stop = startRechecks(c.deps)
+    try {
+      expect(listCisRemediations(c.deps, TENANT_A)).toHaveLength(2)
+      vi.advanceTimersByTime(15000)
+      expect(listCisRemediations(c.deps, TENANT_A).map(row => row.id)).toEqual([current.deployment.id])
+      expect(c.deps.records.list(DOMAINS.changeSets, TENANT_A)).toHaveLength(1)
+      expect(c.deps.records.list(DOMAINS.changeSetContent, TENANT_A)).toHaveLength(1)
+      expect(c.audits).toEqual([])
+      expect(c.tenant.writeCount()).toBe(0)
+    } finally { stop(); vi.useRealTimers() }
+  })
 })
 
 describe("CIS last read before each write", () => {

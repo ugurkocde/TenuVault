@@ -687,7 +687,8 @@ export async function approveChangeSet(deps: FeatureDeps, tenantId: string, id: 
         decidedAt: at,
       },
     }
-  }, { actor, reason: "Approved the reviewed content and target state" })!
+  }, { actor, reason: "Approved the reviewed content and target state" })
+  if (!approved) throw new FeatureError(STALE, 409)
   await recordGovernanceAudit(deps, tenantId, actor, { eventType: AuditEventType.CHANGE_SET_APPROVED, action: "Approve change set", resourceId: record.id, resourceName: record.title, link: decidingLink(record.origin.workflow), details: { workflow: record.origin.workflow, originRecordId: record.origin.recordId, changeSetId: record.id, reviewer: input.reviewer?.trim() || actor, note: input.note?.trim() || null, operations: record.operations.length } })
   return approved
 }

@@ -60,7 +60,7 @@ export function FixDialog({ historyAlert, tenant, assessment, policies, findings
     let current = true
     let planned: string | undefined
     const discard = (id: string) => {
-      if (retained.current !== id && submittedId.current !== id) void featureCall(PATH, tenant, "reject", { id }).catch(() => undefined)
+      if (retained.current !== id && submittedId.current !== id) void featureCall(PATH, tenant, "discard", { id }).catch(() => undefined)
     }
     const load = async () => {
       try {
@@ -113,6 +113,14 @@ export function FixDialog({ historyAlert, tenant, assessment, policies, findings
   }, [result?.cisCheck?.runId, result?.cisCheck?.state])
   const preview = review?.preview
   const incomplete = preview?.operations.some(op => op.diffTruncated || omittedSettingValues(op.diff) > 0 || op.retainedAssignments === null)
+  const discardSubmitted = async (id: string) => {
+    try {
+      await featureCall(PATH, tenant, "discard", { id })
+    } catch (error) {
+      // A submitted change may already have an approval or an attempt that must stay in history.
+      if (error instanceof FeatureApiError && error.status === 409) await featureCall(PATH, tenant, "reject", { id }).catch(() => undefined)
+    }
+  }
   const confirm = async () => {
     if ((assign && (!input.valid || !input.active)) || !review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
     setProgress(undefined)
@@ -138,7 +146,7 @@ export function FixDialog({ historyAlert, tenant, assessment, policies, findings
       const saved = await getDeployment(tenant, review.id).catch(() => null)
       if (e instanceof FeatureApiError && [402, 403, 428].includes(e.status) && !saved?.changeSet?.preChange && !saved?.changeSet?.attempts) {
         setError(uiKnown(e.message) + " " + ui("frameworks.hubUnchanged"))
-        await featureCall(PATH, tenant, "reject", { id: review.id }).catch(() => undefined)
+        await discardSubmitted(review.id)
         setReview(undefined)
         submittedId.current = undefined
         return
@@ -146,7 +154,7 @@ export function FixDialog({ historyAlert, tenant, assessment, policies, findings
       if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet && ["in-review", "approved", "stale"].includes(saved.changeSet.status) && !saved.changeSet.preChange) {
         // A frozen policy includes settings that were never selected. Never
         // approve it against a different base, even after a second preview.
-        await featureCall(PATH, tenant, "reject", { id: review.id }).catch(() => undefined)
+        await discardSubmitted(review.id)
         setReview(undefined)
         submittedId.current = undefined
         confirmed.current = false

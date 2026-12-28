@@ -5079,6 +5079,7 @@
       "cisManualUndo": "İlke veya atamaları doğrulanamadı. İlkeyi inceleyin ve Intune’da el ile geri yükleyin.",
       "cisUnreadableDefinition": "Bir ayar kimliği eksik, okunamıyor veya yinelenmiş. İlkeyi Intune’da el ile inceleyin.",
       "cisAcknowledgeDelete": "Oluşturulan ilke değişti. Silmeden önce geçerli ilkeyi inceleyip onaylayın.",
+      "onlyUnsubmittedDialogPreviewsCan": "Yalnızca iletişim kutusundaki henüz gönderilmemiş önizlemeler atılabilir.",
       "plannedABenchmarkDeployment": "Bir kıyaslama dağıtımı planlandı",
       "provideASourceVersionUp": "En fazla 200 karakterlik bir kaynak sürümü girin.",
       "runTheComparisonAgainFrom": "Hangi bulguların kapandığını veya eski durumuna döndüğünü doğrulamak için değişiklikleri uyguladıktan veya geri aldıktan sonra karşılaştırmayı bu ekrandan yeniden çalıştırın.",

@@ -5079,6 +5079,7 @@
       "cisManualUndo": "Het beleid of de toewijzingen konden niet worden geverifieerd. Controleer het beleid en herstel het handmatig in Intune.",
       "cisUnreadableDefinition": "Een instellings-ID ontbreekt, is onleesbaar of komt dubbel voor. Controleer het beleid handmatig in Intune.",
       "cisAcknowledgeDelete": "Het gemaakte beleid is gewijzigd. Controleer en bevestig het huidige beleid voordat u het verwijdert.",
+      "onlyUnsubmittedDialogPreviewsCan": "Alleen voorbeelden uit het dialoogvenster die nog niet zijn ingediend, kunnen worden verworpen.",
       "plannedABenchmarkDeployment": "Benchmarkimplementatie gepland",
       "provideASourceVersionUp": "Geef een bronversie van maximaal 200 tekens op.",
       "runTheComparisonAgainFrom": "Voer de vergelijking na het toepassen of terugdraaien opnieuw uit vanaf dit scherm om te verifiëren welke bevindingen zijn gesloten of hersteld.",

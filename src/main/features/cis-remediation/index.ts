@@ -8,7 +8,7 @@ import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import { featureRoute, FeatureError, optionalText, text, type Body } from "../route"
 import { abandonedDialog, applyChangeSet, approveChangeSet, previewChangeSet, rejectChangeSet } from "../change-sets/engine"
-import { applyCisRemediation, approveCisRemediation, cisChangeSet, cisRollback, createCisRollback, getCisRemediation, listCisRemediations, planCisRemediation, previewCisRemediation, previewCisRollback, syncCisRemediationOutcome } from "./engine"
+import { applyCisRemediation, approveCisRemediation, cisChangeSet, cisRollback, createCisRollback, discardCisDialog, getCisRemediation, listCisRemediations, planCisRemediation, previewCisRemediation, previewCisRollback, syncCisRemediationOutcome } from "./engine"
 import { loadWorkspace } from "../../frameworks/workspaces"
 import { policyDigest } from "../../frameworks/cis-delivered"
 import { parsePolicies } from "../../../shared/frameworks/policies"
@@ -34,6 +34,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const changeSet = deployment.changeSetId ? deps.records.get(DOMAINS.changeSets, tenantId, deployment.changeSetId) : null
       const rollbackChangeSet = deployment.rollbackChangeSetId ? deps.records.get(DOMAINS.changeSets, tenantId, deployment.rollbackChangeSetId) : null
       return { deployment, changeSet, rollbackChangeSet }
+    },
+    discard: ({ tenantId, body }) => {
+      if (!discardCisDialog(deps, tenantId, idOf(body))) throw new FeatureError("Only unsubmitted dialog previews can be discarded.", 409)
+      return {}
     },
     retain: ({ tenantId, body, actor }) => {
       const set = cisChangeSet(deps, tenantId, idOf(body))
