@@ -44,6 +44,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
     await act(async () => radios[0]!.click())
     expect(document.body.textContent).toContain("Example policy")
     await pause()
+    expect(calls[2]).toMatchObject({ action: "discard", id: "1" })
     expect(calls.filter(c => c.action === "plan")[1]?.createFindingKeys).toEqual(["second", "first"])
     const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and fix")!
     await act(async () => { confirm.click(); confirm.click() })
@@ -61,7 +62,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
   }
 })
 
-it.each(["changed", "stale", "cancel", "refresh", "lock", "backup", "402", "403", "428"])("keeps the correct review on %s", async mode => {
+it.each(["changed", "stale", "cancel", "retain", "refresh", "lock", "backup", "402", "403", "428"])("keeps the correct review on %s", async mode => {
   const calls: string[] = []
   let plans = 0
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -69,6 +70,8 @@ it.each(["changed", "stale", "cancel", "refresh", "lock", "backup", "402", "403"
     calls.push(action + ":" + id)
     if (action === "plan") return Response.json({ deployment: { id: String(++plans) } })
     if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: id } })
+    if (action === "discard" && (mode === "stale" || mode === "403")) return Response.json({ error: "Already submitted" }, { status: 409 })
+    if (mode === "403" && action === "get") return Response.json({ changeSet: { status: "approved", attempts: 0, results: {} } })
     if (mode === "backup" && action === "fix") return Response.json({ error: "Backup failed" }, { status: 500 })
     if (mode === "backup" && action === "get") return Response.json({ changeSet: { status: "approved", attempts: 1, results: {} } })
     if (action === "fix" && Number(mode)) return Response.json({ error: "Refused" }, { status: Number(mode) })
@@ -86,10 +89,10 @@ it.each(["changed", "stale", "cancel", "refresh", "lock", "backup", "402", "403"
   try {
     await render()
     await pause()
-    if (mode !== "cancel") await act(async () => confirm()!.click())
+    if (mode === "retain") await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent === "Review step by step")!.click())
+    else if (mode !== "cancel") await act(async () => confirm()!.click())
     if (mode === "refresh") await render()
     await pause()
-    if (mode === "changed" || mode === "stale") expect(calls).toContain("reject:1")
     if (mode === "backup") expect(props.onApplied).not.toHaveBeenCalled()
     if (Number(mode)) {
       expect(document.body.textContent).toContain("Nothing was changed.")
@@ -105,5 +108,9 @@ it.each(["changed", "stale", "cancel", "refresh", "lock", "backup", "402", "403"
     container.remove()
     vi.unstubAllGlobals()
   }
-  if (mode === "cancel") expect(calls).toContain("reject:1")
+  if (mode === "retain") expect(calls).toContain("retain:1")
+  const cleanup = calls.filter(call => call === "discard:1" || call === "reject:1")
+  if (["refresh", "backup", "retain"].includes(mode)) expect(cleanup).toEqual([])
+  else if (mode === "stale" || mode === "403") expect(cleanup).toEqual(["discard:1", "reject:1"])
+  else expect(cleanup).toEqual(["discard:1"])
 })
