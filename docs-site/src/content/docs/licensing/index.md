@@ -30,7 +30,9 @@ These existing annual subscriptions do not renew automatically when the current 
 
 Pro includes best-effort email support without an SLA, custom security questionnaires or vendor onboarding.
 
-Enterprise includes security questionnaires and a written SLA. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Enterprise includes the [audit trail](/audit-log/) and the Intune audit archive.
+Enterprise includes priority telephone, Teams and email support, a dedicated technical escalation contact, security questionnaires and vendor onboarding. It also includes assisted emergency recovery, an annual guided disaster recovery exercise and executive recovery readiness reports.
+
+The **written Enterprise SLA** covers response times. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Enterprise includes the [audit trail](/audit-log/) and the Intune audit archive.
 
 ## Free trial, no card needed
 
@@ -58,7 +60,7 @@ Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or o
 
 Use an email address at checkout that should own billing and keep the key, such as a shared IT or finance mailbox. The key, billing records and the customer portal belong to that address, and the customer portal is where you see the full key again if it is lost (the app shows only its last four characters). Who enters the key does not matter: it is tied to the Microsoft tenant signed in to TenuVault, so a different admin can activate it.
 
-For Enterprise, you can request a quote and pay by invoice or purchase order. [Get a PDF quote](https://www.tenuvault.com/quote) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
+For Enterprise, you can request a quote and pay by invoice or purchase order. [Get a PDF quote](https://www.tenuvault.com/quote?plan=enterprise) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
 
 Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://www.tenuvault.com/nonprofits) or email [support@tenuvault.com](mailto:support@tenuvault.com).
 
@@ -183,7 +185,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-[Get an Enterprise quote](https://www.tenuvault.com/quote) for your purchasing team. For help or an Enterprise invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
+[Get an Enterprise quote](https://www.tenuvault.com/quote?plan=enterprise) for your purchasing team. For help or an Enterprise invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
 You can ask questions there too. The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has
