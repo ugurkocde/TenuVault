@@ -1972,7 +1972,7 @@
     "openDocument": "Document openen",
     "openFailed": "Het document kan niet worden geopend. Controleer uw standaardapp en probeer het opnieuw.",
     "outlookDraft": "Verzenden opent een concept in de klassieke versie van Outlook. Het standaardpostvak kan de bijlage synchroniseren.",
-    "outlookUnconfirmed": "Outlook opent mogelijk nog een concept. Controleer of het er al is voordat u het opnieuw probeert.",
+    "outlookUnconfirmed": "Outlook opent mogelijk nog een concept. Controleer of het er al is voordat u het opnieuw probeert. Als er geen concept verschijnt, voegt u het opgeslagen bestand handmatig toe als bijlage.",
     "package": "Verzamel technisch bewijs in een ZIP-bestand per tenant.",
     "preparingSelection": "Uw configuratielijst wordt voorbereid",
     "privacy": "Alleen de opgeslagen configuratie wordt gebruikt. Geheimen en scriptinhoud worden weggelaten. Instellingen kunnen Engelse namen hebben.",

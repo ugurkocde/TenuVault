@@ -1972,7 +1972,7 @@
     "openDocument": "Dokument öffnen",
     "openFailed": "Das Dokument konnte nicht geöffnet werden. Prüfen Sie Ihre Standard-App und versuchen Sie es erneut.",
     "outlookDraft": "Beim Senden öffnet sich ein Entwurf im klassischen Outlook. Das Standardpostfach kann den Anhang synchronisieren.",
-    "outlookUnconfirmed": "Outlook öffnet möglicherweise noch einen Entwurf. Prüfen Sie vor einem erneuten Versuch, ob er bereits vorhanden ist.",
+    "outlookUnconfirmed": "Outlook öffnet möglicherweise noch einen Entwurf. Prüfen Sie vor einem erneuten Versuch, ob er bereits vorhanden ist. Wenn kein Entwurf erscheint, hängen Sie die gespeicherte Datei manuell an.",
     "package": "Erstellen Sie pro Mandant eine ZIP-Datei mit technischen Nachweisen.",
     "preparingSelection": "Ihre Konfigurationsliste wird vorbereitet",
     "privacy": "Nur gespeicherte Einstellungen werden verwendet. Geheimnisse und Skriptinhalte entfallen. Einstellungsnamen können auf Englisch erscheinen.",

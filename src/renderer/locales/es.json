@@ -1972,7 +1972,7 @@
     "openDocument": "Abrir documento",
     "openFailed": "No se pudo abrir el documento. Revise la aplicación predeterminada e inténtelo de nuevo.",
     "outlookDraft": "Al enviar, se abre un borrador en Outlook clásico. El buzón predeterminado puede sincronizar el archivo adjunto.",
-    "outlookUnconfirmed": "Es posible que Outlook todavía abra un borrador. Compruebe si ya existe antes de volver a intentarlo.",
+    "outlookUnconfirmed": "Es posible que Outlook todavía abra un borrador. Compruebe si ya existe antes de volver a intentarlo. Si no aparece ningún borrador, adjunte el archivo guardado manualmente.",
     "package": "Reúna evidencias técnicas en un archivo ZIP por inquilino.",
     "preparingSelection": "Preparando su lista de configuraciones",
     "privacy": "Solo se usa la configuración guardada. Se omiten los secretos y el contenido de los scripts. Los nombres pueden aparecer en inglés.",

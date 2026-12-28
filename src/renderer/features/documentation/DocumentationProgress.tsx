@@ -6,10 +6,11 @@ import { bridge } from "../../lib/bridge"
 import { uiKnown, useUiText } from "../../lib/i18n"
 import { productName } from "./ConfigurationPicker"
 
-export function DocumentationProgress({ operation, scope, job, cancel }: {
+export function DocumentationProgress({ operation, scope, job, cancelling, cancel }: {
   operation: "load" | DocumentFormat
   scope: Workload[]
   job: string
+  cancelling?: boolean
   cancel: () => void
 }) {
   const ui = useUiText()
@@ -21,7 +22,9 @@ export function DocumentationProgress({ operation, scope, job, cancel }: {
       if (event.job === job) setProgress(event)
     })
   }, [operation, job])
-  const actions = <Button variant="outline" onClick={cancel}>{ui("common.cancel")}</Button>
+  const actions = <Button variant="outline" disabled={cancelling} onClick={cancel}>
+    {ui(cancelling ? "common.cancelling" : "common.cancel")}
+  </Button>
   if (operation !== "load") {
     const title = ui("documentation.creating")
     return <RunOverlay ariaLabel={title} title={title} progressLabel={title} percent={null}

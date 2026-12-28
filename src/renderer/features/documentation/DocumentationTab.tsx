@@ -27,15 +27,16 @@ function Workspace({ tenantId }: { tenantId: string }) {
   const [scope, setScope] = useState<Workload[]>([...services])
   const [preview, setPreview] = useState<LivePreview>()
   const [selected, setSelected] = useState(new Set<number>())
-  const [busy, setBusy] = useState<{ operation: "load" | DocumentFormat; job: string }>()
+  const [busy, setBusy] = useState<{ operation: "load" | DocumentFormat; job: string; cancelling?: boolean }>()
   const [error, setError] = useState("")
   const [saved, setSaved] = useState<{ job: string; format: DocumentFormat }>()
-  const pending = useRef<string | null>(null)
+  const pending = useRef<typeof busy>(undefined)
   const active = useRef<string | null>(null)
   const reset = () => {
-    if (pending.current) release(pending.current)
+    if (pending.current) release(pending.current.job)
     if (active.current) release(active.current)
-    pending.current = active.current = null
+    pending.current = undefined
+    active.current = null
   }
   useLayoutEffect(() => {
     const accounts = bridge.auth.onAccountsChanged(changedTenant => {
@@ -64,34 +65,40 @@ function Workspace({ tenantId }: { tenantId: string }) {
   const run = async (operation: "load" | DocumentFormat) => {
     if (pending.current) return
     const job = crypto.randomUUID()
-    pending.current = job
-    setBusy({ operation, job })
+    pending.current = { operation, job }
+    setBusy(pending.current)
     setError("")
     try {
       if (operation === "load") {
         const result = await bridge.documentation.collect(tenantId, scope, job)
-        if (pending.current !== job) { release(result.handle); return }
+        if (pending.current?.job !== job) { release(result.handle); return }
         active.current = result.handle
         setSaved(undefined)
         setPreview(result)
         setSelected(new Set(result.sections.flatMap(section => section.items.map(item => item.index))))
       } else if (preview) {
         const result = await bridge.documentation.exportLive(preview.handle, [...selected], operation, job)
-        if (pending.current === job && result.saved) setSaved({ job, format: operation })
+        if (pending.current?.job === job && result.saved) setSaved({ job, format: operation })
       }
     } catch (reason) {
-      if (pending.current === job) setError(reason instanceof Error ? uiKnown(reason.message) : ui("documentation.liveFailed"))
+      if (pending.current?.job === job && !pending.current.cancelling) {
+        setError(reason instanceof Error ? uiKnown(reason.message) : ui("documentation.liveFailed"))
+      }
     } finally {
-      if (pending.current === job) {
-        pending.current = null
+      if (pending.current?.job === job) {
+        pending.current = undefined
         setBusy(undefined)
       }
     }
   }
   const overlay = busy && <DocumentationProgress key={busy.job} {...busy} scope={scope} cancel={() => {
-    if (pending.current) release(pending.current)
-    pending.current = null
-    setBusy(undefined)
+    if (pending.current?.job !== busy.job || pending.current.cancelling) return
+    release(busy.job)
+    // With an existing list, main may already have replaced the collection
+    // or published a file. Keep its successful result if it won the race.
+    // An initial read has no previous handle to preserve and can be dropped.
+    pending.current = preview ? { ...busy, cancelling: true } : undefined
+    setBusy(pending.current)
   }} />
   const status = error && <p role="alert" className="text-red-700">{error}</p>
 

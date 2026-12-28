@@ -1972,7 +1972,7 @@
     "openDocument": "Open document",
     "openFailed": "Could not open the document. Check your default app and try again.",
     "outlookDraft": "Send opens a draft in classic Outlook. The default mailbox may sync the attachment.",
-    "outlookUnconfirmed": "Outlook may still open a draft. Check for it before trying again.",
+    "outlookUnconfirmed": "Outlook may still open a draft. Check for it before trying again. If no draft appears, attach the saved file manually.",
     "package": "Collect technical evidence in a ZIP file for each tenant.",
     "preparingSelection": "Preparing your configuration list",
     "privacy": "Uses the saved configuration only. Secrets and script contents are omitted. Setting names may appear in English.",

@@ -1972,7 +1972,7 @@
     "openDocument": "Belgeyi aç",
     "openFailed": "Belge açılamadı. Varsayılan uygulamanızı kontrol edip yeniden deneyin.",
     "outlookDraft": "Gönder seçeneği klasik Outlook’ta bir taslak açar. Varsayılan posta kutusu eki eşitleyebilir.",
-    "outlookUnconfirmed": "Outlook hâlâ bir taslak açabilir. Yeniden denemeden önce taslağın açılıp açılmadığını kontrol edin.",
+    "outlookUnconfirmed": "Outlook hâlâ bir taslak açabilir. Yeniden denemeden önce taslağın açılıp açılmadığını kontrol edin. Taslak açılmazsa kaydettiğiniz dosyayı elle ekleyin.",
     "package": "Her kiracının teknik kanıtlarını ayrı bir ZIP dosyasında toplayın.",
     "preparingSelection": "Yapılandırma listeniz hazırlanıyor",
     "privacy": "Yalnızca kayıtlı yapılandırma kullanılır. Gizli bilgiler ve betik içerikleri çıkarılır. Ayar adları İngilizce olabilir.",
