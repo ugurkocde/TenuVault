@@ -3,6 +3,7 @@ import { win32 } from "node:path"
 import { promisify } from "node:util"
 import electron, { shell, type BrowserWindow } from "electron"
 import type { SavedFileAction, SavedFileResult } from "../../shared/documentation"
+import type { VerifySavedFile } from "./live"
 
 // Classic Outlook supports a compose window with a local attachment. Pass the
 // filename as data, never as part of the command. No recipients or Send call.
@@ -14,7 +15,7 @@ $message = $outlook.CreateItem(0)
 $message.Display()
 `
 
-export async function useSavedFile(window: BrowserWindow | null, path: string, action: SavedFileAction): Promise<SavedFileResult> {
+export async function useSavedFile(window: BrowserWindow | null, path: string, action: SavedFileAction, verify: VerifySavedFile): Promise<SavedFileResult> {
   if (!window || window.isDestroyed()) return "failed"
   try {
     if (action === "open") return await shell.openPath(path) ? "failed" : "ok"
@@ -32,7 +33,9 @@ export async function useSavedFile(window: BrowserWindow | null, path: string, a
   } catch {
     if (action === "open") return "failed"
   }
-  // With no compatible share service, select the file for manual attachment.
+  // Outlook startup can outlive the session or the document it was given.
+  const status = await verify()
+  if (status !== "ok") return status
   if (window.isDestroyed()) return "failed"
   shell.showItemInFolder(path)
   return "revealed"

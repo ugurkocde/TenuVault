@@ -14,6 +14,7 @@ vi.mock("electron", () => ({
 }))
 vi.mock("node:child_process", () => ({ execFile: native.execFile }))
 
+const verify = async () => "ok" as const
 const owner = { isDestroyed: () => false } as BrowserWindow
 const platform = (value: string) => vi.stubGlobal("process", Object.create(process, { platform: { value } }))
 afterEach(() => {
@@ -23,16 +24,16 @@ afterEach(() => {
 
 it("hands the file to the default viewer and keeps any native error private", async () => {
   native.openPath.mockResolvedValueOnce("").mockResolvedValueOnce("private path")
-  expect(await useSavedFile(owner, "/example.pdf", "open")).toBe("ok")
+  expect(await useSavedFile(owner, "/example.pdf", "open", verify)).toBe("ok")
   expect(native.openPath).toHaveBeenCalledWith("/example.pdf")
-  expect(await useSavedFile(owner, "/example.pdf", "open")).toBe("failed")
+  expect(await useSavedFile(owner, "/example.pdf", "open", verify)).toBe("failed")
   expect(native.showItemInFolder).not.toHaveBeenCalled()
   expect(native.menu).not.toHaveBeenCalled()
 })
 
 it("opens the native macOS share menu with one file and no message or recipients", async () => {
   platform("darwin")
-  expect(await useSavedFile(owner, "/example.docx", "send")).toBe("ok")
+  expect(await useSavedFile(owner, "/example.docx", "send", verify)).toBe("ok")
   expect(native.menu).toHaveBeenCalledWith({ filePaths: ["/example.docx"] })
   expect(native.popup).toHaveBeenCalledWith({ window: owner })
   expect(native.execFile).not.toHaveBeenCalled()
@@ -42,7 +43,7 @@ it("opens an unsent Outlook draft on Windows and never embeds the path in the sc
   platform("win32")
   const path = "C:\\Example\\case '$(1).pdf"
   native.execFile.mockImplementationOnce((_file, _args, _options, done) => done(null))
-  expect(await useSavedFile(owner, path, "send")).toBe("ok")
+  expect(await useSavedFile(owner, path, "send", verify)).toBe("ok")
   const [file, args, options] = native.execFile.mock.calls[0]!
   expect(file).toMatch(/\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/)
   expect(args.join(" ")).not.toContain(path)
@@ -55,7 +56,20 @@ it("opens an unsent Outlook draft on Windows and never embeds the path in the sc
 it("selects the file for manual attachment if Outlook is unavailable", async () => {
   platform("win32")
   native.execFile.mockImplementationOnce((_file, _args, _options, done) => done(Error("unavailable")))
-  expect(await useSavedFile(owner, "example.docx", "send")).toBe("revealed")
+  expect(await useSavedFile(owner, "example.docx", "send", verify)).toBe("revealed")
   expect(native.showItemInFolder).toHaveBeenCalledWith("example.docx")
   expect(native.openPath).not.toHaveBeenCalled()
+})
+
+it("does not reveal a document after the session changed while Outlook was starting", async () => {
+  platform("win32")
+  let finish!: (error: Error) => void
+  native.execFile.mockImplementationOnce((_file, _args, _options, done) => { finish = done })
+  const recheck = vi.fn(async () => "unavailable" as const)
+  const result = useSavedFile(owner, "example.docx", "send", recheck)
+  expect(recheck).not.toHaveBeenCalled()
+  finish(Error("timeout"))
+  expect(await result).toBe("unavailable")
+  expect(recheck).toHaveBeenCalledOnce()
+  expect(native.showItemInFolder).not.toHaveBeenCalled()
 })

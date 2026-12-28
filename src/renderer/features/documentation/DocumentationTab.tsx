@@ -67,12 +67,12 @@ function Workspace({ tenantId }: { tenantId: string }) {
     pending.current = job
     setBusy({ operation, job })
     setError("")
-    setSaved(undefined)
     try {
       if (operation === "load") {
         const result = await bridge.documentation.collect(tenantId, scope, job)
         if (pending.current !== job) { release(result.handle); return }
         active.current = result.handle
+        setSaved(undefined)
         setPreview(result)
         setSelected(new Set(result.sections.flatMap(section => section.items.map(item => item.index))))
       } else if (preview) {

@@ -1,5 +1,5 @@
-import { LiveDocumentation } from "./live"
-import type { LiveProgress, SavedFileAction, SavedFileResult } from "../../shared/documentation"
+import { LiveDocumentation, type SavedFileHandler } from "./live"
+import type { LiveProgress } from "../../shared/documentation"
 import { DocumentationError } from "./errors"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
@@ -191,9 +191,9 @@ export class DocumentationService {
       this.live.save(handle, indexes, format, job, signal, startProcessing))
   }
 
-  savedFile(handle: string, job: string, action: unknown, use: (path: string, action: SavedFileAction) => Promise<SavedFileResult>) {
+  savedFile(handle: string, job: string, action: unknown, use: SavedFileHandler) {
     const command = z.enum(["open", "send"]).parse(action)
-    return this.live.savedFile(one.parse(handle), one.parse(job), path => use(path, command))
+    return this.live.savedFile(one.parse(handle), one.parse(job), command, use)
   }
 
   async preview(input: unknown, job: string) {

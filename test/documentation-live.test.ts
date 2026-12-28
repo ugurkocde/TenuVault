@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
 import { expect, it, onTestFinished, vi } from "vitest"
+import * as files from "../src/main/documentation/files"
 import { DocumentationService } from "../src/main/documentation/service"
 import { liveReader } from "../src/main/documentation/live-reader"
 import type { Plan } from "../src/shared/plans"
@@ -270,12 +271,12 @@ it("hands only the latest intact export to a native action, without reading Grap
   const opening = service.savedFile(handle, pdf, "open", use)
   expect(await service.savedFile(handle, pdf, "send", use)).toBe("failed")
   expect(await opening).toBe("ok")
-  expect(use).toHaveBeenLastCalledWith(join(dir, destination.mock.lastCall![0]), "open")
+  expect(use).toHaveBeenLastCalledWith(join(dir, destination.mock.lastCall![0]), "open", expect.any(Function))
   await service.exportLive(handle, [0], "docx", word)
   expect(await service.savedFile(handle, pdf, "send", use)).toBe("unavailable")
   expect(await service.savedFile(handle, word, "send", use)).toBe("ok")
   const path = join(dir, destination.mock.lastCall![0])
-  expect(use).toHaveBeenLastCalledWith(path, "send")
+  expect(use).toHaveBeenLastCalledWith(path, "send", expect.any(Function))
   expect(() => service.savedFile(handle, path, "open", use)).toThrow()
   expect(() => service.savedFile(handle, word, path, use)).toThrow()
   expect(await service.savedFile(randomUUID(), word, "open", use)).toBe("unavailable")
@@ -299,4 +300,39 @@ it.each(["cancel", "sign-out", "expire", "actor"])("blocks access to the saved f
   if (change === "actor") deps.actor = () => ({ id: "changed", name: "Other" })
   expect(await service.savedFile(handle, job, "send", use)).toBe("unavailable")
   expect(use).not.toHaveBeenCalled()
+})
+
+it("allows retry after temporary access checks fail without handing off an unverified file", async () => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const use = vi.fn(async () => "ok" as const)
+  const open = () => service.savedFile(handle, job, "open", use)
+  vi.spyOn(deps, "plan").mockRejectedValueOnce(Error("temporary license error"))
+  expect(await open()).toBe("failed")
+  const read = vi.spyOn(files, "matchingDocument")
+  onTestFinished(() => read.mockRestore())
+  read.mockRejectedValueOnce(Object.assign(Error("locked"), { code: "EBUSY" }))
+  expect(await open()).toBe("failed")
+  expect(use).not.toHaveBeenCalled()
+  expect(await open()).toBe("ok")
+  expect(use).toHaveBeenCalledOnce()
+})
+
+it("revalidates the file and the session before a delayed manual handoff", async () => {
+  const { service } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const result = await service.savedFile(handle, job, "send", async (path, _action, verify) => {
+    const original = readFileSync(path)
+    writeFileSync(path, "changed")
+    expect(await verify()).toBe("unavailable")
+    writeFileSync(path, original)
+    expect(await verify()).toBe("ok")
+    service.clear(TENANT_A)
+    return verify()
+  })
+  expect(result).toBe("unavailable")
 })

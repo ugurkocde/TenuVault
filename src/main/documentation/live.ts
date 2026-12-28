@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress, SavedFileResult } from "../../shared/documentation"
+import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress, SavedFileAction, SavedFileResult } from "../../shared/documentation"
 import { allows } from "../../shared/plans"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
@@ -16,6 +16,9 @@ const workloads = z.array(z.enum(["intune", "entra"])).min(1).max(2).refine(valu
 const selection = z.array(z.number().int().nonnegative()).min(1).max(25_000)
 const expired = () => new DocumentationError("The configuration list expired or the connection changed. Load configurations again.")
 const ttl = 30 * 60_000
+export type VerifySavedFile = () => Promise<"ok" | "failed" | "unavailable">
+export type SavedFileHandler = (path: string, action: SavedFileAction, verify: VerifySavedFile) => Promise<SavedFileResult>
+
 interface Context {
   deps: FeatureDeps
   appStore: KeyValueStore
@@ -107,18 +110,28 @@ export class LiveDocumentation {
   }
 
   // The renderer only knows the preview and export IDs. A path never crosses IPC.
-  async savedFile(handle: string, job: string, use: (path: string) => Promise<SavedFileResult>): Promise<SavedFileResult> {
+  async savedFile(handle: string, job: string, action: SavedFileAction, use: SavedFileHandler): Promise<SavedFileResult> {
     const ticket = this.current
     const saved = ticket?.saved
     if (!ticket || ticket.handle !== handle || !saved || saved.job !== job) return "unavailable"
     if (saved.busy) return "failed"
+    const current = () => this.current === ticket && ticket.saved === saved && ticket.expires > this.io.deps.now().getTime()
+    const verify: VerifySavedFile = async () => {
+      if (!current()) return "unavailable"
+      const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
+      if (!binding) return "failed"
+      if (binding.identity !== ticket.identity) return "unavailable"
+      try {
+        return await matchingDocument(saved.path, saved.digest) && current() ? "ok" : "unavailable"
+      } catch (error) {
+        // A locked file or a temporary read failure can be retried.
+        return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "unavailable" : "failed"
+      }
+    }
     saved.busy = true
     try {
-      const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
-      if (binding?.identity !== ticket.identity) return "unavailable"
-      const path = await matchingDocument(saved.path, saved.digest).catch(() => undefined)
-      if (!path || this.current !== ticket || ticket.saved !== saved || ticket.expires <= this.io.deps.now().getTime()) return "unavailable"
-      return await use(path)
+      const status = await verify()
+      return status === "ok" ? await use(saved.path, action, verify) : status
     } finally { saved.busy = false }
   }
 

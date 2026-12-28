@@ -3469,7 +3469,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("documentation:exportLive", (_event, handle, indexes, format, job) =>
     documentationAction(() => documentation.exportLive(handle, indexes, format, job)))
   handleTrusted("documentation:savedFile", (_event, handle, job, action) =>
-    documentationAction(() => documentation.savedFile(handle, job, action, (path, command) => useSavedFile(mainWindow, path, command))))
+    documentationAction(() => documentation.savedFile(handle, job, action, (path, command, verify) => useSavedFile(mainWindow, path, command, verify))))
   handleTrusted("documentation:preview", (_event, request, job) => documentationAction(() => documentation.preview(request, job)))
   handleTrusted("documentation:evidence", (_event, request, job) => documentationAction(() => documentation.evidence(request, job)))
   handleTrusted("documentation:evidenceBatch", (_event, requests, job) => documentationAction(() => documentation.evidenceBatch(requests, job)))
