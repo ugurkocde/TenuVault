@@ -11,7 +11,7 @@ export interface WalkthroughEmbedOptions {
   transcriptHtml?: string
   disclosureLine?: string
   disclosureBadge?: string
-  /** Use a standalone h1 or a smaller label when embedded under an existing heading. */
+  /** Show the standalone heading. Embedded players keep the title as an accessible label. */
   showHeading?: boolean
   showTranscript?: boolean
   aspectRatio?: "16:9" | "9:16"

@@ -7,22 +7,14 @@ export function escapeHtml(value) {
 export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
   return transcriptMarkdown.trim().split(/\r?\n\s*\r?\n/).flatMap(paragraph => {
     if (!paragraph || paragraph.startsWith("# ") || paragraph.trim() === disclosureLine?.trim()) return []
-    const timing = /^\*\*([\d:.]+)\*\*\s+/.exec(paragraph)
+    const timing = /^\*\*((?:\d+:)?\d+:\d\d(?:\.\d+)?)\*\*\s+/.exec(paragraph)
     if (!timing) return [`<p>${escapeHtml(paragraph)}</p>`]
-    return [`<p><strong>${escapeHtml(timing[1])}</strong> ${escapeHtml(paragraph.slice(timing[0].length))}</p>`]
+    const seconds = timing[1].split(":").reduce((total, part) => total * 60 + Number(part), 0)
+    return [`<p data-start="${seconds}"><strong>${timing[1]}</strong> ${escapeHtml(paragraph.slice(timing[0].length))}</p>`]
   }).join("\n")
 }
 
 export const WALKTHROUGH_EMBED_STYLES = `
-/* Starlight already accounts for the fixed header in the page's scroll padding. */
-.tv-walkthrough .tv-walkthrough-stage {
-  scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 3rem) + 1rem);
-}
-@media (min-width: 50rem) {
-  .tv-walkthrough .tv-walkthrough-stage {
-    scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
-  }
-}
 .tv-walkthrough {
   max-inline-size: var(--sl-content-width, 48rem);
   min-inline-size: 0;
@@ -37,16 +29,6 @@ export const WALKTHROUGH_EMBED_STYLES = `
   font-weight: 400;
   line-height: 1.2;
 }
-.tv-walkthrough .tv-walkthrough-title {
-  margin: 0 0 .75rem;
-  color: var(--sl-color-white, #161514);
-  font-size: 1.125rem;
-  font-weight: 550;
-  line-height: 1.35;
-}
-.tv-walkthrough .tv-walkthrough-player {
-  container-type: inline-size;
-}
 .tv-walkthrough .tv-walkthrough-disclosure {
   display: flex;
   flex-wrap: wrap;
@@ -57,14 +39,27 @@ export const WALKTHROUGH_EMBED_STYLES = `
   border-radius: var(--tv-radius-sm, .625rem);
   background: var(--tv-caution-bg, #fdf4df);
   color: var(--tv-caution-accent, #7a4c00);
-  font-size: .875rem;
   line-height: 1.45;
+}
+.tv-walkthrough .tv-walkthrough-player {
+  --player-bg: #191716;
+  --player-fg: #fffaf6;
+  --player-accent: #fa8664;
+  container-type: inline-size;
+  background: var(--player-bg);
+  color: var(--player-fg);
+  color-scheme: dark;
+  border-radius: var(--tv-radius-md, 1rem);
+  overflow: hidden;
+  box-shadow: 0 1px 3px #20151220, 0 8px 24px -12px #20151242;
 }
 .tv-walkthrough .tv-walkthrough-stage {
   margin: 0;
+  scroll-margin-top: 1rem;
 }
-/* Leave the browser controls available until the custom player is ready. */
-.tv-walkthrough:not([data-walkthrough-ready]) :is(.tv-walkthrough-controls, .tv-walkthrough-caption-bar, .tv-walkthrough-surface) {
+/* Leave native controls in charge until the custom player is ready. */
+.tv-walkthrough:not([data-walkthrough-ready]) :is(.tv-walkthrough-controls, .tv-walkthrough-caption-bar, .tv-walkthrough-surface),
+.tv-walkthrough .tv-walkthrough-player:not([data-started]) .tv-walkthrough-caption-bar {
   display: none;
 }
 .tv-walkthrough .tv-walkthrough-frame {
@@ -81,12 +76,39 @@ export const WALKTHROUGH_EMBED_STYLES = `
   display: block;
   width: 100%;
   height: auto;
-  background: var(--tv-ink, #161514);
-  border-radius: var(--tv-radius-sm, .625rem) var(--tv-radius-sm, .625rem) 0 0;
 }
 .tv-walkthrough video::cue {
-  background: var(--tv-ink, #161514);
-  color: #f7f5f2;
+  background: #191716;
+  color: white;
+}
+.tv-walkthrough button {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tv-walkthrough button.tv-walkthrough-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.tv-walkthrough .tv-walkthrough-player:not([data-started]) .tv-walkthrough-surface {
+  background: linear-gradient(transparent 76%, var(--player-bg));
+}
+.tv-walkthrough .tv-walkthrough-surface span {
+  visibility: hidden;
+  padding: .5rem .875rem;
+  border-radius: .625rem;
+  background: #191716ed;
+}
+.tv-walkthrough .tv-walkthrough-surface[aria-busy="true"] span {
+  visibility: visible;
+  transition: visibility 0s .4s;
 }
 .tv-walkthrough .tv-walkthrough-caption-bar {
   box-sizing: border-box;
@@ -95,9 +117,6 @@ export const WALKTHROUGH_EMBED_STYLES = `
   place-items: center;
   margin: 0;
   padding: .625rem 1rem;
-  border-radius: 0 0 var(--tv-radius-sm, .625rem) var(--tv-radius-sm, .625rem);
-  background: var(--tv-ink, #161514);
-  color: #f7f5f2;
   font-size: clamp(1.25rem, 3.5cqi, 1.5rem);
   font-weight: 500;
   line-height: 1.3;
@@ -115,35 +134,142 @@ export const WALKTHROUGH_EMBED_STYLES = `
   content: attr(data-cue);
   visibility: hidden;
 }
-.tv-walkthrough .tv-walkthrough-caption-bar[data-captions-active="false"] span {
+.tv-walkthrough .tv-walkthrough-caption-bar[data-captions-active="false"] span,
+.tv-walkthrough .tv-walkthrough-caption-bar:has(.tv-walkthrough-error:not([hidden])) span {
   visibility: hidden;
+}
+.tv-walkthrough .tv-walkthrough-error {
+  grid-area: 1 / 1;
+  font-size: 1rem;
+}
+.tv-walkthrough .tv-walkthrough-error a {
+  color: var(--player-accent);
+  text-underline-offset: .16em;
 }
 .tv-walkthrough .tv-walkthrough-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-block: .75rem;
-}
-.tv-walkthrough .tv-walkthrough-seek {
-  flex: 1 0 100%;
-  display: flex;
   align-items: center;
-  gap: .75rem;
+  gap: .125rem;
+  padding: .375rem .875rem .875rem;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+.tv-walkthrough .tv-walkthrough-controls :is(button, select) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: .625rem;
+}
+.tv-walkthrough .tv-walkthrough-controls select {
+  appearance: none;
+  cursor: pointer;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: .9375rem;
+  font-weight: 600;
+  letter-spacing: -.025em;
+  text-align: center;
+  text-align-last: center;
+  width: 3.25rem;
+  padding: 0;
+  border: 0;
+}
+.tv-walkthrough .tv-walkthrough-controls option {
+  background: var(--player-bg);
+}
+.tv-walkthrough .tv-walkthrough-controls :is(button, select):hover {
+  background: #ffffff19;
+}
+.tv-walkthrough .tv-walkthrough-controls :is(:disabled, [aria-disabled="true"]) {
+  opacity: .6;
+  cursor: default;
+}
+.tv-walkthrough .tv-walkthrough-controls .tv-play svg {
+  background: var(--player-fg);
+  color: var(--player-bg);
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 50%;
+  padding: .5rem;
+  box-sizing: border-box;
+}
+.tv-walkthrough .tv-walkthrough-controls .tv-play {
+  border-radius: 50%;
+}
+.tv-walkthrough .tv-play [data-icon],
+.tv-walkthrough [aria-pressed="false"] [data-icon="shrink"],
+.tv-walkthrough [aria-pressed="true"] [data-icon="expand"] {
+  display: none;
+}
+.tv-walkthrough .tv-play[data-action="Play"] [data-icon="play"],
+.tv-walkthrough .tv-play[data-action="Pause"] [data-icon="pause"],
+.tv-walkthrough .tv-play[data-action="Retry"] [data-icon="retry"],
+.tv-walkthrough .tv-play[data-action="Loading"] [data-icon="loading"] {
+  display: block;
+}
+.tv-walkthrough .tv-cc[aria-pressed="true"] svg {
+  fill: var(--player-fg);
+  color: var(--player-bg);
+}
+.tv-walkthrough .tv-time {
+  margin-inline: .5rem;
+  font-size: .875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tv-walkthrough .tv-time span {
+  color: #bfb9b5;
+}
 .tv-walkthrough input[type="range"] {
+  --track: linear-gradient(to right, var(--player-accent) var(--progress, 0%), #635e5b var(--progress, 0%));
+  appearance: none;
+  background: transparent;
   flex: 1;
   min-width: 0;
-  min-height: 2rem;
-  accent-color: var(--tv-clay, #bb543a);
+  height: 2.75rem;
+  margin: 0 .75rem;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  accent-color: var(--player-accent);
+}
+.tv-walkthrough input[type="range"]::-webkit-slider-runnable-track {
+  height: .25rem;
+  background: var(--track);
+  border-radius: 1rem;
+}
+.tv-walkthrough input[type="range"]::-moz-range-track {
+  height: .25rem;
+  background: var(--track);
+  border-radius: 1rem;
+}
+.tv-walkthrough input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: .8125rem;
+  height: .8125rem;
+  margin-top: -.28125rem;
+  background: var(--player-accent);
+  border-radius: 50%;
+}
+.tv-walkthrough input[type="range"]::-moz-range-thumb {
+  width: .8125rem;
+  height: .8125rem;
+  background: var(--player-accent);
+  border: none;
+  border-radius: 50%;
+}
+.tv-walkthrough .tv-walkthrough-player :focus-visible {
+  outline: 2px solid var(--player-accent);
+  outline-offset: -2px;
 }
 .tv-walkthrough .tv-walkthrough-player:fullscreen {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: .5rem;
-  background: var(--tv-ink, #161514);
-  color: #f7f5f2;
+  border-radius: 0;
 }
 .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-stage {
   display: grid;
@@ -161,123 +287,90 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-caption-bar {
   font-size: clamp(1.25rem, min(2.5vw, 4svh), 2.5rem);
 }
-.tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-controls {
-  margin: .25rem 0 0;
+.tv-walkthrough .tv-walkthrough-transcript {
+  margin-top: .5rem;
+  font-size: .9375rem;
 }
-.tv-walkthrough button {
-  min-height: 2.5rem;
-  min-width: 8.25em;
-  max-width: 100%;
-  padding: .35rem .75rem;
-  border: 0;
-  border-radius: 999px;
-  background: var(--tv-surface, #f4f3f1);
-  color: var(--sl-color-white, #161514);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-.tv-walkthrough button:hover {
-  background: var(--tv-surface-2, #eeece9);
-}
-.tv-walkthrough button[aria-pressed="true"] {
-  background: var(--tv-clay, #bb543a);
-  color: #fff;
-}
-.tv-walkthrough button[aria-pressed="true"]:hover {
-  background: var(--tv-clay-hover, #a84830);
-}
-.tv-walkthrough button.tv-walkthrough-surface {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border-radius: var(--tv-radius-sm, .625rem) var(--tv-radius-sm, .625rem) 0 0;
-  background: transparent;
-  outline-offset: -4px;
-}
-.tv-walkthrough .tv-walkthrough-surface span {
-  position: absolute;
-  bottom: 5%;
-  left: 50%;
-  transform: translateX(-50%);
+.tv-walkthrough .tv-walkthrough-transcript summary {
   display: flex;
   align-items: center;
   gap: .5rem;
-  padding: .5rem 1.125rem;
-  color: white;
-  background: var(--tv-clay, #bb543a);
-  border: 1px solid #ffffff80;
-  border-radius: 999px;
-  box-shadow: 0 2px 8px #0004;
-  font-weight: 600;
-}
-.tv-walkthrough .tv-walkthrough-surface span::before {
-  content: "";
-  border-block: .4em solid transparent;
-  border-left: .65em solid currentColor;
-}
-.tv-walkthrough .tv-walkthrough-surface:hover span {
-  background: var(--tv-clay-hover, #a84830);
-}
-.tv-walkthrough .tv-walkthrough-surface[data-playing] span {
-  display: none;
-}
-.tv-walkthrough .tv-walkthrough-error {
-  grid-area: 1 / 1;
-  font-size: 1rem;
-}
-.tv-walkthrough .tv-walkthrough-error a {
-  color: inherit;
-  text-decoration: underline;
-}
-.tv-walkthrough .tv-walkthrough-caption-bar:has(.tv-walkthrough-error:not([hidden])) span {
-  visibility: hidden;
-}
-.tv-walkthrough :is(button, summary, input):focus-visible {
-  outline: 2px solid var(--tv-focus, #bb543a);
-  outline-offset: 2px;
-}
-.tv-walkthrough .tv-walkthrough-transcript {
-  margin-top: 1.25rem;
-  padding: .75rem 1rem;
-  border-radius: var(--tv-radius-md, 1rem);
-  background: var(--tv-surface, #f4f3f1);
-}
-.tv-walkthrough .tv-walkthrough-transcript summary {
+  min-height: 2.75rem;
+  padding-inline: .25rem;
+  list-style: none;
   cursor: pointer;
-  margin: 0;
-  color: var(--sl-color-white, #161514);
+  color: var(--sl-color-gray-2, #44403c);
   font-weight: 500;
 }
-.tv-walkthrough .tv-walkthrough-transcript p {
-  margin: .5rem 0 0;
+.tv-walkthrough .tv-walkthrough-transcript summary::-webkit-details-marker { display: none; }
+.tv-walkthrough .tv-walkthrough-transcript summary:hover { color: var(--sl-color-text-accent, #a84830); }
+.tv-walkthrough .tv-walkthrough-transcript[open] summary svg:last-child { transform: rotate(180deg); }
+.tv-walkthrough .tv-walkthrough-transcript p { margin: .5rem 0; }
+.tv-walkthrough[data-walkthrough-ready] .tv-walkthrough-transcript p[data-start] { margin: 0; }
+.tv-walkthrough .tv-walkthrough-transcript button {
+  display: grid;
+  grid-template-columns: 3.75rem 1fr;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .5rem;
+  text-align: left;
+  align-items: baseline;
+  border-radius: .5rem;
+}
+.tv-walkthrough .tv-walkthrough-transcript button:is(:hover, :focus-visible) {
+  background: var(--tv-surface, #f4f3f1);
+}
+.tv-walkthrough .tv-walkthrough-transcript strong {
+  font-variant-numeric: tabular-nums;
+  font-size: .875rem;
+  font-weight: 500;
+  color: var(--sl-color-text-accent, #a84830);
+}
+.tv-walkthrough .tv-walkthrough-transcript button strong::before {
+  content: "";
+  display: inline-block;
+  margin-right: .4rem;
+  border-block: .3em solid transparent;
+  border-left: .45em solid currentColor;
 }
 @container (max-width: 30rem) {
   .tv-walkthrough .tv-walkthrough-caption-bar {
     font-size: 1.125rem;
     padding: .5rem .75rem;
   }
-  .tv-walkthrough .tv-walkthrough-controls { gap: .25rem; }
-  .tv-walkthrough button {
-    flex: 1;
-    min-width: 0;
-    font-size: .875rem;
-    padding-inline: .125rem;
+  .tv-walkthrough .tv-walkthrough-controls {
+    flex-wrap: wrap;
+    padding: 0 .625rem .5rem;
+    gap: 0;
+  }
+  .tv-walkthrough .tv-time {
+    margin-inline: .25rem auto;
+    font-size: .8125rem;
+  }
+  .tv-walkthrough .tv-walkthrough-controls input[type="range"] {
+    order: -1;
+    flex: 1 0 calc(100% - 1rem);
+    margin: 0 .5rem;
+    height: 2rem;
   }
 }
-/* Fit the picture, captions and controls below the tablet's fixed header. */
-@media (max-height: 46rem) {
-  @container (min-width: 40rem) {
-    .tv-walkthrough .tv-walkthrough-seek { flex: 1 1 11rem; }
-  }
+@container (max-width: 19rem) {
+  .tv-walkthrough .tv-walkthrough-controls { padding-inline: .25rem; }
 }
 @media (max-height: 30rem) {
-  .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-seek { flex: 1 1 11rem; }
-  .tv-walkthrough .tv-walkthrough-player:fullscreen button { font-size: .875rem; padding-inline: .5rem; }
   .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-caption-bar { padding-block: .25rem; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .tv-walkthrough .tv-play svg,
+  .tv-walkthrough .tv-walkthrough-transcript summary svg { transition: transform .16s ease; }
+  .tv-walkthrough .tv-play:hover svg,
+  .tv-walkthrough .tv-walkthrough-player:has(.tv-walkthrough-surface:hover) .tv-play svg { transform: scale(1.08); }
+  .tv-walkthrough [data-icon="loading"] {
+    transform-origin: center;
+    animation: tv-spin .8s linear infinite;
+  }
+}
+@keyframes tv-spin { to { transform: rotate(1turn); } }
 `
 
 export const WALKTHROUGH_EMBED_SCRIPT = `
@@ -297,6 +390,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     const error = embed.querySelector(".tv-walkthrough-error");
     const seek = embed.querySelector("#walkthrough-seek");
     const timeLabel = embed.querySelector("#walkthrough-time");
+    const speed = embed.querySelector("select");
     const player = embed.querySelector(".tv-walkthrough-player");
     const fullscreenButton = embed.querySelector("#fullscreen-toggle");
     let captionsEnabled = true;
@@ -333,7 +427,10 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     else trackElement.addEventListener("load", reserveCaptionSpace, { once: true });
 
     function syncCaptionText() {
-      const text = Array.from(track.activeCues ?? [], cueText).filter(Boolean).join("\\n");
+      // At a step boundary the browser can still list the previous cue.
+      // Walkthroughs display one instruction at a time, in start-time order.
+      const active = track.activeCues;
+      const text = active?.length ? cueText(active[active.length - 1]) : "";
       if (captionText.textContent !== text) captionText.textContent = text;
     }
 
@@ -352,31 +449,47 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       seek.disabled = false;
       seek.max = String(video.duration);
       if (!seek.matches(":active")) seek.value = String(video.currentTime);
-      const label = formatTime(video.currentTime) + " / " + formatTime(video.duration);
-      seek.setAttribute("aria-valuetext", label.replace(" / ", " of "));
-      timeLabel.textContent = label;
+      seek.style.setProperty("--progress", (100 * seek.valueAsNumber / video.duration) + "%");
+      const current = formatTime(seek.valueAsNumber);
+      const duration = formatTime(video.duration);
+      seek.setAttribute("aria-valuetext", current + " of " + duration);
+      timeLabel.firstChild.textContent = current;
+      timeLabel.lastChild.textContent = " / " + duration;
+    }
+
+    function labelButton(button, label) {
+      button.setAttribute("aria-label", label);
+      button.title = label;
     }
 
     function syncFullscreen() {
       const active = document.fullscreenElement === player || Boolean(video.webkitDisplayingFullscreen);
+      if (!active && fullscreenButton.getAttribute("aria-pressed") === "true") {
+        // After the browser restores the page, keep this player's controls in view.
+        requestAnimationFrame(() => player.scrollIntoView({ block: "nearest", behavior: "instant" }));
+      }
       fullscreenButton.setAttribute("aria-pressed", String(active));
-      fullscreenButton.textContent = active ? "Exit fullscreen" : "Fullscreen";
+      labelButton(fullscreenButton, active ? "Exit fullscreen" : "Fullscreen");
       syncTrackMode();
     }
 
     function syncPlayback() {
       const playing = !loadingFile && error.hidden && !video.error && !video.paused && !video.ended;
       const action = loadingFile ? "Loading" : !error.hidden ? "Retry" : playing ? "Pause" : "Play";
-      playback.disabled = surface.disabled = loadingFile;
+      // Keep keyboard focus on Play during recovery, including transcript jumps.
+      playback.setAttribute("aria-disabled", String(loadingFile));
+      surface.disabled = loadingFile;
       playback.setAttribute("aria-pressed", String(playing));
-      playback.textContent = action + " video";
+      playback.dataset.action = action;
+      labelButton(playback, action + " video");
       surface.toggleAttribute("data-playing", playing);
+      surface.setAttribute("aria-busy", String(loadingFile || (playing && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)));
       surface.setAttribute("aria-label", action + " walkthrough");
-      surface.querySelector("span").textContent = action;
     }
 
     function showError() {
       playRequested = false;
+      player.dataset.started = "";
       error.hidden = false;
       syncPlayback();
     }
@@ -423,7 +536,13 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       playVideo();
     }
 
+    function revealPlayer() {
+      player.dataset.started = "";
+      if (!document.fullscreenElement) player.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+    }
+
     function togglePlayback() {
+      if (loadingFile) return;
       if (!error.hidden) {
         error.hidden = true;
         if (fileUrl && video.error) {
@@ -437,7 +556,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
         return;
       }
       // The lower button can be the only part of the player still on screen.
-      if (!document.fullscreenElement) player.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      revealPlayer();
       playRequested = true;
       if (video.error && video.dataset.fallback) mediaFailed();
       else playVideo();
@@ -455,7 +574,40 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     });
     document.addEventListener("fullscreenchange", syncFullscreen);
     for (const event of ["webkitbeginfullscreen", "webkitendfullscreen"]) video.addEventListener(event, syncFullscreen);
-    seek.addEventListener("input", () => { video.currentTime = seek.valueAsNumber; });
+    function seekVideo() {
+      player.dataset.started = "";
+      video.currentTime = seek.valueAsNumber;
+      syncSeek();
+    }
+    seek.addEventListener("input", seekVideo);
+    seek.addEventListener("keydown", event => {
+      // Keep subsecond pointer precision but make each arrow press audible on a screen reader.
+      const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+      if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+      event.preventDefault();
+      seek.valueAsNumber += step;
+      seekVideo();
+    });
+    speed.addEventListener("change", () => {
+      // Loading the recovery MP4 resets playbackRate to defaultPlaybackRate.
+      video.defaultPlaybackRate = video.playbackRate = Number(speed.value);
+    });
+    // Keep a readable static transcript when only native controls are available.
+    for (const step of embed.querySelectorAll(".tv-walkthrough-transcript p[data-start]")) {
+      const start = Number(step.dataset.start);
+      const jump = document.createElement("button");
+      jump.type = "button";
+      step.querySelector("strong").textContent = formatTime(start);
+      jump.append(...step.childNodes);
+      step.append(jump);
+      jump.addEventListener("click", () => {
+        if (loadingFile) return;
+        video.currentTime = start;
+        if (video.paused || video.ended || video.error) togglePlayback();
+        else revealPlayer();
+        playback.focus({ preventScroll: true });
+      });
+    }
     fullscreenButton.addEventListener("click", async () => {
       try {
         if (document.fullscreenElement === player) await document.exitFullscreen();
@@ -469,7 +621,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     captions.addEventListener("click", () => {
       captionsEnabled = !captionsEnabled;
       captions.setAttribute("aria-pressed", String(captionsEnabled));
-      captions.textContent = captionsEnabled ? "Captions: On" : "Captions: Off";
+      labelButton(captions, captionsEnabled ? "Captions: On" : "Captions: Off");
       // Hide the text visually and from assistive technology while retaining its measured space.
       bar.dataset.captionsActive = String(captionsEnabled);
       syncTrackMode();
@@ -477,7 +629,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     surface.addEventListener("click", togglePlayback);
     playback.addEventListener("click", togglePlayback);
     video.addEventListener("error", mediaFailed);
-    for (const event of ["play", "pause", "ended"]) video.addEventListener(event, syncPlayback);
+    for (const event of ["play", "playing", "waiting", "pause", "ended"]) video.addEventListener(event, syncPlayback);
     if (video.error) mediaFailed();
     video.controls = false;
     embed.dataset.walkthroughReady = "";
@@ -491,6 +643,35 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
 // Only Vercel serves the matching rewrite. Local previews and standalone
 // embeds still need the original URLs and CORS for external caption tracks.
 const storage = "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com"
+
+// Inline icons keep the standalone and section players independent of icon fonts.
+const controls = `<div id="walkthrough-controls" class="tv-walkthrough-controls">
+  <button id="playback-toggle" type="button" class="tv-play" aria-pressed="false" aria-label="Play video" data-action="Play"><svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
+    <path data-icon="play" d="M6.5 4.9a1.4 1.4 0 0 1 2.13-1.2l11.5 7.1a1.4 1.4 0 0 1 0 2.4l-11.5 7.1a1.4 1.4 0 0 1-2.13-1.2z"/>
+    <path data-icon="pause" d="M5 5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1zm9 0a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1z"/>
+    <g fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+      <path data-icon="retry" d="M3 4v6h6M3.3 10a9 9 0 1 1 1.6 7"/>
+      <path data-icon="loading" d="M12 3a9 9 0 1 1-9 9"/>
+    </g>
+  </svg></button>
+  <span id="walkthrough-time" class="tv-time" aria-hidden="true">0:00<span> / –:––</span></span>
+  <input id="walkthrough-seek" type="range" aria-label="Seek video" min="0" max="0" step="0.01" value="0" disabled>
+  <select aria-label="Playback speed" title="Playback speed">
+    ${[0.5, 0.75, 1, 1.25, 1.5, 2].map(rate => `<option value="${rate}"${rate === 1 ? " selected" : ""}>${rate}×</option>`).join("")}
+  </select>
+  <button id="caption-toggle" class="tv-cc" type="button" aria-pressed="true" aria-label="Captions: On" title="Captions: On">
+    <svg aria-hidden="true" width="25" height="22" viewBox="0 0 26 22" fill="none">
+      <rect x="1.5" y="3" width="23" height="16" rx="3" stroke="var(--player-fg)" stroke-width="1.8"/>
+      <path d="M11 8.6a3.1 3.1 0 1 0 0 4.8m9-4.8a3.1 3.1 0 1 0 0 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+    </svg>
+  </button>
+  <button id="fullscreen-toggle" type="button" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen">
+    <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path data-icon="expand" d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5"/>
+      <path data-icon="shrink" d="M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5"/>
+    </svg>
+  </button>
+</div>`
 
 /**
  * @param {{ title: string, videoUrl: string, posterUrl: string, captionsUrl: string,
@@ -514,8 +695,8 @@ export function renderWalkthroughEmbed({
     ${disclosureLine && disclosureLine !== disclosureBadge ? `<span>${escapeHtml(disclosureLine)}</span>` : ""}
   </div>` : ""
 
-  return `<article id="walkthrough-embed" class="tv-walkthrough not-content">
-  ${showHeading ? `<h1>${escapeHtml(title)}</h1>` : `<p class="tv-walkthrough-title">${escapeHtml(title)}</p>`}
+  return `<article id="walkthrough-embed" class="tv-walkthrough not-content" aria-label="${escapeHtml(title)}">
+  ${showHeading ? `<h1>${escapeHtml(title)}</h1>` : ""}
   ${disclosure}
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
@@ -523,25 +704,21 @@ export function renderWalkthroughEmbed({
         <video id="walkthrough-video" aria-label="${escapeHtml(title)}" controls muted playsinline preload="metadata" ${delivery} poster="${escapeHtml(poster)}" src="${escapeHtml(videoUrl)}" width="${width}" height="${height}">
           <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captions)}" default>
         </video>
-        <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"><span>Play</span></button>
+        <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"><span>Loading video…</span></button>
       </div>
       <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true">
         <span></span>
         <div class="tv-walkthrough-error" hidden>Video unavailable. <a href="${escapeHtml(videoUrl)}">Open the MP4 directly</a></div>
       </div>
     </div>
-    <div id="walkthrough-controls" class="tv-walkthrough-controls">
-      <div class="tv-walkthrough-seek">
-        <input id="walkthrough-seek" type="range" aria-label="Seek video" min="0" max="0" step="0.01" value="0" disabled>
-        <span id="walkthrough-time" aria-hidden="true">0:00 / 0:00</span>
-      </div>
-      <button id="playback-toggle" type="button" aria-pressed="false">Play video</button>
-      <button id="caption-toggle" type="button" aria-pressed="true">Captions: On</button>
-      <button id="fullscreen-toggle" type="button" aria-pressed="false">Fullscreen</button>
-    </div>
+    ${controls}
   </div>
   ${showTranscript && transcriptHtml ? `<details id="walkthrough-transcript" class="tv-walkthrough-transcript">
-    <summary id="transcript-heading">Transcript</summary>
+    <summary id="transcript-heading">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 5h16M4 10h10M4 15h16M4 20h10"/></svg>
+      Transcript
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+    </summary>
     ${disclosureLine ? `<p>${escapeHtml(disclosureLine)}</p>` : ""}
     ${transcriptHtml}
   </details>` : ""}
