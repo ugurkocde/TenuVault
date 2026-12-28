@@ -191,6 +191,18 @@ describe("CIS results after changes and exclusions", () => {
     await act(async () => { (dialog().querySelector("form") as HTMLFormElement).requestSubmit() })
     await waitFor(() => !document.body.querySelector('[role="dialog"]'))
     expect(batches).toHaveLength(2)
-    await waitFor(() => scrolled.includes(container.querySelector("details summary#cis-exclusions")!.parentElement!))
+    const summary = container.querySelector<HTMLElement>("#cis-exclusions")!
+    const exclusions = summary.closest("details")!
+    const scope = exclusions.parentElement!.closest("details")!
+    await waitFor(() => scrolled.includes(exclusions))
+    expect(scope.open).toBe(true)
+    expect(exclusions.open).toBe(true)
+    await act(async () => {
+      const toggled = new Promise(resolve => exclusions.addEventListener("toggle", resolve, { once: true }))
+      summary.click()
+      await toggled
+    })
+    expect(exclusions.open).toBe(false)
+    expect(scope.open).toBe(true)
   })
 })
