@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 import manifest from "../../docs-site/src/data/walkthroughs.json"
-import { formatTranscriptHtml, renderWalkthroughEmbed, WALKTHROUGH_EMBED_SCRIPT } from "../../docs-site/src/lib/walkthrough-embed"
+import { formatTranscriptHtml, renderWalkthroughEmbed, WALKTHROUGH_EMBED_SCRIPT, WALKTHROUGH_EMBED_STYLES } from "../../docs-site/src/lib/walkthrough-embed"
 
 afterEach(() => {
   vi.useRealTimers()
@@ -284,7 +284,24 @@ it("reports playback rejection but ignores a play interrupted by pause", async (
   expect(error.hidden).toBe(false)
 })
 
-it("reserves space for every caption, including late loads, and keeps each player's controls independent", () => {
+it("keeps the caption grid in the layout from the poster through the first Play click", () => {
+  const { video, playback } = player()
+  vi.spyOn(video, "play").mockResolvedValue()
+  const style = document.createElement("style")
+  style.textContent = WALKTHROUGH_EMBED_STYLES
+  document.body.append(style)
+  const bar = document.querySelector(".tv-walkthrough-caption-bar")!
+  expect(getComputedStyle(bar).display).toBe("none")
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  expect(getComputedStyle(bar).display).toBe("grid")
+  expect(getComputedStyle(bar).visibility).toBe("hidden")
+  expect(bar.querySelector("[data-cue]")?.getAttribute("data-cue")).toBe("Open Backup & Restore.")
+  playback.click()
+  expect(getComputedStyle(bar).display).toBe("grid")
+  expect(getComputedStyle(bar).visibility).toBe("visible")
+})
+
+it("sizes each player from its transcript before a late track loads and avoids duplicate sizing cues", () => {
   document.body.innerHTML = renderWalkthroughEmbed(options) + renderWalkthroughEmbed(options)
   const players = Array.from(document.querySelectorAll("article"))
   const tracks = players.map((player, index) => {
@@ -299,7 +316,8 @@ it("reserves space for every caption, including late loads, and keeps each playe
   })
 
   new Function(WALKTHROUGH_EMBED_SCRIPT)()
-  expect(players[1]!.querySelectorAll("[data-cue]")).toHaveLength(0)
+  expect(players[1]!.querySelectorAll("[data-cue]")).toHaveLength(1)
+  expect(players[1]!.querySelector("[data-cue]")?.getAttribute("data-cue")).toBe("Open Backup & Restore.")
   players[1]!.querySelector("track")!.dispatchEvent(new Event("load"))
   for (const player of players) {
     expect(Array.from(player.querySelectorAll<HTMLElement>("[data-cue]"), cue => cue.dataset.cue)).toEqual(tracks[0]!.cues.map(cue => cue.text))

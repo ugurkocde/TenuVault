@@ -58,9 +58,12 @@ export const WALKTHROUGH_EMBED_STYLES = `
   scroll-margin-top: 1rem;
 }
 /* Leave native controls in charge until the custom player is ready. */
-.tv-walkthrough:not([data-walkthrough-ready]) :is(.tv-walkthrough-controls, .tv-walkthrough-caption-bar, .tv-walkthrough-surface),
-.tv-walkthrough .tv-walkthrough-player:not([data-started]) .tv-walkthrough-caption-bar {
+.tv-walkthrough:not([data-walkthrough-ready]) :is(.tv-walkthrough-controls, .tv-walkthrough-caption-bar, .tv-walkthrough-surface) {
   display: none;
+}
+/* The poster and the first frame need the same space below the video. */
+.tv-walkthrough .tv-walkthrough-player:not([data-started]) .tv-walkthrough-caption-bar {
+  visibility: hidden;
 }
 .tv-walkthrough .tv-walkthrough-frame {
   position: relative;
@@ -102,7 +105,6 @@ export const WALKTHROUGH_EMBED_STYLES = `
 }
 .tv-walkthrough .tv-walkthrough-caption-bar {
   box-sizing: border-box;
-  min-height: 3em;
   display: grid;
   place-items: center;
   margin: 0;
@@ -117,6 +119,7 @@ export const WALKTHROUGH_EMBED_STYLES = `
 }
 .tv-walkthrough .tv-walkthrough-caption-bar span {
   grid-area: 1 / 1;
+  min-height: 1lh;
   min-width: 0;
   max-width: 100%;
 }
@@ -416,19 +419,23 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       return (cue.getCueAsHTML?.().textContent ?? cue.text).trim();
     }
 
-    // Let the browser size one grid cell to the tallest cue at this width and font.
-    // This keeps the video and controls still across cue changes, gaps and CC toggles.
-    function reserveCaptionSpace() {
-      for (const cue of Array.from(track.cues ?? [])) {
-        const sizingCue = document.createElement("span");
-        sizingCue.setAttribute("aria-hidden", "true");
-        sizingCue.dataset.cue = cueText(cue);
-        bar.append(sizingCue);
-      }
+    // Let one grid cell fit the tallest instruction at the current width and font.
+    // The transcript is available immediately, even when the track loads after Play.
+    const sizingTexts = new Set();
+    function reserveCaption(text) {
+      if (sizingTexts.has(text)) return;
+      sizingTexts.add(text);
+      const sizingCue = document.createElement("span");
+      sizingCue.setAttribute("aria-hidden", "true");
+      sizingCue.dataset.cue = text;
+      bar.append(sizingCue);
+    }
+    function reserveTrackCaptions() {
+      for (const cue of Array.from(track.cues ?? [])) reserveCaption(cueText(cue));
     }
     const trackElement = video.querySelector("track");
-    if (trackElement.readyState === HTMLTrackElement.LOADED) reserveCaptionSpace();
-    else trackElement.addEventListener("load", reserveCaptionSpace, { once: true });
+    if (trackElement.readyState === HTMLTrackElement.LOADED) reserveTrackCaptions();
+    else trackElement.addEventListener("load", reserveTrackCaptions, { once: true });
 
     function syncCaptionText() {
       // At a step boundary the browser can still list the previous cue.
@@ -634,6 +641,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     });
     // Keep a readable static transcript when only native controls are available.
     for (const step of embed.querySelectorAll(".tv-walkthrough-transcript p[data-start]")) {
+      reserveCaption(step.lastChild.textContent.trim());
       const start = Number(step.dataset.start);
       const jump = document.createElement("button");
       jump.type = "button";
