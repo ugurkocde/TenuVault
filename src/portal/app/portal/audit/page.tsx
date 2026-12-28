@@ -73,6 +73,9 @@ const routeLabels: Record<string, UiKey> = {
 const actionLabels: Record<string, UiKey> = {
   "Export audit trail": uiSource("audit.trailExport"), // i18n-ignore: stored action
   "Export Intune audit archive": uiSource("audit.archiveExport"), // i18n-ignore: stored action
+  "Export tenant documentation": uiSource("audit.tenantDocumentationExport"), // i18n-ignore: stored action
+  "Export period evidence": uiSource("audit.periodEvidenceExport"), // i18n-ignore: stored action
+  "Export scheduled documentation": uiSource("audit.scheduledDocumentationExport"), // i18n-ignore: stored action
   "Clean up audit trail": uiSource("audit.cleanupAction"), // i18n-ignore: stored action
   "Remove Backup Reader": uiSource("audit.readerRemoved"), // i18n-ignore: stored action
   "Change service access": uiSource("audit.serviceAccess"), // i18n-ignore: stored action
