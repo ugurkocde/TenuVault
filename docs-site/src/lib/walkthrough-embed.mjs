@@ -14,13 +14,12 @@ export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
 }
 
 export const WALKTHROUGH_EMBED_STYLES = `
-/* The docs header, menu button and mobile table of contents stay fixed. Links
-   to the player land below them. */
-.tv-walkthrough :is(.tv-walkthrough-stage, .tv-walkthrough-player) {
+/* Starlight already accounts for the fixed header in the page's scroll padding. */
+.tv-walkthrough .tv-walkthrough-stage {
   scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 3rem) + 1rem);
 }
 @media (min-width: 50rem) {
-  .tv-walkthrough :is(.tv-walkthrough-stage, .tv-walkthrough-player) {
+  .tv-walkthrough .tv-walkthrough-stage {
     scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
   }
 }
@@ -268,6 +267,12 @@ export const WALKTHROUGH_EMBED_STYLES = `
     padding-inline: .125rem;
   }
 }
+/* Fit the picture, captions and controls below the tablet's fixed header. */
+@media (max-height: 46rem) {
+  @container (min-width: 40rem) {
+    .tv-walkthrough .tv-walkthrough-seek { flex: 1 1 11rem; }
+  }
+}
 @media (max-height: 30rem) {
   .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-seek { flex: 1 1 11rem; }
   .tv-walkthrough .tv-walkthrough-player:fullscreen button { font-size: .875rem; padding-inline: .5rem; }
@@ -295,6 +300,10 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     const player = embed.querySelector(".tv-walkthrough-player");
     const fullscreenButton = embed.querySelector("#fullscreen-toggle");
     let captionsEnabled = true;
+    const stream = video.src;
+    let playRequested = false;
+    let loadingFile = false;
+    let fileUrl;
 
     // Keep the first embed's anchors and give subsequent instances distinct IDs.
     for (const element of [embed, ...embed.querySelectorAll("[id]")]) {
@@ -356,37 +365,82 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     }
 
     function syncPlayback() {
-      const playing = error.hidden && !video.paused && !video.ended;
+      const playing = !loadingFile && error.hidden && !video.error && !video.paused && !video.ended;
+      const action = loadingFile ? "Loading" : !error.hidden ? "Retry" : playing ? "Pause" : "Play";
+      playback.disabled = surface.disabled = loadingFile;
       playback.setAttribute("aria-pressed", String(playing));
-      playback.textContent = !error.hidden ? "Retry video" : playing ? "Pause video" : "Play video";
+      playback.textContent = action + " video";
       surface.toggleAttribute("data-playing", playing);
-      surface.setAttribute("aria-label", !error.hidden ? "Retry walkthrough" : playing ? "Pause walkthrough" : "Play walkthrough");
-      surface.querySelector("span").textContent = error.hidden ? "Play" : "Retry";
+      surface.setAttribute("aria-label", action + " walkthrough");
+      surface.querySelector("span").textContent = action;
     }
 
     function showError() {
+      playRequested = false;
       error.hidden = false;
       syncPlayback();
     }
 
-    async function togglePlayback() {
-      if (!error.hidden) {
-        error.hidden = true;
-        if (video.error) video.load();
-      } else if (!video.paused && !video.ended) {
-        video.pause();
-        return;
-      }
-      // The caption bar and controls can be below the fold on a laptop.
-      if (player.getBoundingClientRect().bottom > window.innerHeight && !document.fullscreenElement) {
-        player.scrollIntoView({ block: "nearest", behavior: "instant" });
-      }
+    async function playVideo() {
+      const src = video.src;
       try {
         await video.play();
       } catch (reason) {
-        // A second click can pause playback while the first play is still pending.
-        if (reason.name !== "AbortError") showError();
+        // A source change or a second tap can interrupt a pending play.
+        if (src !== video.src || reason.name === "AbortError") return;
+        if (reason.name === "NotSupportedError" || video.error) mediaFailed();
+        else showError();
       }
+    }
+
+    async function mediaFailed() {
+      if (loadingFile) return;
+      if (!video.dataset.fallback || fileUrl) {
+        showError();
+        return;
+      }
+      // A metadata preload can fail before the first tap. Only download the
+      // complete file on demand, without cross-origin or byte-range requests.
+      if (!playRequested) return;
+      loadingFile = true;
+      syncPlayback();
+      const position = video.currentTime;
+      try {
+        const response = await fetch(video.dataset.fallback, { signal: AbortSignal.timeout(30000) });
+        if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("video/mp4")) {
+          throw new Error("Walkthrough MP4 unavailable");
+        }
+        fileUrl = URL.createObjectURL(await response.blob());
+        video.src = fileUrl;
+        if (position > 0) video.currentTime = position;
+      } catch {
+        showError();
+        return;
+      } finally {
+        loadingFile = false;
+        syncPlayback();
+      }
+      playVideo();
+    }
+
+    function togglePlayback() {
+      if (!error.hidden) {
+        error.hidden = true;
+        if (fileUrl && video.error) {
+          URL.revokeObjectURL(fileUrl);
+          fileUrl = undefined;
+          video.src = stream;
+        } else if (video.error) video.load();
+      } else if (!video.paused && !video.ended && !video.error) {
+        playRequested = false;
+        video.pause();
+        return;
+      }
+      // The lower button can be the only part of the player still on screen.
+      if (!document.fullscreenElement) player.scrollIntoView?.({ block: "nearest", behavior: "instant" });
+      playRequested = true;
+      if (video.error && video.dataset.fallback) mediaFailed();
+      else playVideo();
     }
 
     syncTrackMode();
@@ -422,9 +476,9 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     });
     surface.addEventListener("click", togglePlayback);
     playback.addEventListener("click", togglePlayback);
-    video.addEventListener("error", showError);
+    video.addEventListener("error", mediaFailed);
     for (const event of ["play", "pause", "ended"]) video.addEventListener(event, syncPlayback);
-    if (video.error) showError();
+    if (video.error) mediaFailed();
     video.controls = false;
     embed.dataset.walkthroughReady = "";
   }
@@ -433,6 +487,10 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setUp, { once: true });
 })();
 `
+
+// Only Vercel serves the matching rewrite. Local previews and standalone
+// embeds still need the original URLs and CORS for external caption tracks.
+const storage = "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com"
 
 /**
  * @param {{ title: string, videoUrl: string, posterUrl: string, captionsUrl: string,
@@ -444,6 +502,12 @@ export function renderWalkthroughEmbed({
   aspectRatio = "16:9",
 }) {
   const [width, height] = aspectRatio === "9:16" ? [1080, 1920] : [1920, 1080]
+  const hosted = process.env.VERCEL === "1" && [videoUrl, posterUrl, captionsUrl].every(url => url.startsWith(storage + "/walkthroughs/"))
+  // Same-origin captions allow the browser to stream the MP4 without a
+  // cross-origin preflight for Range. Keep the docs route as a separate fallback.
+  const delivery = hosted ? `data-fallback="${escapeHtml(new URL(videoUrl).pathname)}"` : 'crossorigin="anonymous"'
+  const poster = hosted ? new URL(posterUrl).pathname : posterUrl
+  const captions = hosted ? new URL(captionsUrl).pathname : captionsUrl
   const disclosure = disclosureBadge || disclosureLine
     ? `<div id="walkthrough-disclosure" class="tv-walkthrough-disclosure" role="note">
     ${disclosureBadge ? `<strong>${escapeHtml(disclosureBadge)}</strong>` : ""}
@@ -456,8 +520,8 @@ export function renderWalkthroughEmbed({
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
       <div class="tv-walkthrough-frame">
-        <video id="walkthrough-video" aria-label="${escapeHtml(title)}" controls muted playsinline preload="metadata" crossorigin="anonymous" poster="${escapeHtml(posterUrl)}" src="${escapeHtml(videoUrl)}" width="${width}" height="${height}">
-          <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
+        <video id="walkthrough-video" aria-label="${escapeHtml(title)}" controls muted playsinline preload="metadata" ${delivery} poster="${escapeHtml(poster)}" src="${escapeHtml(videoUrl)}" width="${width}" height="${height}">
+          <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captions)}" default>
         </video>
         <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"><span>Play</span></button>
       </div>

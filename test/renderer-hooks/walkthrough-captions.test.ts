@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest"
+import manifest from "../../docs-site/src/data/walkthroughs.json"
 import { formatTranscriptHtml, renderWalkthroughEmbed, WALKTHROUGH_EMBED_SCRIPT } from "../../docs-site/src/lib/walkthrough-embed"
 
 afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   document.body.replaceChildren()
 })
@@ -14,8 +17,8 @@ const options = {
   transcriptHtml: formatTranscriptHtml("# Check a backup\n\n**00:00:02.400** Open Backup & Restore."),
 }
 
-function player() {
-  document.body.innerHTML = renderWalkthroughEmbed(options)
+function player(source = options) {
+  document.body.innerHTML = renderWalkthroughEmbed(source)
   const video = document.querySelector("video")!
   Object.defineProperty(video, "textTracks", { value: [new EventTarget()] })
   const surface = document.querySelector<HTMLButtonElement>(".tv-walkthrough-surface")!
@@ -23,6 +26,69 @@ function player() {
   const error = document.querySelector<HTMLElement>(".tv-walkthrough-error")!
   return { video, surface, playback, error }
 }
+
+function publishedPlayer() {
+  vi.stubEnv("VERCEL", "1")
+  const { videoUrl, posterUrl, captionsUrl } = manifest.walkthroughs.find(item => item.id === "FV-40")!
+  const controls = player({ ...options, videoUrl, posterUrl, captionsUrl })
+  const play = vi.spyOn(controls.video, "play").mockResolvedValue()
+  return { ...controls, play, videoUrl, posterUrl, captionsUrl }
+}
+
+it("keeps the normal MP4 stream and serves the track, poster and recovery file from the docs site", () => {
+  const { video, videoUrl, posterUrl, captionsUrl } = publishedPlayer()
+  expect(video.src).toBe(videoUrl)
+  expect(video.hasAttribute("crossorigin")).toBe(false)
+  expect(video.dataset.fallback).toBe(new URL(videoUrl).pathname)
+  expect(video.getAttribute("poster")).toBe(new URL(posterUrl).pathname)
+  expect(video.querySelector("track")?.getAttribute("src")).toBe(new URL(captionsUrl).pathname)
+  vi.stubEnv("VERCEL", undefined)
+  const local = player({ ...options, videoUrl, posterUrl, captionsUrl }).video
+  expect(local.crossOrigin).toBe("anonymous")
+  expect(local.querySelector("track")?.src).toBe(captionsUrl)
+  expect(local.dataset.fallback).toBeUndefined()
+})
+
+it("recovers a failed preload on the first Play video click without downloading before the click", async () => {
+  const { video, playback, surface, error, play, videoUrl } = publishedPlayer()
+  const scroll = vi.fn()
+  video.closest(".tv-walkthrough-player")!.scrollIntoView = scroll
+  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  const file = new Response("movie", { headers: { "content-type": "video/mp4" } })
+  const request = vi.fn().mockResolvedValue(file)
+  vi.stubGlobal("fetch", request)
+  vi.stubGlobal("URL", { createObjectURL: vi.fn().mockReturnValue("blob:walkthrough") })
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  expect(request).not.toHaveBeenCalled()
+  expect(playback.textContent).toBe("Play video")
+  playback.click()
+  expect(scroll).toHaveBeenCalledWith({ block: "nearest", behavior: "instant" })
+  expect(playback.textContent).toBe("Loading video")
+  expect(surface.disabled).toBe(true)
+  video.dispatchEvent(new Event("error"))
+  await vi.waitFor(() => expect(play).toHaveBeenCalledOnce())
+  expect(request).toHaveBeenCalledExactlyOnceWith(video.dataset.fallback, expect.anything())
+  expect(video.src).toBe("blob:walkthrough")
+  expect(error.hidden).toBe(true)
+  expect(playback.disabled).toBe(false)
+})
+
+it("keeps retry and the original link available if the stream and docs route both fail", async () => {
+  const { video, playback, surface, error, play, videoUrl } = publishedPlayer()
+  play.mockRejectedValueOnce(new DOMException("Stream failed", "NotSupportedError"))
+  const request = vi.fn().mockResolvedValue(new Response("<html>Unavailable</html>"))
+  vi.stubGlobal("fetch", request)
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  surface.click()
+  await vi.waitFor(() => expect(error.hidden).toBe(false))
+  expect(request).toHaveBeenCalledOnce()
+  expect(playback.textContent).toBe("Retry video")
+  expect(error.querySelector("a")?.href).toBe(videoUrl)
+  playback.click()
+  expect(play).toHaveBeenCalledTimes(2)
+  expect(error.hidden).toBe(true)
+  expect(video.src).toBe(videoUrl)
+})
 
 it("keeps native controls until the custom player can handle playback", () => {
   document.body.innerHTML = renderWalkthroughEmbed(options)
