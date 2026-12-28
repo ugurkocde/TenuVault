@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import type { Item } from "../src/shared/intune/registry"
 import { projectSections } from "../src/main/documentation/projection"
 import { inflateSync } from "node:zlib"
@@ -5,7 +7,9 @@ import { DOMParser } from "@xmldom/xmldom"
 import JSZip from "jszip"
 import { describe, expect, it } from "vitest"
 import { compareDocuments } from "../src/main/documentation/compare"
+import { renderLiveDocument } from "../src/main/documentation/live-render"
 import { renderDocument } from "../src/main/documentation/render"
+import { checkReportOutput, createReportText } from "../src/main/documentation/report"
 import type { TenantDocument } from "../src/shared/documentation"
 import { pageStreams } from "./pdf-text"
 
@@ -65,7 +69,86 @@ function verify(text: string) {
   expect(text).not.toMatch(/TenuVault|never-publish/)
 }
 
+describe("report limits", () => {
+  it.each([["paragraph", 25_000], ["value", 60_000]] as const)("accepts exactly the %s limit", (mode, limit) => {
+    const clean = createReportText(mode)
+    for (let i = 0; i < limit; i++) clean("x")
+    expect(() => clean("x")).toThrow("Report is too large")
+  })
+
+  it("counts the first line of each paragraph toward 40,000 lines", () => {
+    const clean = createReportText("paragraph")
+    clean("\n".repeat(19_999))
+    clean("\n".repeat(19_999))
+    expect(() => clean("")).toThrow("Report has too many lines")
+  })
+
+  it("allows 30,000 characters per value up to 2,000,000 total", () => {
+    const clean = createReportText("value")
+    const chunk = "x".repeat(30_000)
+    for (let i = 0; i < 66; i++) clean(chunk)
+    clean("x".repeat(20_000))
+    expect(() => clean("x")).toThrow("Report is too large")
+  })
+
+  it("accepts nonempty output up to 32 MB and requires a PDF header", () => {
+    const bytes = Buffer.alloc(32 * 1024 * 1024 + 1)
+    const docx = bytes.subarray(0, -1)
+    const pdf = Buffer.from("%PDF-1.7")
+    expect(checkReportOutput(docx, "docx")).toBe(docx)
+    expect(checkReportOutput(pdf, "pdf")).toBe(pdf)
+    expect(() => checkReportOutput(Buffer.alloc(0), "docx")).toThrow("Invalid report size")
+    expect(() => checkReportOutput(bytes, "docx")).toThrow("Invalid report size")
+    expect(() => checkReportOutput(Buffer.from("invalid"), "pdf")).toThrow("Invalid report size")
+  })
+})
+
 describe("documentation exports", () => {
+  it("keeps report safeguards in report.ts", () => {
+    const dir = "src/main/documentation"
+    const violations: string[] = []
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (file === "report.ts" || !file.endsWith(".ts")) continue
+      const source = readFileSync(join(dir, file), "utf8")
+      if (/disable.*no-control-regex|Report is too large|Report has too many lines/.test(source)) violations.push(`${file}: use createReportText`)
+      if (/Report logo exceeds|Unsupported document format/.test(source)) violations.push(`${file}: use prepareReport`)
+      if (source.includes("Invalid report size")) violations.push(`${file}: use checkReportOutput`)
+    }
+    expect(violations).toEqual([])
+  })
+
+  describe.each(["backup", "live"])("%s report text", mode => {
+    function render(tenantName: string, tenantId = "tenant-1") {
+      const doc = { ...fixture(), tenantName, tenantId, sections: [] }
+      return mode === "backup" ? renderDocument(doc, "docx")
+        : renderLiveDocument({ ...doc, collectedAt: doc.capturedAt }, "docx", undefined, new AbortController().signal)
+    }
+
+    it("cleans controls and lone surrogates while preserving Unicode and line breaks", async () => {
+      const zip = await JSZip.loadAsync(await render("A\u0000\u007f\u0085\u009f\ud800B\udc00\ufffe\uffff🌍\r\nC\tD"))
+      const xml = await zip.file("word/document.xml")!.async("string")
+      expect(xml).toContain(`A�����B���🌍</w:t><w:br/><w:t xml:space="preserve">C    D`)
+    })
+
+    it("rejects oversized raw values even when cleanup would shorten them", async () => {
+      await expect(render("\r\n".repeat(15_001))).rejects.toThrow("Report is too large")
+    })
+
+    it("rechecks length after tab expansion", async () => {
+      await expect(render("\t".repeat(7501))).rejects.toThrow("Report is too large")
+    })
+
+    it("counts line breaks across values", async () => {
+      await expect(render("\n".repeat(20_000), "\n".repeat(20_001))).rejects.toThrow("Report has too many lines")
+    })
+  })
+
+  it("prints a tab in the tenant name in a headless live PDF", async () => {
+    const doc = { ...fixture(), tenantName: "First\tLast", collectedAt: "2026-01-01T10:00:00Z", sections: [] }
+    const bytes = await renderLiveDocument(doc, "pdf", undefined, new AbortController().signal)
+    expect(extractPdf(bytes).join("\n")).toContain("First    Last")
+  })
+
   it("prints only changed assignment occurrences even with hundreds of long targets", async () => {
     const before = fixture()
     before.sections = before.sections.slice(0, 1)
