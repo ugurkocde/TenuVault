@@ -1,4 +1,4 @@
-import { LiveDocumentation } from "./live"
+import { LiveDocumentation, type SavedFileHandler } from "./live"
 import type { LiveProgress } from "../../shared/documentation"
 import { DocumentationError } from "./errors"
 import { randomUUID } from "node:crypto"
@@ -188,7 +188,12 @@ export class DocumentationService {
 
   async exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
     return this.withJob(one.parse(job), [this.live.tenantFor(one.parse(handle))], (signal, startProcessing) =>
-      this.live.save(handle, indexes, format, signal, startProcessing))
+      this.live.save(handle, indexes, format, job, signal, startProcessing))
+  }
+
+  savedFile(handle: string, job: string, action: unknown, use: SavedFileHandler) {
+    const command = z.enum(["open", "send"]).parse(action)
+    return this.live.savedFile(one.parse(handle), one.parse(job), command, use)
   }
 
   async preview(input: unknown, job: string) {

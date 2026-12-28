@@ -130,7 +130,11 @@ export async function publishDocument(
 export async function matchingReport(folder: Destination, name: string, digest: string) {
   if (basename(name) !== name || !/^TenuVault-[\da-f-]+-\d{8}T\d{6}Z-[\da-f]{20}\.(pdf|docx)$/.test(name)) return
   await checkFolder(folder)
-  const path = join(folder.path, name)
+  return matchingDocument(join(folder.path, name), digest, folder)
+}
+
+/** Recheck the file published by Desktop before handing it to another application. */
+export async function matchingDocument(path: string, digest: string, folder?: Destination) {
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
@@ -141,7 +145,7 @@ export async function matchingReport(folder: Destination, name: string, digest: 
     const current = await file.stat()
     if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size || digestOf(await file.readFile()) !== digest) return
   } finally { await file.close() }
-  await checkFolder(folder)
+  if (folder) await checkFolder(folder)
   const latest = await lstat(path)
   if (latest.ino === info.ino && latest.dev === info.dev && latest.ctimeMs === info.ctimeMs && latest.isFile()) return path
 }

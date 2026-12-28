@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress } from "../../shared/documentation"
+import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress, SavedFileAction, SavedFileResult } from "../../shared/documentation"
 import { allows } from "../../shared/plans"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
+import { withAbort } from "../with-abort"
 import { DocumentationError } from "./errors"
-import { publishDocument } from "./files"
+import { digestOf, matchingDocument, publishDocument } from "./files"
 import { collectEntra } from "./live-entra"
 import { collectIntune } from "./live-intune"
 import { liveReader } from "./live-reader"
@@ -16,6 +17,9 @@ const workloads = z.array(z.enum(["intune", "entra"])).min(1).max(2).refine(valu
 const selection = z.array(z.number().int().nonnegative()).min(1).max(25_000)
 const expired = () => new DocumentationError("The configuration list expired or the connection changed. Load configurations again.")
 const ttl = 30 * 60_000
+export type VerifySavedFile = () => Promise<"ok" | "failed" | "unavailable">
+export type SavedFileHandler = (path: string, action: SavedFileAction, verify: VerifySavedFile) => Promise<SavedFileResult>
+
 interface Context {
   deps: FeatureDeps
   appStore: KeyValueStore
@@ -28,6 +32,7 @@ interface Collection {
   expires: number
   document: LiveDocument
   count: number
+  saved?: { job: string; path: string; digest: string; busy?: boolean }
 }
 
 // The picker receives names and counts only. Keep the redacted fields in memory
@@ -53,11 +58,11 @@ export class LiveDocumentation {
     this.current = undefined
   }
 
-  private async bind(id: string) {
+  private async bind(id: string, signal?: AbortSignal) {
     const { deps } = this.io
     const tenant = deps.tenant(id)
     if (!tenant || tenant.tenantId.toLowerCase() !== id || !canRead(deps, id)) throw new DocumentationError("Choose a connected tenant.")
-    const plan = await deps.plan(id)
+    const plan = signal ? await withAbort(() => deps.plan(id), signal) : await deps.plan(id)
     if (!plan) throw new DocumentationError("This tenant is not covered by the active plan.")
     const identity = JSON.stringify([id, tenant.name, tenant.clientId, plan, deps.actor(id)?.id, deps.reads?.(id)])
     return { tenant, plan, identity }
@@ -66,24 +71,25 @@ export class LiveDocumentation {
   async collect(tenantId: string, requested: unknown, job: string, signal: AbortSignal, progress: (event: LiveProgress) => void): Promise<LivePreview> {
     const scope = workloads.parse(requested)
     const { deps } = this.io
-    const { tenant, identity } = await this.bind(tenantId)
+    const { tenant, identity } = await this.bind(tenantId, signal)
     const sections: LiveDocument["sections"] = []
     await withTenantConnection(deps, tenantId, async () => {
-      signal.throwIfAborted()
-      const graph = await deps.graph(tenantId).catch(() => {
+      // Token acquisition can stall before the first GET. Keep cancellation
+      // outside the sign-in error mapping so it remains an AbortError.
+      const graph = await withAbort(() => deps.graph(tenantId).catch(() => {
         throw new DocumentationError("Could not connect to Microsoft Graph. Check your sign-in and try again.")
-      })
+      }), signal)
       for (const workload of scope) {
         signal.throwIfAborted()
-        const reader = liveReader(tenantId, graph, signal, label => {
-          if (!signal.aborted) progress({ job, workload, label })
+        const reader = liveReader(tenantId, graph, signal, event => {
+          if (!signal.aborted) progress({ job, workload, ...event })
         })
         const result = await (workload === "intune" ? collectIntune : collectEntra)(reader)
         for (const section of result) sections.push({ ...section, workload })
       }
     })
     signal.throwIfAborted()
-    if ((await this.bind(tenantId)).identity !== identity) throw expired()
+    if ((await this.bind(tenantId, signal)).identity !== identity) throw expired()
     signal.throwIfAborted()
     let count = 0
     const handle = randomUUID()
@@ -105,7 +111,33 @@ export class LiveDocumentation {
     return { handle, collectedAt, sections: preview }
   }
 
-  async save(handle: string, indexes: unknown, requested: unknown, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
+  // The renderer only knows the preview and export IDs. A path never crosses IPC.
+  async savedFile(handle: string, job: string, action: SavedFileAction, use: SavedFileHandler): Promise<SavedFileResult> {
+    const ticket = this.current
+    const saved = ticket?.saved
+    if (!ticket || ticket.handle !== handle || !saved || saved.job !== job) return "unavailable"
+    if (saved.busy) return "failed"
+    const current = () => this.current === ticket && ticket.saved === saved && ticket.expires > this.io.deps.now().getTime()
+    const verify: VerifySavedFile = async () => {
+      if (!current()) return "unavailable"
+      const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
+      if (!binding) return "failed"
+      if (binding.identity !== ticket.identity) return "unavailable"
+      try {
+        return await matchingDocument(saved.path, saved.digest) && current() ? "ok" : "unavailable"
+      } catch (error) {
+        // A locked file or a temporary read failure can be retried.
+        return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "unavailable" : "failed"
+      }
+    }
+    saved.busy = true
+    try {
+      const status = await verify()
+      return status === "ok" ? await use(saved.path, action, verify) : status
+    } finally { saved.busy = false }
+  }
+
+  async save(handle: string, indexes: unknown, requested: unknown, job: string, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
     let signal = cancellation
     const ticket = this.current
     if (!ticket || ticket.handle !== handle) throw expired()
@@ -117,7 +149,7 @@ export class LiveDocumentation {
     if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
     const verify = async () => {
       signal.throwIfAborted()
-      const binding = await this.bind(tenantId)
+      const binding = await this.bind(tenantId, signal)
       signal.throwIfAborted()
       if (ticket !== this.current || ticket.expires <= deps.now().getTime() || binding.identity !== ticket.identity) throw expired()
       return binding
@@ -144,9 +176,11 @@ export class LiveDocumentation {
       // Choosing a destination consumes collection lifetime but no processing time.
       signal = startProcessing()
       const { plan } = await verify()
-      const branding = allows(plan, "pdfBranding") ? await deps.pdfBranding?.(tenantId) : undefined
+      const branding = allows(plan, "pdfBranding")
+        ? await withAbort(async () => deps.pdfBranding?.(tenantId), signal) : undefined
       const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)
       await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined)
+      ticket.saved = { job, path, digest: digestOf(bytes) }
       record(partial ? "partial" : "succeeded")
       return { saved: true }
     } catch (error) {

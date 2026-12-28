@@ -1,6 +1,8 @@
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
+import type { LiveProgress } from "../../shared/documentation"
 import { graphContinuation } from "../../shared/graph-continuation"
 import type { GraphVersion, Item } from "../../shared/intune/registry"
+import { withAbort } from "../with-abort"
 
 interface ReadOptions {
   version?: GraphVersion
@@ -10,7 +12,7 @@ interface ReadOptions {
 export interface LiveReader {
   readonly tenantId: string
   readonly signal: AbortSignal
-  progress: (label: string) => void
+  progress: (event: Omit<LiveProgress, "job" | "workload">) => void
   get: (path: string, options?: ReadOptions) => Promise<Item>
   list: (path: string, options?: ReadOptions) => Promise<Item[]>
 }
@@ -29,7 +31,11 @@ export function liveReader(tenantId: string, graph: GraphCall, signal: AbortSign
     check()
     if (!/^[a-z]/i.test(path) || /[\\#]/.test(path) || path.includes("://") || ++calls > 5000 || remaining <= 0)
       throw Error("Invalid or excessive configuration read")
-    const { status, body } = await graph("GET", path, undefined, { ...options, beforeAttempt: check })
+    // A GET may still be in flight or waiting for Retry-After. Stop waiting
+    // immediately and prevent the caller from starting any further attempts.
+    const { status, body } = await withAbort(
+      () => graph("GET", path, undefined, { ...options, beforeAttempt: check }), signal,
+    )
     check()
     if (status !== 200 || !object(body) || body.error)
       throw Object.assign(Error("Configuration read failed"), { status })

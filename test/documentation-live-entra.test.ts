@@ -222,7 +222,11 @@ describe("live Entra configuration", () => {
     expect(ca.items[0]?.assignments).toContainEqual(expect.stringMatching(/exclude groups.*Emergency access/i))
     expect(JSON.stringify(sections)).not.toContain("CANARY")
     expect(new Set(sections.map(s => s.folder)).size).toBe(sections.length)
-    expect(vi.mocked(source.progress).mock.calls.flat().sort()).toEqual(sections.map(s => s.label).sort())
+    const events = vi.mocked(source.progress).mock.calls.flat()
+    expect(new Set(events.map(e => e.label))).toEqual(new Set(sections.map(s => s.label)))
+    expect(events.every(e => e.total === sections.length)).toBe(true)
+    expect([...new Set(events.map(e => e.completed))]).toEqual(Array.from({ length: sections.length + 1 }, (_, i) => i))
+    expect(JSON.stringify(events)).not.toContain("CANARY")
     const paths = [...vi.mocked(source.list).mock.calls, ...vi.mocked(source.get).mock.calls].map(([path]) => path)
     expect(paths.filter(path => path.startsWith("groups?"))).toHaveLength(2)
     expect(paths).toContainEqual(expect.stringContaining("id in ('" + groupId + "')"))
@@ -301,6 +305,27 @@ describe("live Entra configuration", () => {
     expect(ca.items[0]?.assignments).toContainEqual(expect.stringContaining(groupId))
     expect(sections.find(s => s.folder === "AppRegistrations")?.items[0]?.fields)
       .toContainEqual({ label: "Microsoft Graph · Delegated", value: "permission" })
+  })
+
+  it("reports the remaining active worker when later sections finish first", async () => {
+    const source = reader({ "identity/conditionalAccess/namedLocations": denied })
+    const list = source.list
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    source.list = async (path, options) => {
+      if (path === "identity/conditionalAccess/policies") await blocked
+      return list(path, options)
+    }
+    const events: Parameters<LiveReader["progress"]>[0][] = []
+    source.progress = event => {
+      events.push(event)
+      if (event.completed === event.total - 1) release()
+    }
+    const sections = await collectEntra(source)
+    expect(sections.some(s => s.status === "unavailable")).toBe(true)
+    expect(events.slice(-2)).toEqual([sections.length - 1, sections.length].map(completed => ({
+      label: "Conditional Access policies", completed, total: sections.length,
+    })))
   })
 
   it("bounds requests and propagates cancellation without starting later sections", async () => {

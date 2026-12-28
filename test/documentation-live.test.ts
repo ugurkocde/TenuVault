@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
 import { expect, it, onTestFinished, vi } from "vitest"
+import * as files from "../src/main/documentation/files"
 import { DocumentationService } from "../src/main/documentation/service"
 import { liveReader } from "../src/main/documentation/live-reader"
 import type { Plan } from "../src/shared/plans"
@@ -241,6 +242,59 @@ it.each(["actor", "plan", "cancel"])("rechecks %s during the live save dialog an
   expect(readdirSync(dir)).toEqual([])
 })
 
+it.each(["plan", "connection", "recheck"])("cancels refresh during a stalled %s check and keeps the saved file", async stage => {
+  const { service, graph, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear()
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  if (stage === "connection") vi.spyOn(deps, "graph").mockImplementationOnce(stall)
+  else {
+    const plan = vi.spyOn(deps, "plan")
+    if (stage === "recheck") plan.mockResolvedValueOnce("community")
+    plan.mockImplementationOnce(stall)
+  }
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, ["entra"], job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  if (stage !== "recheck") expect(graph).not.toHaveBeenCalled()
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
+it.each(["plan", "pdfBranding"] as const)("cancels a stalled %s check before publishing an export", async stage => {
+  const { service, deps, dir, printPdf } = fixture("pro")
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  vi.spyOn(deps, stage).mockImplementationOnce(stall)
+  const job = randomUUID()
+  const save = service.exportLive(handle, [0], "pdf", job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(save).rejects.toMatchObject({ name: "AbortError" })
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+})
+
+it.each(["intune", "entra"])("cancels a stalled %s refresh without losing the previous export", async workload => {
+  const { service, graph } = fixture()
+  const { handle } = await service.collect(TENANT_A, [workload], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear().mockImplementation(() => new Promise(() => {}))
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, [workload], job)
+  await vi.waitFor(() => expect(graph).toHaveBeenCalled())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  for (const [, , , options] of graph.mock.calls) {
+    expect(() => options!.beforeAttempt!()).toThrow(/aborted/i)
+  }
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
 it("follows valid configuration pages and refuses links outside the original resource, loops and invalid collections", async () => {
   const base = "https://graph.microsoft.com/v1.0/"
   const graph = vi.fn<GraphCall>()
@@ -256,4 +310,82 @@ it("follows valid configuration pages and refuses links outside the original res
   }
   graph.mockResolvedValueOnce({ status: 200, body: { value: [null] } })
   await expect(reader.list("applications")).rejects.toThrow()
+})
+
+it("hands only the latest intact export to a native action, without reading Graph again", async () => {
+  const { service, graph, dir, destination } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn(async () => "ok" as const)
+  graph.mockClear()
+  const pdf = randomUUID()
+  const word = randomUUID()
+  expect(await service.savedFile(handle, pdf, "open", use)).toBe("unavailable")
+  await service.exportLive(handle, [0], "pdf", pdf)
+  const opening = service.savedFile(handle, pdf, "open", use)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("failed")
+  expect(await opening).toBe("ok")
+  expect(use).toHaveBeenLastCalledWith(join(dir, destination.mock.lastCall![0]), "open", expect.any(Function))
+  await service.exportLive(handle, [0], "docx", word)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("unavailable")
+  expect(await service.savedFile(handle, word, "send", use)).toBe("ok")
+  const path = join(dir, destination.mock.lastCall![0])
+  expect(use).toHaveBeenLastCalledWith(path, "send", expect.any(Function))
+  expect(() => service.savedFile(handle, path, "open", use)).toThrow()
+  expect(() => service.savedFile(handle, word, path, use)).toThrow()
+  expect(await service.savedFile(randomUUID(), word, "open", use)).toBe("unavailable")
+  writeFileSync(path, Buffer.alloc(readFileSync(path).length))
+  expect(await service.savedFile(handle, word, "send", use)).toBe("unavailable")
+  rmSync(path)
+  expect(await service.savedFile(handle, word, "open", use)).toBe("unavailable")
+  expect(use).toHaveBeenCalledTimes(2)
+  expect(graph).not.toHaveBeenCalled()
+})
+
+it.each(["cancel", "sign-out", "expire", "actor"])("blocks access to the saved file after %s", async change => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn()
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  if (change === "cancel") service.cancel(handle)
+  if (change === "sign-out") service.clear(TENANT_A)
+  if (change === "expire") deps.now = () => new Date("2028-01-01")
+  if (change === "actor") deps.actor = () => ({ id: "changed", name: "Other" })
+  expect(await service.savedFile(handle, job, "send", use)).toBe("unavailable")
+  expect(use).not.toHaveBeenCalled()
+})
+
+it("allows retry after temporary access checks fail without handing off an unverified file", async () => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const use = vi.fn(async () => "ok" as const)
+  const open = () => service.savedFile(handle, job, "open", use)
+  vi.spyOn(deps, "plan").mockRejectedValueOnce(Error("temporary license error"))
+  expect(await open()).toBe("failed")
+  const read = vi.spyOn(files, "matchingDocument")
+  onTestFinished(() => read.mockRestore())
+  read.mockRejectedValueOnce(Object.assign(Error("locked"), { code: "EBUSY" }))
+  expect(await open()).toBe("failed")
+  expect(use).not.toHaveBeenCalled()
+  expect(await open()).toBe("ok")
+  expect(use).toHaveBeenCalledOnce()
+})
+
+it("revalidates the file and the session before a delayed manual handoff", async () => {
+  const { service } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const result = await service.savedFile(handle, job, "send", async (path, _action, verify) => {
+    const original = readFileSync(path)
+    writeFileSync(path, "changed")
+    expect(await verify()).toBe("unavailable")
+    writeFileSync(path, original)
+    expect(await verify()).toBe("ok")
+    service.clear(TENANT_A)
+    return verify()
+  })
+  expect(result).toBe("unavailable")
 })

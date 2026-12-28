@@ -2,6 +2,9 @@ import type { GrantedPermissions } from "../../shared/services/modules"
 import { LARGE_STORAGE_UNAVAILABLE } from "../../shared/backup-storage"
 import { FetchApplicationError, NetworkUnreachableError } from "../api/network-error"
 import { isLocalAccount } from "../storage/blob-emulator"
+import { withAbort } from "../with-abort"
+
+export { withAbort }
 
 export const GRAPH = "https://graph.microsoft.com"
 /** Far above any real listing; stops a storage service that keeps returning continuation markers. */
@@ -165,20 +168,6 @@ export async function withRequestTimeout<T>(request: (signal: AbortSignal) => Pr
     return await withAbort(() => request(signal), signal)
   } finally {
     clearTimeout(timer)
-  }
-}
-
-export async function withAbort<T>(request: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted()
-  let onAbort: () => void = () => undefined
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => reject(signal.reason)
-    signal.addEventListener("abort", onAbort, { once: true })
-  })
-  try {
-    return await Promise.race([request(), aborted])
-  } finally {
-    signal.removeEventListener("abort", onAbort)
   }
 }
 
