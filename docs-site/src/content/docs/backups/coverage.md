@@ -32,7 +32,7 @@ Windows 365 restore has [additional limits](/restore/limitations/#windows-365).
 
 The four partly covered Entra ID types are [Conditional Access policies](/backups/conditional-access/), groups, MDM enrollment policies and MAM enrollment policies. Microsoft-managed policies are saved only for drift comparison. Only eligible cloud security groups can be restored. For both enrollment policies, TenuVault restores only the user scope in place. Service URLs and the device registration setting stay unchanged.
 
-Stable version 0.6.6 covers 69 types. Of the 56 Intune types, 37 are fully restorable, 8 are partly covered and 11 are record only. Of the 13 Entra ID types, 2 are fully restorable, 2 are partly covered and 9 are record only.
+TenuVault 0.6.6 covers 69 types. Of the 56 Intune types, 37 are fully restorable, 8 are partly covered and 11 are record only. Of the 13 Entra ID types, 2 are fully restorable, 2 are partly covered and 9 are record only.
 
 Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tunnel types, Remote Help settings and Windows data processor settings. It also adds in-place restore of Apple automated device enrollment profiles and the MDM and MAM user scopes.
 

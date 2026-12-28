@@ -277,6 +277,16 @@ describe("macOS capture helper", () => {
     expect((await options.store.list(tenant)).sources).toEqual([])
   })
 
+  it("stops a Mac nightly below the signed stable minimum before enrollment or approval", async () => {
+    const { options } = await macJob(PKG, randomBytes(100))
+    const nightly = { ...policy, appVersion: `${policy.appVersion}-nightly.20261228140726` }
+    await expect(captureMacInstaller({ ...options, policy: nightly })).rejects.toThrow("Update TenuVault")
+    expect(options.inspect).not.toHaveBeenCalled()
+    expect(options.tokenForTenant).not.toHaveBeenCalled()
+    expect(options.provider.open).not.toHaveBeenCalled()
+    expect((await options.store.list(tenant)).sources).toEqual([])
+  })
+
   it("refuses a signed Windows approval before the first Microsoft request or native check", async () => {
     const { options } = await macJob(PKG, randomBytes(100))
     options.fetch.mockImplementationOnce(async url => signedPolicy(new URL(String(url)).searchParams.get("nonce"), "win32"))

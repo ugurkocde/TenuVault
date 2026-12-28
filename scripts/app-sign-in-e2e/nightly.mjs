@@ -51,7 +51,6 @@ function setStatus(sha, state, description) {
 
 /** Downloads what the computers install and checks it against the digests GitHub lists. */
 function download(release, folder) {
-  mkdirSync(folder, { recursive: true })
   const wanted = release.assets.filter((asset) => /-(mac-arm64\.zip|win-x64\.exe)$/.test(asset.name))
   if (wanted.length !== 2) throw new Error(`${release.tag_name} does not have both installers.`)
   for (const asset of wanted) {
@@ -97,8 +96,10 @@ async function main() {
   try {
     log(`Testing ${tag}`)
     setStatus(sha, "pending", `${tag}: running`)
-    const installers = join(home, "installers", tag)
-    for (const old of readdirSync(join(home, "installers"))) if (old !== tag) rmSync(join(home, "installers", old), { recursive: true, force: true })
+    const root = join(home, "installers")
+    const installers = join(root, tag)
+    mkdirSync(installers, { recursive: true })
+    for (const old of readdirSync(root)) if (old !== tag) rmSync(join(root, old), { recursive: true, force: true })
     download(release, installers)
     if (config.before) execFileSync(resolve(home, config.before[0]), config.before.slice(1), { stdio: "inherit", timeout: 300_000 })
     for (let attempt = 1; attempt <= 2 && result.state !== "success"; attempt++) {

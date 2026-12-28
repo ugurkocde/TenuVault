@@ -68,6 +68,22 @@ it('bounds legacy reads and reuses unchanged daily files without truncating expo
   expect(await service().queryAllLogs(dates)).toHaveLength(100)
 })
 
+it.each([false, true])('reports a malformed audit file without losing valid history or exports (indexed=%s)', async indexed => {
+  const { events } = fixture(indexed)
+  Reflect.deleteProperty(events[99]!, 'resource')
+  const request = (extra: object) => new NextRequest('http://tenuvault.internal/api/audit/test', {
+    method: 'POST', body: JSON.stringify({ tenantId, appId: 'app', clientSecret: 'test', storageAccountName: 'bounded-store', ...extra }),
+  })
+  const page = await logsRoute(request({ filter: { ...dates, limit: 1 } }))
+  expect(page.status).toBe(200)
+  expect(await page.json()).toMatchObject({ data: [{ id: events[98]!.id }], Coverage: { unreadableFiles: 1 } })
+  const exported = await exportRoute(request({ exportOptions: { format: 'json', filter: dates } }))
+  expect(exported.status).toBe(200)
+  const { logs, Coverage } = await exported.json()
+  expect(Coverage.unreadableFiles).toBe(1)
+  expect(logs.map((row: AuditLogEntry) => row.id)).toEqual(events.slice(0, 99).reverse().map(row => row.id))
+})
+
 it.each([
   { startDate: new Date('1970-01-01'), endDate: new Date('2026-10-01') },
   { startDate: new Date('invalid'), endDate: dates.endDate },

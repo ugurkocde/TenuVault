@@ -7,6 +7,7 @@ import { localStorageAccountName } from "../../src/shared/constants"
 import { liveStateHash } from "../../src/shared/intune/live-state-hash"
 import type { Plan } from "../../src/shared/plans"
 import { ApiHost } from "../../src/main/api/host"
+import { enrollmentFailureNotices } from "../../src/main/restore/enrollment-scope"
 import { McpActivity } from "../../src/main/mcp/activity"
 import { sharedMcpTenants, type McpConfig } from "../../src/main/mcp/config"
 import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
@@ -148,6 +149,21 @@ describe("MCP guarded action tools", () => {
     expect(f.metadataSeen).toContainEqual({ trigger: "mcp", correlationId: action.mcpActionRef })
     const status = await f.call("get_action_status", { actionId: action.mcpActionRef })
     expect(status.structuredContent).toMatchObject({ status: "completed" })
+  })
+
+  it.each(enrollmentFailureNotices)("relays only the fixed enrollment notice through MCP: %s", async notice => {
+    const f = await fixture()
+    const p = await f.preview({ items: [{ folder: "MdmEnrollmentPolicies", itemId: ITEM_ID }] })
+    f.setRestoreHandler(() => ({
+      success: false, status: "PartiallyCompleted",
+      details: { results: [{ success: false, partial: true, path: PATH, error: `Confidential group details. ${notice}`, warnings: ["Confidential warning"] }] },
+    }))
+    const calling = f.call("request_restore", { tenantId: TENANT_A, previewId: p.previewId, reason: "Restore enrollment" })
+    const action = await approveWhenQueued(f)
+    for (const result of [await calling, await f.call("get_action_status", { actionId: action.mcpActionRef })]) {
+      expect(result.structuredContent).toMatchObject({ status: "partial", results: [{ outcome: "failed", message: notice }] })
+      expect(JSON.stringify(result)).not.toContain("Confidential")
+    }
   })
 
   it("returns denied and never executes when the admin denies", async () => {

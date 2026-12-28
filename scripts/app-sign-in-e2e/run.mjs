@@ -17,8 +17,9 @@ import { mkdirSync, readFileSync, readdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import { assert, checker, launch, sleep } from "../nightly-verification/app.mjs"
-import { enabledButton, startSignIn } from "../nightly-verification/connect.mjs"
+import { startSignIn } from "../nightly-verification/connect.mjs"
 import { completeLogin } from "../nightly-verification/login.mjs"
+import { firstBackup } from "./first-backup.mjs"
 import { Lab } from "./lab.mjs"
 import { Target } from "./target.mjs"
 
@@ -144,18 +145,9 @@ class Session {
   async connect() {
     await startSignIn(this.app, tenant, config.clientId)
     await this.login()
-    const step = (label) => enabledButton(label)
-    const onward = `([...document.querySelectorAll('section[aria-labelledby="setup-step-4"] button:enabled')].find((button) => /^Continue/.test(button.textContent.trim())))`
-    assert(await this.app.waitFor(`Boolean(${onward})`, 120_000), "The access check did not finish.")
-    await this.app.evaluate(`${onward}.click()`)
-    const local = `[...document.querySelectorAll("button, label, [role=radio]")].find((item) => /^(On this computer|This computer)/.test(item.textContent.trim()))`
-    assert(await this.app.waitFor(`Boolean(${local} || ${step("Start first backup")})`, 60_000), "The storage step did not open.")
-    await this.app.evaluate(`${local}?.click()`)
-    assert(await this.app.waitFor(`Boolean(${step("Start first backup")})`, 60_000), "The storage on this computer could not be chosen.")
-    await this.app.click("Start first backup")
-    assert(await this.app.waitFor(`Boolean(${step("Go to dashboard")} || ${step("Try again")})`, 600_000), "The first backup did not end.")
+    await firstBackup(this.app)
     const license = (await this.bridge("license.status")).tenants.find((entry) => entry.tenantId === tenant)
-    assert(license?.plan === "pro" || license?.plan === "msp", `App sign-in needs Pro, and the test tenant has ${license?.plan ?? "no plan"}: ${license?.message ?? "no message"}`)
+    assert(license?.plan === "pro" || license?.plan === "msp", "The first backup succeeded, but the test tenant has no active Pro or Enterprise plan for app sign-in.")
     return `plan ${license.plan}`
   }
 

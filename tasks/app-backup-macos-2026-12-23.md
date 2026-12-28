@@ -158,9 +158,9 @@ input fixture, reopening the store and exporting reproduced the published
 SHA-256. Restore refused the DMG under the PKG app type. This replay used
 simulated Graph, policy and elevation. It did not create a user backup.
 
-The live policy endpoint still returns HTTP 400 for `platform=darwin`.
-The service must issue a signed darwin claim. The desktop refuses a Windows
-claim. The service implementation is outside this checkout.
+On 23 December the live policy endpoint returned HTTP 400 for `platform=darwin`.
+The 28 December check below supersedes that result. The desktop refuses a
+Windows claim.
 
 Still outstanding are Developer ID signed registration, administrator
 approval and XPC delivery in a packaged release, followed by a delegated
@@ -176,3 +176,44 @@ Use the assignment collection when checking targeting.
 The native test fixture also confirmed that the waiting broker exits when
 its parent terminates. The service schedules shutdown after 15 seconds
 without clients. Signed service lifecycle testing is still pending.
+
+## Signed macOS capture policy, 28 December 2026
+
+The public capture endpoint returned HTTP 200 with a verified `darwin` claim,
+`enabled: true` and `minimumVersion: "0.7.0"`. The app's `requireCaptureEnabled`
+accepted 0.7.0 and required an update for 0.7.0-nightly.20261228140726. The
+nightly stops before enrollment checks, Microsoft requests and helper approval.
+These results cover the version check only.
+
+Run both checks from the repository root with Node.js 26. Each uses a fresh
+nonce and the release build's public key pin. Neither requires credentials.
+
+```sh
+node scripts/app-backup-macos-policy.ts 0.7.0
+node scripts/app-backup-macos-policy.ts v0.7.0-nightly.20261228140726 --expect-update
+```
+
+Both should exit zero while this policy is active. The second command fails
+if capture is allowed, paused or unavailable, or if the signature is invalid.
+
+### Remaining signed app check
+
+1. In GitHub Actions, choose **CI** on the reviewed candidate ref with
+   `package.json` version `0.7.0` and enable **signed_macos**. Check the run's
+   commit against the candidate. This workflow builds without publishing.
+2. Download `tenuvault-desktop-macOS-signed` from the successful run. On a
+   dedicated enrolled lab Mac, install the matching DMG in Applications.
+   Confirm the running app shows **0.7.0**. Verify the app and
+   `Contents/MacOS/tenuvault-capture` have Developer ID team `D259ULY2B4`.
+3. Follow the [macOS capture procedure](../docs-site/src/content/docs/apps/app-backup.md#back-up-a-macos-installer)
+   using the lab tenant, a delegated admin and a correctly classified test
+   installer named `e2e-tenuvault-mac-capture`. Target only the test Mac.
+   Cancel approval first and check no backup appears. Retry, approve the
+   helper and trigger a fresh Intune delivery once the app is waiting.
+4. Restart the app, export the encrypted backup's installer and compare its
+   SHA-256 with the original. Check the helper stops when idle. Restore as
+   `e2e-tenuvault-mac-restore` in the lab. Read the new app and its
+   `/assignments` collection back with Lokka-Microsoft. Confirm the type,
+   bundle ID, version, published state and empty assignments.
+5. Record the CI run, commit, architecture, installer type and results.
+   Remove only the test objects and files created for this check.

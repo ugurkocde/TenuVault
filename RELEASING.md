@@ -558,7 +558,13 @@ Put these in the next stable release's notes, then remove them here.
 
 ## Cutting a stable release
 
-- [ ] When 0.7.0 becomes stable, remove `remarkNightly` from `docs-site/astro.config.mjs` and verify the nightly notices are gone.
+For 0.7.0, review the [verification record and remaining checks](tasks/release-0.7.0-verification.md).
+
+- [ ] After GitHub publishes stable `v0.7.0`, run `node docs-site/scripts/finalize-0.7.mjs` from the repository root.
+  It checks the published release and removes the five 0.7 notices and their Astro plugin locally.
+  Run `npm ci --prefix docs-site` and `npm run build --prefix docs-site`. Verify that the licensing,
+  shared administration, settings and both Local MCP pages no longer say 0.7.0 is in nightly builds
+  only. Merge the docs changes by pull request to deploy them.
 
 Either promote the newest nightly (recommended, it ships exactly what nightly users ran):
 

@@ -1,5 +1,5 @@
 import { enrollmentPolicy } from "../../shared/intune/entra-scope"
-import { enrollmentOff, enrollmentPlan, readEnrollment } from "./enrollment-scope"
+import { addsGroupsFromOff, enrollmentOff, enrollmentPlan, enrollmentProgress, pendingEnrollmentNotice, readEnrollment } from "./enrollment-scope"
 import { accessPackageCatalogReply, accessPackageCatalogWrite } from "../../shared/intune/entra-snapshot"
 import { checkConfigurationLockout, configurationPayload, isEntraConfiguration, requireConfigurationApproval } from "./entra-configuration"
 import { safetyReader } from "./safety-reader"
@@ -120,9 +120,8 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
       if (enrollment && current) {
         const { changes } = enrollmentPlan(step, current)
         for (const [index, change] of changes.entries()) {
-          const message = change.label
-          const progress = (reason: string) => `Enrollment change ${index + 1} of ${changes.length} (${message}), ${index} completed. ${reason}`
-          await beforeSend({ expected: change.expected, reason: progress("Waiting for confirmation from Microsoft Graph.") })
+          const waiting = addsGroupsFromOff(current, step.desired) ? pendingEnrollmentNotice(change.expected) : "Waiting for confirmation from Microsoft Graph."
+          await beforeSend({ expected: change.expected, reason: enrollmentProgress(changes, index, waiting) })
           try {
             await request(root + path + change.suffix, change.method, change.body)
           } catch (error) {
@@ -131,7 +130,7 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
               const live = await readEnrollment(token, fetchImpl, actor.tenantId, step, targetId).catch(() => null)
               if (live && restoreFingerprint({ ids: live.includedGroups! }) === restoreFingerprint({ ids: change.expected.includedGroups! })) continue
             }
-            error.message = progress(changes[index - 1]?.expected.appliesTo === "none" ? enrollmentOff : error.message)
+            error.message = enrollmentProgress(changes, index, changes[index - 1]?.expected.appliesTo === "none" ? enrollmentOff : error.message)
             throw error
           }
         }

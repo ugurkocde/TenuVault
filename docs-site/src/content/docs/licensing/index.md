@@ -24,7 +24,9 @@ Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older ver
 
 Only the displayed name changes. Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. Annual MSP keys retain five tenants or their existing quantity. Annual Pro subscriptions retain two tenants, including subscriptions bought by invoice. The usual [offline license checks](/licensing/manage/#how-license-checks-work) apply.
 
-These existing annual subscriptions do not renew automatically when the current term ends. Contact [support@tenuvault.com](mailto:support@tenuvault.com) before then to agree on new terms.
+Pro subscriptions bought before the [plan change](https://www.tenuvault.com/pricing) keep the audit log and CIS fixes until the current term ends. Earlier one-time and manually issued Pro licenses keep both features for 12 months from the issue date.
+
+Monthly and yearly subscriptions bought online by card renew automatically unless you cancel or automatic renewal is already off. Check your [customer portal](/licensing/manage/#manage-your-subscription) for your renewal status. Yearly subscriptions paid by invoice do not renew automatically. We send a renewal quote before the term ends.
 
 ## Support and SLA
 
@@ -56,15 +58,17 @@ Trial keys that were emailed before tenant trials started keep their original en
 
 ## Buy a plan
 
-Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or on the **License** page. Pro uses self-service card checkout with monthly or yearly billing. Enterprise is billed yearly only. You pay at checkout and receive your license key by email. Payments are not refundable, so start with the free trial if you want to evaluate first.
+Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or on the **License** page. Choose monthly or yearly billing for Pro. Enterprise is billed yearly only. When you pay online, you receive your license key by email. Payments are not refundable, so start with the free trial if you want to evaluate first.
 
 Use an email address at checkout that should own billing and keep the key, such as a shared IT or finance mailbox. The key, billing records and the customer portal belong to that address, and the customer portal is where you see the full key again if it is lost (the app shows only its last four characters). Who enters the key does not matter: it is tied to the Microsoft tenant signed in to TenuVault, so a different admin can activate it.
 
-For Enterprise, you can request a quote and pay by invoice or purchase order. [Get a PDF quote](https://www.tenuvault.com/quote?plan=enterprise) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
+For yearly plans, get a PDF quote for [Pro](https://www.tenuvault.com/quote?plan=pro) or [Enterprise](https://www.tenuvault.com/quote?plan=enterprise). Send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com). Ugurlabs UG sends an invoice payable by bank transfer.
 
 Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://www.tenuvault.com/nonprofits) or email [support@tenuvault.com](mailto:support@tenuvault.com).
 
 ## Features by plan
+
+This table describes TenuVault 0.7.0. In 0.6.6, Pro includes both audit log access and CIS fixes.
 
 | Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
@@ -185,8 +189,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-[Get an Enterprise quote](https://www.tenuvault.com/quote?plan=enterprise) for your purchasing team. For help or an Enterprise invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
-You can ask questions there too. The link does not send tenant or account details.
+See [Buy a plan](#buy-a-plan) for yearly Pro and Enterprise quotes. For help or an invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com). The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has
 one day left and when it ends. Clicking opens the License page. Each notice appears at most once

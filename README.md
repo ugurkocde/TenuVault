@@ -100,7 +100,7 @@ admin centers.
 ### What does TenuVault back up?
 
 Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only.
-The current stable version, 0.6.6, covers 56 Intune types.
+TenuVault 0.6.6 covers 56 Intune types.
 
 TenuVault backs up device configuration, compliance (including the tenant-wide compliance policy settings),
 endpoint security, scripts, Windows updates, apps, app protection, enrollment and tenant administration,
