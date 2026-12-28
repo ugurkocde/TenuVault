@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 import { compareDocuments } from "../src/main/documentation/compare"
 import { renderLiveDocument } from "../src/main/documentation/live-render"
 import { renderDocument } from "../src/main/documentation/render"
+import { checkReportOutput, createReportText } from "../src/main/documentation/report"
 import type { TenantDocument } from "../src/shared/documentation"
 import { pageStreams } from "./pdf-text"
 
@@ -67,6 +68,40 @@ function verify(text: string) {
   expect(text.match(/Missing filters/g)).toHaveLength(2)
   expect(text).not.toMatch(/TenuVault|never-publish/)
 }
+
+describe("report limits", () => {
+  it.each([["paragraph", 25_000], ["value", 60_000]] as const)("accepts exactly the %s limit", (mode, limit) => {
+    const clean = createReportText(mode)
+    for (let i = 0; i < limit; i++) clean("x")
+    expect(() => clean("x")).toThrow("Report is too large")
+  })
+
+  it("counts the first line of each paragraph toward 40,000 lines", () => {
+    const clean = createReportText("paragraph")
+    clean("\n".repeat(19_999))
+    clean("\n".repeat(19_999))
+    expect(() => clean("")).toThrow("Report has too many lines")
+  })
+
+  it("allows 30,000 characters per value up to 2,000,000 total", () => {
+    const clean = createReportText("value")
+    const chunk = "x".repeat(30_000)
+    for (let i = 0; i < 66; i++) clean(chunk)
+    clean("x".repeat(20_000))
+    expect(() => clean("x")).toThrow("Report is too large")
+  })
+
+  it("accepts nonempty output up to 32 MB and requires a PDF header", () => {
+    const bytes = Buffer.alloc(32 * 1024 * 1024 + 1)
+    const docx = bytes.subarray(0, -1)
+    const pdf = Buffer.from("%PDF-1.7")
+    expect(checkReportOutput(docx, "docx")).toBe(docx)
+    expect(checkReportOutput(pdf, "pdf")).toBe(pdf)
+    expect(() => checkReportOutput(Buffer.alloc(0), "docx")).toThrow("Invalid report size")
+    expect(() => checkReportOutput(bytes, "docx")).toThrow("Invalid report size")
+    expect(() => checkReportOutput(Buffer.from("invalid"), "pdf")).toThrow("Invalid report size")
+  })
+})
 
 describe("documentation exports", () => {
   it("keeps report safeguards in report.ts", () => {
