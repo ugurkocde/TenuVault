@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { createDevToolsConnector } from "./devtools-client.mjs"
 
 const require = createRequire(import.meta.url)
 const electronPath = require("electron")
@@ -32,68 +33,20 @@ app.stderr.on("data", (d) => (appLog += d))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function target(url, pick) {
-  for (let i = 0; i < 60; i++) {
-    try {
-      const found = (await (await fetch(url)).json()).find(pick)
-      if (found) return found.webSocketDebuggerUrl
-    } catch {
-      /* not up yet */
-    }
-    await sleep(500)
-  }
-  throw new Error(`No debug target at ${url}. App log:\n${appLog.slice(-4000)}`)
-}
-
-async function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl)
-  await new Promise((r, j) => {
-    ws.addEventListener("open", r, { once: true })
-    ws.addEventListener("error", j, { once: true })
-  })
-  let nextId = 1
-  const pending = new Map()
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data)
-    if (message.id && pending.has(message.id)) {
-      pending.get(message.id)(message)
-      pending.delete(message.id)
-    }
-  })
-  const send = (method, params = {}) =>
-    new Promise((resolveSend, rejectSend) => {
-      const id = nextId++
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        rejectSend(new Error(`${method} timed out`))
-      }, 30000)
-      pending.set(id, (message) => {
-        clearTimeout(timer)
-        if (message.error) rejectSend(new Error(`${method}: ${message.error.message}`))
-        else resolveSend(message.result)
-      })
-      ws.send(JSON.stringify({ id, method, params }))
-    })
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
-    return result.result.value
-  }
-  return { ws, send, evaluate }
-}
+const connect = createDevToolsConnector(() => appLog)
 
 let exitCode = 0
 let main = null
 let page = null
 try {
   // 1. Main process: wait for the window. The welcome screen uses the real state of this fresh profile.
-  main = await connect(await target(`http://127.0.0.1:${inspectPort}/json/list`, (t) => t.type === "node"))
+  main = await connect(`http://127.0.0.1:${inspectPort}/json/list`, (t) => t.type === "node")
   const windowsReady = `(() => { try { const r = process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs"); return r("electron").BrowserWindow.getAllWindows().length } catch { return 0 } })()`
   for (let i = 0; i < 60 && !(await main.evaluate(windowsReady)); i++) await sleep(500)
   await sleep(1000) // bootstrap registers the IPC handlers before it creates the window
 
   // 2. Renderer: seed the tenant profiles in the app's own store, then reload with the demo data.
-  page = await connect(await target(`http://127.0.0.1:${port}/json/list`, (t) => t.type === "page"))
+  page = await connect(`http://127.0.0.1:${port}/json/list`, (t) => t.type === "page")
   page.ws.addEventListener("message", event => {
     const message = JSON.parse(event.data)
     if (message.method === "Runtime.consoleAPICalled" && message.params.type === "error") console.error(message.params.args.map(arg => arg.description ?? arg.value).join(" "))
