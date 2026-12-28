@@ -2,13 +2,12 @@ import { createHash } from "node:crypto"
 import { setImmediate } from "node:timers/promises"
 import type { DocumentItem, DocumentSection } from "../../shared/documentation"
 import { isGuid } from "../../shared/security"
-import { isSecretKey } from "../../shared/compliance/export"
 import { REPORT_ONLY } from "../../shared/intune/conditional-access"
 import { humanize } from "../../shared/intune/drift-format"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { INTUNE_TYPES, type Item, type IntuneType } from "../../shared/intune/registry"
 import { loadSettingsCatalog } from "../settings-catalog/catalog"
-import { redactMcpPayload, REDACTED } from "../mcp/redactor"
+import { cleanText, idType, isCredentialText, isSensitiveEntry, isSensitiveSetting, isUnsafeText } from "./credential-filter"
 import { enumValues, inventoryFields } from "./projection-fields"
 
 interface Input {
@@ -25,13 +24,11 @@ const truncated = "Some entries were omitted at the documentation limit."
 const incomplete = "Some captured details were incomplete or unsupported."
 const hidden = "Value withheld"
 const object = (v: unknown): Item | undefined => v && typeof v === "object" && !Array.isArray(v) ? v as Item : undefined
-const id = (v: unknown) => typeof v === "string" && v.length <= 256 && /^[a-z0-9][a-z0-9_.:-]*$/i.test(v) && redactMcpPayload(v) !== REDACTED ? v : ""
+const id = (v: unknown) => typeof v === "string" && v.length <= 256 && /^[a-z0-9][a-z0-9_.:-]*$/i.test(v) && !isCredentialText(v) ? v : ""
 const text = (v: unknown, name = false) => {
   if (typeof v !== "string" || v.length > 1024) return ""
-  const value = v.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029\ufffe\uffff]/gu, " ").replace(/\s+/gu, " ").trim()
-  // The renderers escape literal name tags. Keep rejecting markup, payloads and credentials.
-  const checked = name ? value.replace(/<[a-z][a-z0-9_-]{0,30}>/gi, " ") : value
-  if (redactMcpPayload(value) === REDACTED || /[<>{}]|:\/\/|(?:password|token|secret|key|authorization)\s*[:=]|[a-z0-9+/]{64}/i.test(checked)) return ""
+  const value = cleanText(v).replace(/\s+/gu, " ")
+  if (isUnsafeText(value, name)) return ""
   return [...value].length > 160 ? [...value].slice(0, 159).join("") + "…" : value
 }
 const lookupKey = (key: string) => isGuid(key) ? key.toLowerCase() : key
@@ -376,13 +373,12 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const definition = typeof rawDefinition === "string" ? rawDefinition : ""
     if (!instance || !definition ||
       (!(settings && Object.hasOwn(settings, definition)) &&
-        (!/^[a-z0-9][a-z0-9._~$:-]{0,319}$/i.test(definition) || redactMcpPayload(definition) === REDACTED))) return warn(incomplete)
+        (!/^[a-z0-9][a-z0-9._~$:-]{0,319}$/i.test(definition) || isCredentialText(definition)))) return warn(incomplete)
     const known = settings && Object.hasOwn(settings, definition) ? settings[definition] : undefined
     const identity = { definitionId: definition, parent }
     const emit = (title: string, value: string) => field(title, value, { setting: identity })
     const label = path + " " + (text(known?.n) || definition)
-    const sensitive = (entry?: Item) => entry?.isEncrypted === true || /secret|credential|encrypted|certificate|scriptcontent/i.test(idType(entry))
-    if (isSecretKey(definition) || /passcode|pinvalue|privatekey|preshared|certificate|scriptcontent/i.test(definition) || sensitive(instance) || sensitive(wrapper)) return emit(label, hidden)
+    if (isSensitiveSetting(definition, instance, wrapper)) return emit(label, hidden)
     const kind = ["choiceSettingValue", "simpleSettingValue", "choiceSettingCollectionValue", "simpleSettingCollectionValue", "groupSettingCollectionValue", "groupSettingValue"].find(k => Object.hasOwn(instance, k))
     if (!kind) {
       warn(incomplete)
@@ -392,7 +388,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       const value = object(entry)
       const current = Array.isArray(rawValue) ? `${path}[${at + 1}]` : path
       const title = current + label.slice(path.length)
-      if (sensitive(value)) return emit(title, hidden)
+      if (isSensitiveEntry(value)) return emit(title, hidden)
       if (entry === null) return emit(title, "Unset")
       if (!value) return warn(incomplete)
       const v = value.value
@@ -431,7 +427,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
   if (folder === "EndpointSecurityIntents") each(source.settings, entry => {
     const row = object(entry)
     const definition = id(row?.definitionId)
-    field("Setting " + (definition || "unknown"), definition && !isSecretKey(definition) && row?.isEncrypted !== true ? scalar(row?.value) || hidden : hidden)
+    field("Setting " + (definition || "unknown"), definition && !isSensitiveSetting(definition, row) ? scalar(row?.value) || hidden : hidden)
   })
   if (folder !== "ConditionalAccessPolicies") {
     // Count only top-level properties. Never expose the names of omitted keys.
@@ -447,11 +443,6 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     else if (!item.fields.length && !catalogPolicy) field("Coverage", "Inventory only", { coverage: true })
   }
   return item
-}
-
-function idType(entry?: Item) {
-  const value = entry?.["@odata.type"]
-  return typeof value === "string" && value.length < 200 ? value.toLowerCase().replace(/^#?microsoft\.graph\./, "") : ""
 }
 
 export async function projectSections(input: Input): Promise<{ sections: DocumentSection[]; catalogHash?: string }> {
