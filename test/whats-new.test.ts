@@ -196,6 +196,26 @@ describe("WhatsNew", () => {
     ])
   })
 
+  it("leaves out installed releases without notes, so they show no dot and use no list places", async () => {
+    const empty = "## Changes\n\n- ci: update release workflow\n"
+    const builds = Array.from({ length: 12 }, (_, index) => release(`v0.3.2-nightly.202610${String(30 - index)}010000`, "2026-10-30T03:24:50Z", empty))
+    const issuesOnly = release("v0.3.0", "2026-10-01T10:00:00Z", "## Issues resolved\n\n- Backups stall\n")
+    const fetchImpl = (async () => Response.json([...builds, release("v0.3.1", "2026-10-21T14:15:11Z"), issuesOnly])) as unknown as typeof fetch
+    const seen = await service("0.3.2-nightly.20261030010000", "0.3.1", fetchImpl).whatsNew.state()
+    expect(seen.entries.map((entry) => entry.version)).toEqual(["0.3.1", "0.3.0"])
+    expect(seen).toMatchObject({ hasUnseen: false, maintenanceOnly: false })
+
+    const skipped = await service("0.3.2-nightly.20261030010000", "0.3.0", fetchImpl).whatsNew.state()
+    expect(skipped.hasUnseen).toBe(true)
+  })
+
+  it("reports when every installed release is a maintenance update, and keeps an empty pending update", async () => {
+    const fetchImpl = (async () => Response.json([release("v0.3.2", "2026-10-30T03:24:50Z", ""), release("v0.3.1", "2026-10-21T14:15:11Z", "")])) as unknown as typeof fetch
+    const state = await service("0.3.1", "0.3.0", fetchImpl).whatsNew.state()
+    expect(state.entries.map((entry) => entry.version)).toEqual(["0.3.2"])
+    expect(state).toMatchObject({ maintenanceOnly: true, hasUnseen: false, announceStable: false, error: null })
+  })
+
   it("marking seen records the current version and clears the flags", async () => {
     const { store, whatsNew } = service("0.3.1", "0.3.0")
     await whatsNew.state()

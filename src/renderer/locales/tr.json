@@ -14650,9 +14650,10 @@
     "allReleasesOnGithub": "GitHub'daki tüm sürümler",
     "issuesResolved": "Çözülen sorunlar",
     "loadingTheReleaseNotes": "Sürüm notları yükleniyor...",
+    "maintenanceUpdate": "Bakım güncellemesi.",
     "nightly": "Nightly",
-    "noCustomerFacingChangesIn": "Bu derlemede müşterileri etkileyen değişiklik yok.",
     "noReleasesWereFound": "Sürüm bulunamadı.",
+    "onlyMaintenanceUpdates": "Son derlemeler bakım güncellemeleriydi.",
     "versionVersion": "Sürüm {{version}}",
     "whatChangedInRecentTenuvault": "Son TenuVault sürümlerinde neler değişti.",
     "youreOnVersionVersion": "Kullandığınız sürüm: {{version}}."

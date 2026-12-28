@@ -192,17 +192,22 @@ export class WhatsNew {
     // The dialog lists installed releases of this build's channel. Newer
     // releases of either channel ride along so the update card can show a
     // pending update's notes, also when it comes from the other channel.
-    // The limit applies to the installed group alone, so a run of newer
-    // releases can never push the installed ones out of the list.
+    // Installed releases without notes are left out: they are not news, so they
+    // neither show the dot nor use up the limit. The limit applies to the
+    // installed group alone, so a run of newer releases can never push the
+    // installed ones out of the list.
+    const installed = mapped.filter((entry) => entry.installed && (nightlyBuild || entry.channel === "stable"))
+    const withNotes = installed.filter((entry) => entry.changes.length > 0 || entry.issues.length > 0)
     const entries: WhatsNewEntry[] = [
       ...mapped.filter((entry) => !entry.installed),
-      ...mapped.filter((entry) => entry.installed && (nightlyBuild || entry.channel === "stable")).slice(0, MAX_ENTRIES),
+      ...withNotes.slice(0, MAX_ENTRIES),
     ]
     return {
       currentVersion,
       lastSeenVersion: seen,
       entries,
       hasUnseen: entries.some((entry) => entry.unseen),
+      maintenanceOnly: installed.length > 0 && withNotes.length === 0,
       announceStable: !nightlyBuild && entries.some((entry) => entry.unseen && entry.channel === "stable" && compareVersions(entry.version, currentVersion) <= 0),
       error: entries.length ? null : error,
     }

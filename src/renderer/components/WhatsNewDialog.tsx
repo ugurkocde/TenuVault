@@ -64,8 +64,8 @@ export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
           </ul>
         </div>
       ))}
-      {groups.length === 0 && (
-        <p className="text-sm text-gray-500">{ui("whatsNewDialog.noCustomerFacingChangesIn")}</p>
+      {groups.length === 0 && entry.issues.length === 0 && (
+        <p className="text-sm text-gray-500">{ui("whatsNewDialog.maintenanceUpdate")}</p>
       )}
       {entry.issues.length > 0 && (
         <>
@@ -86,7 +86,7 @@ export function WhatsNewEntries({ state }: { state: WhatsNewState }) {
     return <p role="alert" className="text-sm text-gray-700">{uiKnown(state.error)}</p>
   }
   const installed = state.entries.filter((entry) => entry.installed)
-  if (!installed.length) return <p className="text-sm text-gray-500">{ui("whatsNewDialog.noReleasesWereFound")}</p>
+  if (!installed.length) return <p className="text-sm text-gray-500">{ui(state.maintenanceOnly ? "whatsNewDialog.onlyMaintenanceUpdates" : "whatsNewDialog.noReleasesWereFound")}</p>
   return (
     <div className="max-h-[55vh] space-y-5 overflow-y-auto pr-1">
       {installed.map((entry) => <WhatsNewEntryNotes key={entry.version} entry={entry} />)}

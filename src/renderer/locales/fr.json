@@ -14650,9 +14650,10 @@
     "allReleasesOnGithub": "Toutes les versions sur GitHub",
     "issuesResolved": "Problèmes résolus",
     "loadingTheReleaseNotes": "Chargement des notes de publication...",
+    "maintenanceUpdate": "Mise à jour de maintenance.",
     "nightly": "Nightly",
-    "noCustomerFacingChangesIn": "Aucune modification visible pour les clients dans cette build.",
     "noReleasesWereFound": "Aucune version trouvée.",
+    "onlyMaintenanceUpdates": "Les dernières builds étaient des mises à jour de maintenance.",
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "Ce qui a changé dans les versions récentes de TenuVault.",
     "youreOnVersionVersion": "Vous utilisez la version {{version}}."

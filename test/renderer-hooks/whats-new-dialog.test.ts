@@ -14,7 +14,7 @@ vi.mock("@desktop/lib/bridge", () => ({
   },
 }))
 
-import { WhatsNewAnnouncement, WhatsNewDialog, WhatsNewEntries } from "../../src/renderer/components/WhatsNewDialog"
+import { WhatsNewAnnouncement, WhatsNewDialog, WhatsNewEntries, WhatsNewEntryNotes } from "../../src/renderer/components/WhatsNewDialog"
 import { WhatsNewProvider } from "../../src/renderer/lib/whats-new"
 
 const entry = (seen: boolean) => ({
@@ -34,6 +34,7 @@ const stateWith = (announceStable: boolean): WhatsNewState => ({
   lastSeenVersion: announceStable ? "0.3.0" : "0.3.1",
   entries: [entry(!announceStable)],
   hasUnseen: announceStable,
+  maintenanceOnly: false,
   announceStable,
   error: null,
 })
@@ -86,6 +87,7 @@ describe("What's new announcement", () => {
       lastSeenVersion: "0.3.0",
       entries: [{ ...entry(true), version: "0.3.2", installed: false }, { ...entry(true), version: "0.3.0" }],
       hasUnseen: false,
+      maintenanceOnly: false,
       announceStable: false,
       error: null,
     }
@@ -98,6 +100,25 @@ describe("What's new announcement", () => {
     expect(container.textContent).not.toContain("Version 0.3.2")
   })
 
+  it("shows one line when all recent builds were maintenance updates", () => {
+    const container = document.createElement("div")
+    const root = createRoot(container)
+    roots.push(root)
+    act(() => root.render(createElement(WhatsNewEntries, { state: { ...stateWith(false), entries: [], maintenanceOnly: true } })))
+    expect(container.textContent).toBe("Recent builds were maintenance updates.")
+  })
+
+  it("calls a pending update without notes a maintenance update, but not one that resolves issues", () => {
+    const container = document.createElement("div")
+    const root = createRoot(container)
+    roots.push(root)
+    act(() => root.render(createElement(WhatsNewEntryNotes, { entry: { ...entry(true), changes: [] } })))
+    expect(container.textContent).toContain("Maintenance update.")
+    act(() => root.render(createElement(WhatsNewEntryNotes, { entry: { ...entry(true), changes: [], issues: [{ text: "Backups stall", url: null, reference: null }] } })))
+    expect(container.textContent).toContain("Backups stall")
+    expect(container.textContent).not.toContain("Maintenance update.")
+  })
+
   it("does not mark the version seen when the notes failed to load", async () => {
     const error = "The release notes could not be loaded right now. You can read them on GitHub."
     mocks.whatsNew.mockResolvedValue({
@@ -105,6 +126,7 @@ describe("What's new announcement", () => {
       lastSeenVersion: "0.3.0",
       entries: [entry(true)],
       hasUnseen: false,
+      maintenanceOnly: false,
       announceStable: false,
       error,
     } satisfies WhatsNewState)
