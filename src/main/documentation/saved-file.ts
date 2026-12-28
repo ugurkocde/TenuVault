@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, type ExecFileException } from "node:child_process"
 import { win32 } from "node:path"
 import { promisify } from "node:util"
 import electron, { shell, type BrowserWindow } from "electron"
@@ -30,8 +30,11 @@ export async function useSavedFile(window: BrowserWindow | null, path: string, a
       })
       return "ok"
     }
-  } catch {
+  } catch (error) {
     if (action === "open") return "failed"
+    // A timeout stops PowerShell, but Outlook may still display the draft.
+    const failure = error as ExecFileException
+    if (process.platform === "win32" && (failure?.killed || failure?.code === "ETIMEDOUT")) return "draftUnconfirmed"
   }
   // Outlook startup can outlive the session or the document it was given.
   const status = await verify()

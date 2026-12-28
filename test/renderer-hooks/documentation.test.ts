@@ -426,3 +426,15 @@ it("keeps the previous file available after a cancelled save or refresh until a 
   expect(button("Open document")).toBeUndefined()
   expect(button("Send document")).toBeUndefined()
 })
+
+it("asks users to check Outlook for a draft before retrying a timed-out handoff", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  api.savedFile.mockResolvedValueOnce("draftUnconfirmed")
+  await click(button("Send document"))
+  expect(host.textContent).toContain("Check for it before trying again")
+  expect(host.textContent).not.toContain("Attach the selected file")
+  expect(api.savedFile).toHaveBeenCalledOnce()
+  expect(button("Send document").disabled).toBe(false)
+})

@@ -123,7 +123,7 @@ export interface LiveProgress {
   itemsTotal?: number
 }
 export type SavedFileAction = "open" | "send"
-export type SavedFileResult = "ok" | "revealed" | "unavailable" | "failed"
+export type SavedFileResult = "ok" | "revealed" | "draftUnconfirmed" | "unavailable" | "failed"
 export interface DocumentationBridge {
   collect: (tenantId: string, workloads: Workload[], job: string) => Promise<LivePreview>
   onProgress: (listener: (value: LiveProgress) => void) => () => void

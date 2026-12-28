@@ -33,8 +33,8 @@ export function DocumentationProgress({ operation, scope, job, cancel }: {
   // including work on individual configurations during longer Intune reads.
   const index = progress ? scope.indexOf(progress.workload) : 0
   const rows = progress?.itemsTotal && progress.processed !== undefined
-    ? { selected: progress.processed, total: progress.itemsTotal } : undefined
-  const fraction = rows ? rows.selected / rows.total : 0
+    ? { completed: progress.processed, total: progress.itemsTotal } : undefined
+  const fraction = rows ? rows.completed / rows.total : 0
   const finished = progress && progress.completed === progress.total
   const preparing = finished && index === scope.length - 1
   const percent = progress ? Math.min(preparing ? 100 : 99,
@@ -43,7 +43,7 @@ export function DocumentationProgress({ operation, scope, job, cancel }: {
   const detail = !progress ? uiKnown("Connecting to Microsoft Graph") : preparing ? ui("documentation.preparingSelection") : uiKnown(progress.label)
   const counts = progress ? [
     ui("documentation.sectionsRead", { completed: progress.completed, total: progress.total }),
-    rows && ui("documentation.selection", rows),
+    rows && ui("documentation.configurationsRead", rows),
   ].filter(Boolean).join(" · ") : ""
   const product = ui(productName[scope[index]!])
   return <RunOverlay ariaLabel={title} title={title} progressLabel={title} percent={percent}

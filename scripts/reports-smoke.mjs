@@ -265,7 +265,14 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       ]) {
         await evaluate(`localStorage.setItem("tenuvault.language", "${locale}")`)
         await evaluate(`(${mount})("community", ${JSON.stringify(tenantId)}, "documentation", "${locale}")`)
+        if (locale === "tr") await run("f.pause = true")
         await click(load)
+        if (locale === "tr") {
+          await expect("!!f.resume && !!f.progress", "missing Turkish progress listener")
+          await run('f.progress({ job: f.loads[0][2], workload: "intune", label: "Settings Catalog and endpoint security", completed: 1, total: 52, processed: 63, itemsTotal: 125 })')
+          await expect('f.doc.querySelector(".run-overlay [role=progressbar]")?.getAttribute("aria-valuetext")?.endsWith("125 yapılandırmadan 63 tanesi")', "Turkish progress described a selection")
+          await run("f.resume()")
+        }
         await expect(`f.doc.body.innerText.includes(${JSON.stringify(protection)})`, "wrong iOS app protection label for " + locale)
         await run(`f.change(f.doc.querySelector('fieldset input[type="search"]'), ${JSON.stringify(protection)})`)
         await expect('f.doc.body.innerText.includes("Managed phones") && f.doc.body.innerText.includes("· 1")', "missing coverage for " + locale)

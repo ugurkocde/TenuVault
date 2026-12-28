@@ -68,8 +68,16 @@ it("does not reveal a document after the session changed while Outlook was start
   const recheck = vi.fn(async () => "unavailable" as const)
   const result = useSavedFile(owner, "example.docx", "send", recheck)
   expect(recheck).not.toHaveBeenCalled()
-  finish(Error("timeout"))
+  finish(Error("Outlook unavailable"))
   expect(await result).toBe("unavailable")
   expect(recheck).toHaveBeenCalledOnce()
   expect(native.showItemInFolder).not.toHaveBeenCalled()
+})
+
+it.each([{ killed: true }, { code: "ETIMEDOUT" }])("warns about a possible Outlook draft after timeout %o", async failure => {
+  platform("win32")
+  native.execFile.mockImplementationOnce((_file, _args, _options, done) => done(Object.assign(Error("timeout"), failure)))
+  expect(await useSavedFile(owner, "example.docx", "send", verify)).toBe("draftUnconfirmed")
+  expect(native.showItemInFolder).not.toHaveBeenCalled()
+  expect(native.execFile).toHaveBeenCalledOnce()
 })
