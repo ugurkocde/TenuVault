@@ -242,6 +242,42 @@ it.each(["actor", "plan", "cancel"])("rechecks %s during the live save dialog an
   expect(readdirSync(dir)).toEqual([])
 })
 
+it.each(["plan", "connection", "recheck"])("cancels refresh during a stalled %s check and keeps the saved file", async stage => {
+  const { service, graph, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear()
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  if (stage === "connection") vi.spyOn(deps, "graph").mockImplementationOnce(stall)
+  else {
+    const plan = vi.spyOn(deps, "plan")
+    if (stage === "recheck") plan.mockResolvedValueOnce("community")
+    plan.mockImplementationOnce(stall)
+  }
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, ["entra"], job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  if (stage !== "recheck") expect(graph).not.toHaveBeenCalled()
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
+it.each(["plan", "pdfBranding"] as const)("cancels a stalled %s check before publishing an export", async stage => {
+  const { service, deps, dir, printPdf } = fixture("pro")
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  vi.spyOn(deps, stage).mockImplementationOnce(stall)
+  const job = randomUUID()
+  const save = service.exportLive(handle, [0], "pdf", job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(save).rejects.toMatchObject({ name: "AbortError" })
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+})
+
 it.each(["intune", "entra"])("cancels a stalled %s refresh without losing the previous export", async workload => {
   const { service, graph } = fixture()
   const { handle } = await service.collect(TENANT_A, [workload], randomUUID())

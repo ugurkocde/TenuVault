@@ -5,6 +5,7 @@ import { allows } from "../../shared/plans"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
+import { withAbort } from "../with-abort"
 import { DocumentationError } from "./errors"
 import { digestOf, matchingDocument, publishDocument } from "./files"
 import { collectEntra } from "./live-entra"
@@ -57,11 +58,11 @@ export class LiveDocumentation {
     this.current = undefined
   }
 
-  private async bind(id: string) {
+  private async bind(id: string, signal?: AbortSignal) {
     const { deps } = this.io
     const tenant = deps.tenant(id)
     if (!tenant || tenant.tenantId.toLowerCase() !== id || !canRead(deps, id)) throw new DocumentationError("Choose a connected tenant.")
-    const plan = await deps.plan(id)
+    const plan = signal ? await withAbort(() => deps.plan(id), signal) : await deps.plan(id)
     if (!plan) throw new DocumentationError("This tenant is not covered by the active plan.")
     const identity = JSON.stringify([id, tenant.name, tenant.clientId, plan, deps.actor(id)?.id, deps.reads?.(id)])
     return { tenant, plan, identity }
@@ -70,13 +71,14 @@ export class LiveDocumentation {
   async collect(tenantId: string, requested: unknown, job: string, signal: AbortSignal, progress: (event: LiveProgress) => void): Promise<LivePreview> {
     const scope = workloads.parse(requested)
     const { deps } = this.io
-    const { tenant, identity } = await this.bind(tenantId)
+    const { tenant, identity } = await this.bind(tenantId, signal)
     const sections: LiveDocument["sections"] = []
     await withTenantConnection(deps, tenantId, async () => {
-      signal.throwIfAborted()
-      const graph = await deps.graph(tenantId).catch(() => {
+      // Token acquisition can stall before the first GET. Keep cancellation
+      // outside the sign-in error mapping so it remains an AbortError.
+      const graph = await withAbort(() => deps.graph(tenantId).catch(() => {
         throw new DocumentationError("Could not connect to Microsoft Graph. Check your sign-in and try again.")
-      })
+      }), signal)
       for (const workload of scope) {
         signal.throwIfAborted()
         const reader = liveReader(tenantId, graph, signal, event => {
@@ -87,7 +89,7 @@ export class LiveDocumentation {
       }
     })
     signal.throwIfAborted()
-    if ((await this.bind(tenantId)).identity !== identity) throw expired()
+    if ((await this.bind(tenantId, signal)).identity !== identity) throw expired()
     signal.throwIfAborted()
     let count = 0
     const handle = randomUUID()
@@ -147,7 +149,7 @@ export class LiveDocumentation {
     if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
     const verify = async () => {
       signal.throwIfAborted()
-      const binding = await this.bind(tenantId)
+      const binding = await this.bind(tenantId, signal)
       signal.throwIfAborted()
       if (ticket !== this.current || ticket.expires <= deps.now().getTime() || binding.identity !== ticket.identity) throw expired()
       return binding
@@ -174,7 +176,8 @@ export class LiveDocumentation {
       // Choosing a destination consumes collection lifetime but no processing time.
       signal = startProcessing()
       const { plan } = await verify()
-      const branding = allows(plan, "pdfBranding") ? await deps.pdfBranding?.(tenantId) : undefined
+      const branding = allows(plan, "pdfBranding")
+        ? await withAbort(async () => deps.pdfBranding?.(tenantId), signal) : undefined
       const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)
       await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined)
       ticket.saved = { job, path, digest: digestOf(bytes) }
