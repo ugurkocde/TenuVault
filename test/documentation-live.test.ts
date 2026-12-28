@@ -242,6 +242,23 @@ it.each(["actor", "plan", "cancel"])("rechecks %s during the live save dialog an
   expect(readdirSync(dir)).toEqual([])
 })
 
+it.each(["intune", "entra"])("cancels a stalled %s refresh without losing the previous export", async workload => {
+  const { service, graph } = fixture()
+  const { handle } = await service.collect(TENANT_A, [workload], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear().mockImplementation(() => new Promise(() => {}))
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, [workload], job)
+  await vi.waitFor(() => expect(graph).toHaveBeenCalled())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  for (const [, , , options] of graph.mock.calls) {
+    expect(() => options!.beforeAttempt!()).toThrow(/aborted/i)
+  }
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
 it("follows valid configuration pages and refuses links outside the original resource, loops and invalid collections", async () => {
   const base = "https://graph.microsoft.com/v1.0/"
   const graph = vi.fn<GraphCall>()
