@@ -7,7 +7,7 @@ You manage your license under **More** > **License** in the TenuVault sidebar. T
 
 ## Billing and tenant limits
 
-Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. For an Enterprise quote, purchase order or invoice, email [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
+Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. [Get an Enterprise quote as a PDF](https://www.tenuvault.com/quote?plan=enterprise) or send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
 
 ## Support and SLA
 
