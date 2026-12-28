@@ -38,8 +38,8 @@ function publishedPlayer() {
 
 function slowRecovery() {
   vi.useFakeTimers()
-  const { video, playback, play, videoUrl } = publishedPlayer()
-  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  const { video, playback, play } = publishedPlayer()
+  Object.defineProperty(video, "error", { get: () => video.src.startsWith("blob:") ? null : { code: 4 } })
   let download!: ReadableStreamDefaultController<Uint8Array>
   const stream = new ReadableStream<Uint8Array>({ start(controller) { download = controller } })
   vi.stubGlobal("fetch", async (_url: string, { signal }: RequestInit) => {
@@ -68,11 +68,11 @@ it("keeps the normal MP4 stream and serves the track, poster and recovery file f
   expect(local.dataset.fallback).toBeUndefined()
 })
 
-it("recovers a failed preload on the first Play video click without downloading before the click", async () => {
-  const { video, playback, surface, error, play, videoUrl } = publishedPlayer()
+it("downloads the file on the first Play video click if both streams fail to preload, without downloading before the click", async () => {
+  const { video, playback, surface, error, play } = publishedPlayer()
   const scroll = vi.fn()
   video.closest(".tv-walkthrough-player")!.scrollIntoView = scroll
-  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  Object.defineProperty(video, "error", { get: () => video.src.startsWith("blob:") ? null : { code: 4 } })
   const file = new Response("movie", { headers: { "content-type": "video/mp4" } })
   const request = vi.fn().mockResolvedValue(file)
   vi.stubGlobal("fetch", request)
@@ -120,8 +120,8 @@ it("offers retry after 30 seconds without more bytes and never plays the partial
 })
 
 it("keeps the selected transcript time and keyboard focus while loading the recovery file", async () => {
-  const { video, playback, play, videoUrl } = publishedPlayer()
-  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  const { video, playback, play } = publishedPlayer()
+  Object.defineProperty(video, "error", { get: () => video.src.startsWith("blob:") ? null : { code: 4 } })
   const file = new Response("movie", { headers: { "content-type": "video/mp4" } })
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(file))
   vi.stubGlobal("URL", { createObjectURL: vi.fn().mockReturnValue("blob:walkthrough") })
@@ -137,7 +137,10 @@ it("keeps the selected transcript time and keyboard focus while loading the reco
 
 it("keeps retry and the original link available if the stream and docs route both fail", async () => {
   const { video, playback, surface, error, play, videoUrl } = publishedPlayer()
-  play.mockRejectedValueOnce(new DOMException("Stream failed", "NotSupportedError"))
+  play
+    .mockRejectedValueOnce(new DOMException("Stream failed", "NotSupportedError"))
+    .mockRejectedValueOnce(new DOMException("Docs stream failed", "NotSupportedError"))
+  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? null : { code: 4 } })
   const request = vi.fn().mockResolvedValue(new Response("<html>Unavailable</html>"))
   vi.stubGlobal("fetch", request)
   new Function(WALKTHROUGH_EMBED_SCRIPT)()
@@ -147,9 +150,38 @@ it("keeps retry and the original link available if the stream and docs route bot
   expect(playback.getAttribute("aria-label")).toBe("Retry video")
   expect(error.querySelector("a")?.href).toBe(videoUrl)
   playback.click()
-  expect(play).toHaveBeenCalledTimes(2)
+  expect(play).toHaveBeenCalledTimes(3)
   expect(error.hidden).toBe(true)
   expect(video.src).toBe(videoUrl)
+})
+
+it("streams from the docs site when the direct stream fails, without downloading the whole file", async () => {
+  const { video, playback, error, play, videoUrl } = publishedPlayer()
+  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  const request = vi.fn()
+  vi.stubGlobal("fetch", request)
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  expect(new URL(video.src).pathname).toBe(new URL(videoUrl).pathname)
+  expect(video.src).not.toBe(videoUrl)
+  expect(play).not.toHaveBeenCalled()
+  // The error queued for the direct stream can arrive after the source changed.
+  video.dispatchEvent(new Event("error"))
+  playback.click()
+  await Promise.resolve()
+  expect(play).toHaveBeenCalledOnce()
+  expect(request).not.toHaveBeenCalled()
+  expect(error.hidden).toBe(true)
+})
+
+it("offers Play again if the browser needs another tap", async () => {
+  const { playback, error, play } = publishedPlayer()
+  play.mockRejectedValueOnce(new DOMException("Tap required", "NotAllowedError"))
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  playback.click()
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(error.hidden).toBe(true)
+  expect(playback.getAttribute("aria-label")).toBe("Play video")
 })
 
 it("keeps native controls until the custom player can handle playback", () => {

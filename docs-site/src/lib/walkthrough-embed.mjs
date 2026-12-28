@@ -513,7 +513,12 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
         // A source change or a second tap can interrupt a pending play.
         if (src !== video.src || reason.name === "AbortError") return;
         if (reason.name === "NotSupportedError" || video.error) mediaFailed();
-        else showError();
+        else if (reason.name === "NotAllowedError") {
+          // Recovery can outlast the tap that allowed playback. The file is
+          // fine, so offer Play again instead of reporting it unavailable.
+          playRequested = false;
+          syncPlayback();
+        } else showError();
       }
     }
 
@@ -563,12 +568,20 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
         showError();
         return;
       }
+      const position = video.currentTime;
+      if (video.src === stream) {
+        // Stream through the docs origin first. Safari can reject an MP4 from
+        // an object URL that it plays normally over HTTP.
+        video.src = video.dataset.fallback;
+        if (position > 0) video.currentTime = position;
+        if (playRequested) playVideo();
+        return;
+      }
       // A metadata preload can fail before the first tap. Only download the
-      // complete file on demand, without cross-origin or byte-range requests.
+      // complete file on demand, as a last resort without byte-range requests.
       if (!playRequested) return;
       loadingFile = true;
       syncPlayback();
-      const position = video.currentTime;
       try {
         fileUrl = URL.createObjectURL(await downloadRecoveryFile());
         video.src = fileUrl;
@@ -592,8 +605,8 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       if (loadingFile) return;
       if (!error.hidden) {
         error.hidden = true;
-        if (fileUrl && video.error) {
-          URL.revokeObjectURL(fileUrl);
+        if (video.error && video.src !== stream) {
+          if (fileUrl) URL.revokeObjectURL(fileUrl);
           fileUrl = undefined;
           video.src = stream;
         } else if (video.error) video.load();
@@ -676,7 +689,10 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     });
     surface.addEventListener("click", togglePlayback);
     playback.addEventListener("click", togglePlayback);
-    video.addEventListener("error", mediaFailed);
+    video.addEventListener("error", () => {
+      // Changing the source clears the error, so ignore a late event from the previous one.
+      if (video.error) mediaFailed();
+    });
     for (const event of ["play", "playing", "waiting", "pause", "ended"]) video.addEventListener(event, syncPlayback);
     if (video.error) mediaFailed();
     video.controls = false;
