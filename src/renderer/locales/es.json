@@ -5076,6 +5076,7 @@
       "cisManualUndo": "No se pudo verificar la directiva o sus asignaciones. Revise la directiva y restáurela manualmente en Intune.",
       "cisUnreadableDefinition": "Falta un identificador de ajuste, no se puede leer o está duplicado. Revise la directiva manualmente en Intune.",
       "cisAcknowledgeDelete": "La directiva creada ha cambiado. Revise y confirme la directiva actual antes de eliminarla.",
+      "onlyUnsubmittedDialogPreviewsCan": "Solo se pueden descartar las vistas previas del cuadro de diálogo que aún no se han enviado.",
       "plannedABenchmarkDeployment": "Se planificó una implementación de benchmark",
       "provideASourceVersionUp": "Indique una versión de origen de 200 caracteres como máximo.",
       "runTheComparisonAgainFrom": "Vuelva a ejecutar la comparación desde esta pantalla después de aplicar o revertir para verificar qué hallazgos se cerraron o se recuperaron.",

@@ -5076,6 +5076,7 @@
       "cisManualUndo": "Die Richtlinie oder ihre Zuweisungen konnten nicht überprüft werden. Überprüfen Sie die Richtlinie und stellen Sie sie manuell in Intune wieder her.",
       "cisUnreadableDefinition": "Eine Einstellungs-ID fehlt, ist unlesbar oder doppelt. Prüfen Sie die Richtlinie manuell in Intune.",
       "cisAcknowledgeDelete": "Die erstellte Richtlinie wurde geändert. Prüfen und bestätigen Sie die aktuelle Richtlinie vor dem Löschen.",
+      "onlyUnsubmittedDialogPreviewsCan": "Nur Vorschauen aus dem Dialog, die noch nicht eingereicht wurden, können verworfen werden.",
       "plannedABenchmarkDeployment": "Benchmark-Bereitstellung geplant",
       "provideASourceVersionUp": "Geben Sie eine Quellversion mit höchstens 200 Zeichen an.",
       "runTheComparisonAgainFrom": "Führen Sie den Vergleich nach dem Anwenden oder einem Rollback auf dieser Seite erneut aus, um zu überprüfen, welche Befunde geschlossen oder wiederhergestellt wurden.",
