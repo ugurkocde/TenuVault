@@ -1,20 +1,10 @@
-import { DocumentationError } from "./errors"
 import { setImmediate } from "node:timers/promises"
 import type { DocumentFormat, TenantDocument } from "../../shared/documentation"
 import type { Paragraph, Report } from "./render-style"
-import { brandName, resolveBrandTheme, type BrandTheme, type PdfBranding } from "../../shared/pdf/theme"
-import { inspectLogo, LOGO_LIMIT } from "../pdf-branding"
+import { brandName, type BrandTheme, type PdfBranding } from "../../shared/pdf/theme"
+import { checkReportOutput, createReportText, prepareReport } from "./report"
 import { renderPdf } from "./render-pdf"
 import { renderWord } from "./render-word"
-
-export function reportLogo(url: string): Report["logo"] {
-  const format = url.startsWith("data:image/png;") ? "png" : "jpeg"
-  const bytes = Buffer.from(url.slice(url.indexOf(",") + 1), "base64")
-  if (bytes.length > LOGO_LIMIT) throw new DocumentationError("Report logo exceeds 1 MB.")
-  const { width, height } = inspectLogo(bytes, format)
-  const scale = Math.min(42 / width, 14 / height)
-  return { bytes, format, width: width * scale, height: height * scale }
-}
 
 // Only project printable properties of the already redacted model. Never serialize
 // the source object, including in file metadata or error messages.
@@ -76,28 +66,15 @@ function* content(doc: TenantDocument, theme: BrandTheme, title: string): Genera
 
 export async function renderDocument(document: TenantDocument, format: DocumentFormat, branding?: PdfBranding, signal?: AbortSignal, title = "Tenant documentation"): Promise<Buffer> {
   signal?.throwIfAborted()
-  if (format !== "pdf" && format !== "docx") throw new DocumentationError("Unsupported document format.")
-  if ((branding?.logo?.dataUrl?.length ?? 0) > Math.ceil(LOGO_LIMIT / 3) * 4 + 64) throw new DocumentationError("Report logo exceeds 1 MB.")
-  const theme = resolveBrandTheme(branding)
-  const report: Report = { theme, logo: theme.logoDataUrl ? reportLogo(theme.logoDataUrl) : undefined, paragraphs: [], signal }
-  let characters = 0
-  let lines = 0
+  const { theme, logo } = prepareReport(format, branding)
+  const report: Report = { theme, logo, paragraphs: [], signal }
+  const clean = createReportText("paragraph")
   for (const paragraph of content(document, theme, title)) {
-    if (paragraph.text.length > 30_000 || report.paragraphs.length >= 25_000) {
-      throw new DocumentationError("Report is too large. Select fewer sections.")
-    }
-    // XML 1.0 disallows control characters and unpaired surrogates.
-    // oxlint-disable-next-line no-control-regex
-    paragraph.text = paragraph.text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]/gu, "�")
-    characters += paragraph.text.length
-    if (characters > 2_000_000 || paragraph.text.length > 30_000) throw new DocumentationError("Report is too large. Select fewer sections.")
-    lines += paragraph.text.split("\n").length
-    if (lines > 40_000) throw new DocumentationError("Report has too many lines. Select fewer sections.")
+    paragraph.text = clean(paragraph.text)
     report.paragraphs.push(paragraph)
     if (report.paragraphs.length % 256 === 0) await setImmediate(undefined, { signal })
   }
   const bytes = format === "pdf" ? await renderPdf(report) : await renderWord(report)
   signal?.throwIfAborted()
-  if (!bytes.length || bytes.length > 32 * 1024 * 1024) throw new DocumentationError("Invalid report size. Select fewer sections.")
-  return bytes
+  return checkReportOutput(bytes)
 }

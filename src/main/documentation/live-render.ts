@@ -1,11 +1,9 @@
 import { setImmediate } from "node:timers/promises"
 import type { DocumentFormat, LiveDocument } from "../../shared/documentation"
-import { brandName, resolveBrandTheme, type PdfBranding } from "../../shared/pdf/theme"
+import { brandName, type PdfBranding } from "../../shared/pdf/theme"
 import type { FeatureDeps } from "../features/deps"
-import { LOGO_LIMIT } from "../pdf-branding"
-import { DocumentationError } from "./errors"
 import { printLivePdf } from "./live-render-pdf"
-import { reportLogo } from "./render"
+import { checkReportOutput, createReportText, prepareReport } from "./report"
 import { renderPdf } from "./render-pdf"
 import type { Paragraph, Report } from "./render-style"
 import { renderWord } from "./render-word"
@@ -29,21 +27,7 @@ export interface LiveReport {
 // Keep only printable values. In particular never forward a section folder,
 // reference key, setting definition or arbitrary object to either serializer.
 async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveReport> {
-  let characters = 0
-  let lines = 0
-  let rows = 0
-  function clean(value: string) {
-    characters += value.length
-    if (characters > 2_000_000 || value.length > 30_000 || ++rows > 60_000) {
-      throw new DocumentationError("Report is too large. Select fewer sections.")
-    }
-    // oxlint-disable-next-line no-control-regex
-    const text = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]/gu, "�")
-    lines += text.split("\n").length - 1
-    if (lines > 40_000) throw new DocumentationError("Report has too many lines. Select fewer sections.")
-    return text
-  }
-
+  const clean = createReportText("value")
   const sections: LiveReport["sections"] = []
   let configurations = 0
   let settings = 0
@@ -131,10 +115,7 @@ function paragraphs(data: LiveReport, theme: Report["theme"]) {
 export async function renderLiveDocument(doc: LiveDocument, format: DocumentFormat, branding: PdfBranding | undefined,
   signal: AbortSignal, printPdf?: FeatureDeps["printPdf"]): Promise<Buffer> {
   signal.throwIfAborted()
-  if (format !== "pdf" && format !== "docx") throw new DocumentationError("Unsupported document format.")
-  if ((branding?.logo?.dataUrl?.length ?? 0) > Math.ceil(LOGO_LIMIT / 3) * 4 + 64) throw new DocumentationError("Report logo exceeds 1 MB.")
-  const theme = resolveBrandTheme(branding)
-  const logo = theme.logoDataUrl ? reportLogo(theme.logoDataUrl) : undefined
+  const { theme, logo } = prepareReport(format, branding)
   const data = await project(doc, signal)
   signal.throwIfAborted()
   let bytes: Buffer
@@ -146,8 +127,5 @@ export async function renderLiveDocument(doc: LiveDocument, format: DocumentForm
     bytes = format === "docx" ? await renderWord(report) : await renderPdf(report)
   }
   signal.throwIfAborted()
-  if (!bytes.length || bytes.length > 32 * 1024 * 1024 || (format === "pdf" && bytes.toString("latin1", 0, 5) !== "%PDF-")) {
-    throw new DocumentationError("Invalid report size. Select fewer sections.")
-  }
-  return bytes
+  return checkReportOutput(bytes, format === "pdf")
 }

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import type { Item } from "../src/shared/intune/registry"
 import { projectSections } from "../src/main/documentation/projection"
 import { inflateSync } from "node:zlib"
@@ -5,6 +7,7 @@ import { DOMParser } from "@xmldom/xmldom"
 import JSZip from "jszip"
 import { describe, expect, it } from "vitest"
 import { compareDocuments } from "../src/main/documentation/compare"
+import { renderLiveDocument } from "../src/main/documentation/live-render"
 import { renderDocument } from "../src/main/documentation/render"
 import type { TenantDocument } from "../src/shared/documentation"
 import { pageStreams } from "./pdf-text"
@@ -66,6 +69,46 @@ function verify(text: string) {
 }
 
 describe("documentation exports", () => {
+  it("keeps report safeguards in report.ts", () => {
+    const dir = "src/main/documentation"
+    const violations: string[] = []
+    for (const file of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+      if (file === "report.ts" || !file.endsWith(".ts")) continue
+      const source = readFileSync(join(dir, file), "utf8")
+      if (/disable.*no-control-regex|Report is too large|Report has too many lines/.test(source)) violations.push(`${file}: use createReportText`)
+      if (/Report logo exceeds|Unsupported document format/.test(source)) violations.push(`${file}: use prepareReport`)
+      if (source.includes("Invalid report size")) violations.push(`${file}: use checkReportOutput`)
+    }
+    expect(violations).toEqual([])
+  })
+
+  describe.each(["backup", "live"])("%s report text", mode => {
+    function render(tenantName: string, tenantId = "tenant-1") {
+      const doc = { ...fixture(), tenantName, tenantId, sections: [] }
+      return mode === "backup" ? renderDocument(doc, "docx")
+        : renderLiveDocument({ ...doc, collectedAt: doc.capturedAt }, "docx", undefined, new AbortController().signal)
+    }
+
+    it("cleans controls and lone surrogates while preserving Unicode and line breaks", async () => {
+      const zip = await JSZip.loadAsync(await render("A\u0000\u007f\u0085\u009f\ud800B\udc00\ufffe\uffff🌍\r\nC\tD"))
+      const xml = await zip.file("word/document.xml")!.async("string")
+      const tab = mode === "backup" ? "    " : "\t"
+      expect(xml).toContain(`A�����B���🌍</w:t><w:br/><w:t xml:space="preserve">C${tab}D`)
+    })
+
+    it("rejects oversized raw values even when cleanup would shorten them", async () => {
+      await expect(render("\r\n".repeat(15_001))).rejects.toThrow("Report is too large")
+    })
+
+    it("counts line breaks across values", async () => {
+      await expect(render("\n".repeat(20_000), "\n".repeat(20_001))).rejects.toThrow("Report has too many lines")
+    })
+  })
+
+  it("rechecks paragraph length after tab expansion", async () => {
+    await expect(renderDocument({ ...fixture(), tenantName: "\t".repeat(7501) }, "docx")).rejects.toThrow("Report is too large")
+  })
+
   it("prints only changed assignment occurrences even with hundreds of long targets", async () => {
     const before = fixture()
     before.sections = before.sections.slice(0, 1)
