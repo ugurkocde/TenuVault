@@ -3,11 +3,11 @@ import { sep } from "node:path"
 import { test, expect } from "vitest"
 
 const exceptions = new Set([
-  "backup-cancel-smoke.mjs", // Handles Debugger.paused events.
+  "backup-cancel-smoke.mjs", // Connects once without polling and bounds the socket open and each command to 10 s.
   "nightly-verification/app.mjs", // Tracks app exits and closes the browser over a second socket.
   "onboarding-shots.mjs", // Bounds each fetch and evaluates without awaiting main-process promises.
   "permission-wait-shots.mjs", // Same fetch and evaluation requirements as onboarding.
-  "smoke.mjs", // Counts console events for render failures and unhandled rejections.
+  "smoke.mjs", // Needs raw protocol responses and bounds each fetch and the socket open.
 ])
 
 test("scripts share the DevTools WebSocket client", () => {
