@@ -76,5 +76,5 @@ export async function renderDocument(document: TenantDocument, format: DocumentF
   }
   const bytes = format === "pdf" ? await renderPdf(report) : await renderWord(report)
   signal?.throwIfAborted()
-  return checkReportOutput(bytes)
+  return checkReportOutput(bytes, format)
 }

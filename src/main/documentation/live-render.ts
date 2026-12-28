@@ -127,5 +127,5 @@ export async function renderLiveDocument(doc: LiveDocument, format: DocumentForm
     bytes = format === "docx" ? await renderWord(report) : await renderPdf(report)
   }
   signal.throwIfAborted()
-  return checkReportOutput(bytes, format === "pdf")
+  return checkReportOutput(bytes, format)
 }

@@ -92,12 +92,15 @@ describe("documentation exports", () => {
     it("cleans controls and lone surrogates while preserving Unicode and line breaks", async () => {
       const zip = await JSZip.loadAsync(await render("A\u0000\u007f\u0085\u009f\ud800B\udc00\ufffe\uffff🌍\r\nC\tD"))
       const xml = await zip.file("word/document.xml")!.async("string")
-      const tab = mode === "backup" ? "    " : "\t"
-      expect(xml).toContain(`A�����B���🌍</w:t><w:br/><w:t xml:space="preserve">C${tab}D`)
+      expect(xml).toContain(`A�����B���🌍</w:t><w:br/><w:t xml:space="preserve">C    D`)
     })
 
     it("rejects oversized raw values even when cleanup would shorten them", async () => {
       await expect(render("\r\n".repeat(15_001))).rejects.toThrow("Report is too large")
+    })
+
+    it("rechecks length after tab expansion", async () => {
+      await expect(render("\t".repeat(7501))).rejects.toThrow("Report is too large")
     })
 
     it("counts line breaks across values", async () => {
@@ -105,8 +108,10 @@ describe("documentation exports", () => {
     })
   })
 
-  it("rechecks paragraph length after tab expansion", async () => {
-    await expect(renderDocument({ ...fixture(), tenantName: "\t".repeat(7501) }, "docx")).rejects.toThrow("Report is too large")
+  it("prints a tab in the tenant name in a headless live PDF", async () => {
+    const doc = { ...fixture(), tenantName: "First\tLast", collectedAt: "2026-01-01T10:00:00Z", sections: [] }
+    const bytes = await renderLiveDocument(doc, "pdf", undefined, new AbortController().signal)
+    expect(extractPdf(bytes).join("\n")).toContain("First    Last")
   })
 
   it("prints only changed assignment occurrences even with hundreds of long targets", async () => {
