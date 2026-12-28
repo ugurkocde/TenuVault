@@ -3,6 +3,7 @@ import manifest from "../../docs-site/src/data/walkthroughs.json"
 import { formatTranscriptHtml, renderWalkthroughEmbed, WALKTHROUGH_EMBED_SCRIPT } from "../../docs-site/src/lib/walkthrough-embed"
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -33,6 +34,24 @@ function publishedPlayer() {
   const controls = player({ ...options, videoUrl, posterUrl, captionsUrl })
   const play = vi.spyOn(controls.video, "play").mockResolvedValue()
   return { ...controls, play, videoUrl, posterUrl, captionsUrl }
+}
+
+function slowRecovery() {
+  vi.useFakeTimers()
+  const { video, playback, play, videoUrl } = publishedPlayer()
+  Object.defineProperty(video, "error", { get: () => video.src === videoUrl ? { code: 4 } : null })
+  let download!: ReadableStreamDefaultController<Uint8Array>
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { download = controller } })
+  vi.stubGlobal("fetch", async (_url: string, { signal }: RequestInit) => {
+    signal!.addEventListener("abort", () => download.error(signal!.reason))
+    return new Response(stream, { headers: { "content-type": "video/mp4", "content-length": "4" } })
+  })
+  const createObjectURL = vi.fn((_file: Blob) => "blob:walkthrough")
+  vi.stubGlobal("URL", { createObjectURL })
+  new Function(WALKTHROUGH_EMBED_SCRIPT)()
+  playback.click()
+  const message = document.querySelector(".tv-walkthrough-loading")!
+  return { download, playback, message, play, createObjectURL }
 }
 
 it("keeps the normal MP4 stream and serves the track, poster and recovery file from the docs site", () => {
@@ -73,6 +92,31 @@ it("recovers a failed preload on the first Play video click without downloading 
   expect(video.src).toBe("blob:walkthrough")
   expect(error.hidden).toBe(true)
   expect(playback.getAttribute("aria-disabled")).toBe("false")
+})
+
+it("shows recovery progress and finishes a transfer that takes more than 30 seconds", async () => {
+  const { download, playback, message, play, createObjectURL } = slowRecovery()
+  await vi.advanceTimersByTimeAsync(20000)
+  download.enqueue(new Uint8Array([1, 2]))
+  await vi.advanceTimersByTimeAsync(20000)
+  expect(playback.getAttribute("aria-label")).toBe("Loading video")
+  expect(message.textContent).toBe("Loading video… 50%")
+  download.enqueue(new Uint8Array([3, 4]))
+  download.close()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(createObjectURL.mock.calls[0]?.[0]).toMatchObject({ size: 4, type: "video/mp4" })
+  expect(play).toHaveBeenCalledOnce()
+  expect(message.textContent).toBe("Loading video…")
+})
+
+it("offers retry after 30 seconds without more bytes and never plays the partial file", async () => {
+  const { download, playback, message, play, createObjectURL } = slowRecovery()
+  download.enqueue(new Uint8Array([1]))
+  await vi.advanceTimersByTimeAsync(30001)
+  expect(playback.getAttribute("aria-label")).toBe("Retry video")
+  expect(message.textContent).toBe("Loading video…")
+  expect(createObjectURL).not.toHaveBeenCalled()
+  expect(play).not.toHaveBeenCalled()
 })
 
 it("keeps the selected transcript time and keyboard focus while loading the recovery file", async () => {
@@ -194,11 +238,12 @@ it("plays from the poster and keeps both playback controls in sync", () => {
   expect(playback.getAttribute("aria-label")).toBe("Pause video")
   expect(playback.dataset.action).toBe("Pause")
   expect(playback.querySelector('[data-icon="pause"]')).not.toBeNull()
+  const bar = document.querySelector(".tv-walkthrough-caption-bar")!
   video.dispatchEvent(new Event("waiting"))
-  expect(surface.getAttribute("aria-busy")).toBe("true")
+  expect(bar.getAttribute("aria-busy")).toBe("true")
   Object.defineProperty(video, "readyState", { value: HTMLMediaElement.HAVE_FUTURE_DATA })
   video.dispatchEvent(new Event("playing"))
-  expect(surface.getAttribute("aria-busy")).toBe("false")
+  expect(bar.getAttribute("aria-busy")).toBe("false")
   playback.click()
   expect(pause).toHaveBeenCalledOnce()
   vi.spyOn(video, "ended", "get").mockReturnValue(true)
