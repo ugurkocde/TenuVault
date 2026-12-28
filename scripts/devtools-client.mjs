@@ -1,28 +1,22 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
-export function createDevToolsConnector(getLog, {
-  timeoutMs = 30_000,
-  attempts = 60,
-  intervalMs = 500,
-  targetError = (url, log) => `No debug target at ${url}. App log:\n${log.slice(-4000)}`,
-  includeMethod = true,
-} = {}) {
+export function createDevToolsConnector(getLog, timeoutMs = 30_000) {
   return async (url, pick) => {
-    for (let i = 0; i < attempts; i++) {
+    for (let i = 0; i < 60; i++) {
       let address
       try {
         address = (await (await fetch(url)).json()).find(pick)?.webSocketDebuggerUrl
       } catch {
         /* not up yet */
       }
-      if (address) return connect(address, timeoutMs, includeMethod)
-      await sleep(intervalMs)
+      if (address) return connect(address, timeoutMs)
+      await sleep(500)
     }
-    throw new Error(targetError(url, getLog()))
+    throw new Error(`No debug target at ${url}. App log:\n${getLog().slice(-4000)}`)
   }
 }
 
-async function connect(wsUrl, timeoutMs, includeMethod) {
+async function connect(wsUrl, timeoutMs) {
   const ws = new WebSocket(wsUrl)
   await new Promise((r, j) => {
     ws.addEventListener("open", r, { once: true })
@@ -46,7 +40,7 @@ async function connect(wsUrl, timeoutMs, includeMethod) {
       }, timeoutMs)
       pending.set(id, (message) => {
         clearTimeout(timer)
-        if (message.error) rejectSend(new Error(includeMethod ? `${method}: ${message.error.message}` : message.error.message))
+        if (message.error) rejectSend(new Error(`${method}: ${message.error.message}`))
         else resolveSend(message.result)
       })
       ws.send(JSON.stringify({ id, method, params }))

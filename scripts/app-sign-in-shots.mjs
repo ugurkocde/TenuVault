@@ -55,13 +55,7 @@ const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env }
 let log = ""
 for (const stream of [app.stdout, app.stderr]) stream.on("data", (data) => { log += data })
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
-const connect = createDevToolsConnector(() => log, {
-  timeoutMs: 20_000,
-  attempts: 80,
-  intervalMs: 250,
-  targetError: (_url, appLog) => `No debug target. ${appLog.slice(-2000)}`,
-  includeMethod: false,
-})
+const connect = createDevToolsConnector(() => log, 20_000)
 const ELECTRON = `process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")("electron")`
 let failed = 0
 try {

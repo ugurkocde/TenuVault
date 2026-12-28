@@ -73,7 +73,7 @@ app.stderr.on("data", (d) => (appLog += d))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-const connect = createDevToolsConnector(() => appLog, { timeoutMs: 60_000 })
+const connect = createDevToolsConnector(() => appLog, 60_000)
 
 let exitCode = 0
 let main = null
