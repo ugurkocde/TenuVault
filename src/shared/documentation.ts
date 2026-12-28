@@ -113,11 +113,22 @@ export interface LivePreview {
     items: Array<{ index: number; name: string; settings: number; assignments: number; omitted?: number }>
   }>
 }
-export interface LiveProgress { job: string; workload: Workload; label: string }
+export interface LiveProgress {
+  job: string
+  workload: Workload
+  label: string
+  completed: number
+  total: number
+  processed?: number
+  itemsTotal?: number
+}
+export type SavedFileAction = "open" | "send"
+export type SavedFileResult = "ok" | "revealed" | "unavailable" | "failed"
 export interface DocumentationBridge {
   collect: (tenantId: string, workloads: Workload[], job: string) => Promise<LivePreview>
   onProgress: (listener: (value: LiveProgress) => void) => () => void
   exportLive: (handle: string, indexes: number[], format: DocumentFormat, job: string) => Promise<{ saved: boolean }>
+  savedFile: (handle: string, job: string, action: SavedFileAction) => Promise<SavedFileResult>
   preview: (request: DocumentRequest, job: string) => Promise<DocumentPreview>
   evidence: (request: EvidenceRequest, job: string) => Promise<DocumentPreview>
   evidenceBatch: (requests: EvidenceRequest[], job: string) => Promise<DocumentPreview[]>

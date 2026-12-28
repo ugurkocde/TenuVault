@@ -12,9 +12,9 @@ const secret = "NEVER_PRINT_X92"
 const target = (kind: string, fields: Item = {}) => ({ target: { "@odata.type": "#microsoft.graph." + kind + "AssignmentTarget", ...fields } })
 function fixture(data: Record<string, Item[]>, controller = new AbortController()) {
   const calls: string[] = []
-  const progress: string[] = []
+  const progress: Parameters<LiveReader["progress"]>[0][] = []
   const reader: LiveReader = {
-    tenantId: "tenant", signal: controller.signal, progress: label => progress.push(label),
+    tenantId: "tenant", signal: controller.signal, progress: event => progress.push(event),
     list: async path => {
       calls.push(path)
       return data[path.split("?")[0]!] ?? []
@@ -71,7 +71,10 @@ it("documents live settings, nested choices, assignments, compliance actions and
   expect(sections.filter(s => s.status === "partial").map(s => s.folder)).toEqual(gaps)
   expect(sections.filter(s => s.status === "unavailable")).toEqual([])
   for (const folder of gaps) expect(item(folder).omitted).toBe(1)
-  expect(progress).toEqual(sections.map(s => s.label))
+  expect(progress.filter(event => event.processed === undefined)).toEqual([
+    ...sections.map(({ label }, completed) => ({ label, completed, total: sections.length })),
+    { label: sections.at(-1)!.label, completed: sections.length, total: sections.length },
+  ])
   expect(item("ConfigurationPolicies").fields).toContainEqual(expect.objectContaining({ label: "1 Allow Camera", value: "True" }))
   expect(item("ConfigurationPolicies").fields.map(f => f.value)).toEqual(expect.arrayContaining(["2", "false", "0", "Unset", "Value withheld", "Endpoint security"]))
   expect(item("ConfigurationPolicies").assignments).toEqual([
@@ -338,4 +341,49 @@ it("retries unsupported expansions and preserves unresolved group IDs without di
   expect(calls).toContain("deviceAppManagement/policySets/p/items")
   expect(sections.find(s => s.folder === "RoleAssignments")?.items[0]?.fields).toContainEqual({ label: "Role", value: "Help desk" })
   expect(JSON.stringify(sections)).not.toContain(secret)
+})
+
+it("counts finished Settings Catalog rows without exposing data or reporting every request", async () => {
+  const policies = Array.from({ length: 301 }, (_, i) => ({ id: String(i), name: secret }))
+  const { reader, calls, progress } = fixture({ "deviceManagement/configurationPolicies": policies })
+  const list = reader.list
+  let finished = 0
+  reader.list = async path => {
+    const rows = await list(path)
+    if (path.endsWith("/settings") && path.startsWith("deviceManagement/configurationPolicies/")) {
+      finished++
+      if (finished === 1) throw Error(secret)
+    }
+    return rows
+  }
+  const counts: number[] = []
+  reader.progress = event => {
+    if (event.itemsTotal === policies.length) counts.push(finished)
+    progress.push(event)
+  }
+  const sections = await collectIntune(reader)
+  const catalog = sections.find(s => s.folder === "ConfigurationPolicies")!
+  expect(catalog.status).toBe("partial")
+  const updates = progress.filter(e => e.label === catalog.label && e.processed !== undefined)
+  expect(updates.every((e, i) => e.processed! <= counts[i]!)).toBe(true)
+  expect(updates.length).toBeLessThanOrEqual(101)
+  expect(updates.length).toBeGreaterThan(2)
+  expect(updates[0]).toMatchObject({ processed: 0, itemsTotal: policies.length })
+  expect(updates.at(-1)).toMatchObject({ processed: policies.length, itemsTotal: policies.length })
+  expect(updates.every(e => e.completed === sections.indexOf(catalog))).toBe(true)
+  expect(progress).toContainEqual(expect.objectContaining({ processed: 0, itemsTotal: 0 }))
+  expect(JSON.stringify(progress)).not.toContain(secret)
+  expect(calls.filter(path => path.endsWith("/settings") && path.startsWith("deviceManagement/configurationPolicies/"))).toHaveLength(policies.length)
+})
+
+it("stops progress when a child read is cancelled", async () => {
+  const controller = new AbortController()
+  const { reader, progress } = fixture({ "deviceManagement/configurationPolicies": [{ id: "p" }] }, controller)
+  const list = reader.list
+  reader.list = async path => {
+    if (path.endsWith("/p/settings")) controller.abort()
+    return list(path)
+  }
+  await expect(collectIntune(reader)).rejects.toMatchObject({ name: "AbortError" })
+  expect(progress.at(-1)).toMatchObject({ processed: 0, itemsTotal: 1 })
 })

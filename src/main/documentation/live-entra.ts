@@ -23,6 +23,8 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
   const { signal } = reader
   const sections: DocumentSection[] = []
   const jobs: Array<() => Promise<void>> = []
+  const active = new Set<DocumentSection>()
+  let completed = 0
   // Share dependency reads only within this collection, including failures.
   const reads = new Map<string, Promise<Item[]>>()
   function list(path: string) {
@@ -46,7 +48,8 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
     sections.push(result)
     jobs.push(async () => {
       signal.throwIfAborted()
-      reader.progress(label)
+      active.add(result)
+      reader.progress({ label, completed, total: sections.length })
       try {
         await collect(result)
       } catch (error) {
@@ -54,6 +57,12 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
         warn(result, failure(error))
         if (!result.items.length) result.status = "unavailable"
       }
+      signal.throwIfAborted()
+      active.delete(result)
+      // Another worker may still be collecting an earlier section.
+      completed++
+      const current = active.values().next().value ?? sections[completed]
+      reader.progress({ label: current?.label ?? label, completed, total: sections.length })
     })
   }
   function inventory(folder: string, label: string, path: string, fields: Fields, name = "displayName", key = "id") {

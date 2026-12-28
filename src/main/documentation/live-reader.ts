@@ -1,4 +1,5 @@
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
+import type { LiveProgress } from "../../shared/documentation"
 import { graphContinuation } from "../../shared/graph-continuation"
 import type { GraphVersion, Item } from "../../shared/intune/registry"
 
@@ -10,7 +11,7 @@ interface ReadOptions {
 export interface LiveReader {
   readonly tenantId: string
   readonly signal: AbortSignal
-  progress: (label: string) => void
+  progress: (event: Omit<LiveProgress, "job" | "workload">) => void
   get: (path: string, options?: ReadOptions) => Promise<Item>
   list: (path: string, options?: ReadOptions) => Promise<Item[]>
 }

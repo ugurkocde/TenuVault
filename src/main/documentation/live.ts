@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
-import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress } from "../../shared/documentation"
+import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress, SavedFileResult } from "../../shared/documentation"
 import { allows } from "../../shared/plans"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
 import { DocumentationError } from "./errors"
-import { publishDocument } from "./files"
+import { digestOf, matchingDocument, publishDocument } from "./files"
 import { collectEntra } from "./live-entra"
 import { collectIntune } from "./live-intune"
 import { liveReader } from "./live-reader"
@@ -28,6 +28,7 @@ interface Collection {
   expires: number
   document: LiveDocument
   count: number
+  saved?: { job: string; path: string; digest: string; busy?: boolean }
 }
 
 // The picker receives names and counts only. Keep the redacted fields in memory
@@ -75,8 +76,8 @@ export class LiveDocumentation {
       })
       for (const workload of scope) {
         signal.throwIfAborted()
-        const reader = liveReader(tenantId, graph, signal, label => {
-          if (!signal.aborted) progress({ job, workload, label })
+        const reader = liveReader(tenantId, graph, signal, event => {
+          if (!signal.aborted) progress({ job, workload, ...event })
         })
         const result = await (workload === "intune" ? collectIntune : collectEntra)(reader)
         for (const section of result) sections.push({ ...section, workload })
@@ -105,7 +106,23 @@ export class LiveDocumentation {
     return { handle, collectedAt, sections: preview }
   }
 
-  async save(handle: string, indexes: unknown, requested: unknown, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
+  // The renderer only knows the preview and export IDs. A path never crosses IPC.
+  async savedFile(handle: string, job: string, use: (path: string) => Promise<SavedFileResult>): Promise<SavedFileResult> {
+    const ticket = this.current
+    const saved = ticket?.saved
+    if (!ticket || ticket.handle !== handle || !saved || saved.job !== job) return "unavailable"
+    if (saved.busy) return "failed"
+    saved.busy = true
+    try {
+      const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
+      if (binding?.identity !== ticket.identity) return "unavailable"
+      const path = await matchingDocument(saved.path, saved.digest).catch(() => undefined)
+      if (!path || this.current !== ticket || ticket.saved !== saved || ticket.expires <= this.io.deps.now().getTime()) return "unavailable"
+      return await use(path)
+    } finally { saved.busy = false }
+  }
+
+  async save(handle: string, indexes: unknown, requested: unknown, job: string, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
     let signal = cancellation
     const ticket = this.current
     if (!ticket || ticket.handle !== handle) throw expired()
@@ -147,6 +164,7 @@ export class LiveDocumentation {
       const branding = allows(plan, "pdfBranding") ? await deps.pdfBranding?.(tenantId) : undefined
       const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)
       await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined)
+      ticket.saved = { job, path, digest: digestOf(bytes) }
       record(partial ? "partial" : "succeeded")
       return { saved: true }
     } catch (error) {

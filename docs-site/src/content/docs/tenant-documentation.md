@@ -10,9 +10,12 @@ Community, Pro and Enterprise include PDF and Word exports for every tenant cove
 ## Create a configuration PDF
 
 1. Select the tenant in the tenant switcher and open **Oversight → Documentation**.
-2. Choose **Microsoft Intune**, **Microsoft Entra ID** or both. Select **Load configurations**.
+2. Choose **Microsoft Intune**, **Microsoft Entra ID** or both. Select **Load configurations**. The progress screen shows the active section and the number of sections read for each product. During longer Intune reads, it also counts configurations in the current section. Select **Cancel** to stop.
 3. Review the collection time and warnings. All configurations start selected. Select or clear whole sections or individual configurations. To export only matching items, clear the selection, search by section or configuration name and select all shown results. Searching alone keeps hidden items selected.
 4. Check the selected counts for each product. Select **Create PDF** and choose a destination in the system save dialog. For an editable file, select **Create Word document** (.docx).
+5. After saving, choose **Open document** to review the file in your default PDF or Word app. **Send document** opens the macOS share menu or a draft with the file attached in classic Outlook on Windows. Outlook may sync the draft to its default mailbox. Check the account and recipients before sending. If sharing is unavailable, Desktop selects the file in its folder so you can attach it yourself.
+
+These actions apply to the latest file you saved from the current selection. Changing the selection or leaving the page clears the actions. If you move or edit the file, open it from its folder or create a fresh copy.
 
 Desktop uses your selection from the loaded collection. It does not read the settings again when you save. The document shows separate collection and generation times.
 

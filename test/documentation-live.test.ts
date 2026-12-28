@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
@@ -256,4 +256,47 @@ it("follows valid configuration pages and refuses links outside the original res
   }
   graph.mockResolvedValueOnce({ status: 200, body: { value: [null] } })
   await expect(reader.list("applications")).rejects.toThrow()
+})
+
+it("hands only the latest intact export to a native action, without reading Graph again", async () => {
+  const { service, graph, dir, destination } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn(async () => "ok" as const)
+  graph.mockClear()
+  const pdf = randomUUID()
+  const word = randomUUID()
+  expect(await service.savedFile(handle, pdf, "open", use)).toBe("unavailable")
+  await service.exportLive(handle, [0], "pdf", pdf)
+  const opening = service.savedFile(handle, pdf, "open", use)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("failed")
+  expect(await opening).toBe("ok")
+  expect(use).toHaveBeenLastCalledWith(join(dir, destination.mock.lastCall![0]), "open")
+  await service.exportLive(handle, [0], "docx", word)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("unavailable")
+  expect(await service.savedFile(handle, word, "send", use)).toBe("ok")
+  const path = join(dir, destination.mock.lastCall![0])
+  expect(use).toHaveBeenLastCalledWith(path, "send")
+  expect(() => service.savedFile(handle, path, "open", use)).toThrow()
+  expect(() => service.savedFile(handle, word, path, use)).toThrow()
+  expect(await service.savedFile(randomUUID(), word, "open", use)).toBe("unavailable")
+  writeFileSync(path, Buffer.alloc(readFileSync(path).length))
+  expect(await service.savedFile(handle, word, "send", use)).toBe("unavailable")
+  rmSync(path)
+  expect(await service.savedFile(handle, word, "open", use)).toBe("unavailable")
+  expect(use).toHaveBeenCalledTimes(2)
+  expect(graph).not.toHaveBeenCalled()
+})
+
+it.each(["cancel", "sign-out", "expire", "actor"])("blocks access to the saved file after %s", async change => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn()
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  if (change === "cancel") service.cancel(handle)
+  if (change === "sign-out") service.clear(TENANT_A)
+  if (change === "expire") deps.now = () => new Date("2028-01-01")
+  if (change === "actor") deps.actor = () => ({ id: "changed", name: "Other" })
+  expect(await service.savedFile(handle, job, "send", use)).toBe("unavailable")
+  expect(use).not.toHaveBeenCalled()
 })
