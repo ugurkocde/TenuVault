@@ -100,16 +100,6 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough .tv-walkthrough-player:not([data-started]) .tv-walkthrough-surface {
   background: linear-gradient(transparent 76%, var(--player-bg));
 }
-.tv-walkthrough .tv-walkthrough-surface span {
-  visibility: hidden;
-  padding: .5rem .875rem;
-  border-radius: .625rem;
-  background: #191716ed;
-}
-.tv-walkthrough .tv-walkthrough-surface[aria-busy="true"] span {
-  visibility: visible;
-  transition: visibility 0s .4s;
-}
 .tv-walkthrough .tv-walkthrough-caption-bar {
   box-sizing: border-box;
   min-height: 3em;
@@ -138,9 +128,23 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough .tv-walkthrough-caption-bar:has(.tv-walkthrough-error:not([hidden])) span {
   visibility: hidden;
 }
-.tv-walkthrough .tv-walkthrough-error {
+.tv-walkthrough .tv-walkthrough-error,
+.tv-walkthrough .tv-walkthrough-loading {
   grid-area: 1 / 1;
   font-size: 1rem;
+}
+.tv-walkthrough .tv-walkthrough-loading {
+  visibility: hidden;
+  font-variant-numeric: tabular-nums;
+}
+/* Keep the current instruction during brief buffering and the poster clear during long downloads. */
+.tv-walkthrough .tv-walkthrough-caption-bar[aria-busy="true"] > span:first-child {
+  visibility: hidden;
+  transition: visibility 0s .4s;
+}
+.tv-walkthrough .tv-walkthrough-caption-bar[aria-busy="true"] .tv-walkthrough-loading {
+  visibility: visible;
+  transition: visibility 0s .4s;
 }
 .tv-walkthrough .tv-walkthrough-error a {
   color: var(--player-accent);
@@ -483,7 +487,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       playback.dataset.action = action;
       labelButton(playback, action + " video");
       surface.toggleAttribute("data-playing", playing);
-      surface.setAttribute("aria-busy", String(loadingFile || (playing && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)));
+      bar.setAttribute("aria-busy", String(loadingFile || (playing && video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)));
       surface.setAttribute("aria-label", action + " walkthrough");
     }
 
@@ -506,6 +510,46 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       }
     }
 
+    async function downloadRecoveryFile() {
+      // A slow connection can take more than 30 seconds to transfer a whole
+      // walkthrough. Only time out when the connection stops making progress.
+      const controller = new AbortController();
+      const message = bar.querySelector(".tv-walkthrough-loading");
+      const loadingText = message.textContent;
+      let timeout;
+      function resetTimeout() {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => controller.abort(), 30000);
+      }
+      resetTimeout();
+      try {
+        const response = await fetch(video.dataset.fallback, { signal: controller.signal });
+        if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("video/mp4") || !response.body) {
+          throw new Error("Walkthrough MP4 unavailable");
+        }
+        const total = Number(response.headers.get("content-length"));
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          resetTimeout();
+          chunks.push(value);
+          received += value.byteLength;
+          if (total > 0) {
+            const progress = "Loading video… " + Math.min(100, Math.floor(100 * received / total)) + "%";
+            if (message.textContent !== progress) message.textContent = progress;
+          }
+        }
+        if (!received) throw new Error("Empty walkthrough MP4");
+        return new Blob(chunks, { type: "video/mp4" });
+      } finally {
+        clearTimeout(timeout);
+        message.textContent = loadingText;
+      }
+    }
+
     async function mediaFailed() {
       if (loadingFile) return;
       if (!video.dataset.fallback || fileUrl) {
@@ -519,11 +563,7 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       syncPlayback();
       const position = video.currentTime;
       try {
-        const response = await fetch(video.dataset.fallback, { signal: AbortSignal.timeout(30000) });
-        if (response.status !== 200 || !response.headers.get("content-type")?.startsWith("video/mp4")) {
-          throw new Error("Walkthrough MP4 unavailable");
-        }
-        fileUrl = URL.createObjectURL(await response.blob());
+        fileUrl = URL.createObjectURL(await downloadRecoveryFile());
         video.src = fileUrl;
         if (position > 0) video.currentTime = position;
       } catch {
@@ -704,10 +744,11 @@ export function renderWalkthroughEmbed({
         <video id="walkthrough-video" aria-label="${escapeHtml(title)}" controls muted playsinline preload="metadata" ${delivery} poster="${escapeHtml(poster)}" src="${escapeHtml(videoUrl)}" width="${width}" height="${height}">
           <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captions)}" default>
         </video>
-        <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"><span>Loading video…</span></button>
+        <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"></button>
       </div>
       <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true">
         <span></span>
+        <div class="tv-walkthrough-loading">Loading video…</div>
         <div class="tv-walkthrough-error" hidden>Video unavailable. <a href="${escapeHtml(videoUrl)}">Open the MP4 directly</a></div>
       </div>
     </div>
