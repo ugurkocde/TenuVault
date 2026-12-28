@@ -1,7 +1,7 @@
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { McpBackupReader } from "../../../../main/mcp/backup-reader"
 import { McpRequestError } from "../../../../main/mcp/route-adapter"
-import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
+import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
@@ -9,10 +9,11 @@ import { browseLargeFolder, largeContents } from "../../../../main/backup/large-
 import { largeIndexes } from "../../../../shared/large-backup"
 import { readJsonCapped } from "../../../../shared/capped-body"
 import { BlobListError, decodeXml, listBlobPages } from "~/lib/storage/list"
-import { INTUNE_TYPES, restoreCapability, typeForFolder } from "../../../../shared/intune/registry"
+import { INTUNE_TYPES, restoreCapability, typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { writeBlocker } from "../../../../shared/intune/restore-plan"
 import { isBackupName } from "../../../../shared/intune/backup-names"
 import { type NextRequest, NextResponse } from "next/server"
+import { redactSnapshot, validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
 
 interface PolicyFile {
@@ -101,6 +102,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(await inventory.details(body.folder, body.offset, body.limit))
     }
     if (!owner.ok) return NextResponse.json({ error: owner.error }, { status: owner.status })
+    const { itemPath } = body
+    if (itemPath !== undefined) {
+      if (!validPolicyPath(itemPath, backupId)) return NextResponse.json({ error: "Select items from the chosen backup" }, { status: 400 })
+      const response = await readBackupBlob(itemPath)
+      const json = response.ok ? await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES) : null
+      if (json?.kind !== "json" || !json.value || typeof json.value !== "object" || Array.isArray(json.value)) {
+        return NextResponse.json({ error: "The backup file could not be read." }, { status: 502 })
+      }
+      const snapshot = json.value as Item
+      redactSnapshot(typeForFolder(itemPath.split("/")[1]!)?.folder ?? "", snapshot)
+      return NextResponse.json({ snapshot })
+    }
     if (owner.metadata?.LargeItems) {
       const read = async (name: string) => {
         const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(`${backupId}/${name}`)}`, { headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${accessToken}` } })

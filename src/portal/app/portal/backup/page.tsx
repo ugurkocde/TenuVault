@@ -7,6 +7,7 @@ import { LEGACY_COMPARISON_NOTICE } from "../../../../shared/intune/backup-read-
 
 import { BackupCoverage, BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { COVERAGE_ISSUE_TEXT, groupBackupCoverage } from "../../../../shared/services/backup-coverage"
+import { SavedItemsDialog } from "~/components/backup/saved-items-dialog"
 import { InventoryDialog } from "~/components/backup/large-inventory"
 import { ServiceBackupNotice } from "../../../../renderer/components/ServiceBackupNotice"
 
@@ -579,7 +580,7 @@ export default function BackupRestorePage() {
                           </div>
                         </div>
                         <span className="mt-3 inline-block text-sm font-medium text-blue-800 underline underline-offset-4">
-                          {kind === "running" || backup.status === "unavailable" || !backup.totalPolicies ? ui("backup.viewDetails") : ui("backup.viewDetailsAndRestore")}
+                          {ui("backup.viewDetails")}
                         </span>
                       </button>
                     </div>
@@ -767,7 +768,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
     return typeForFolder(folder)?.optionalAvailabilityReason && (cause === "license" || cause === "permission") && backup.notReadReasons?.[folder]
   }
   const optionalNotices = [...new Set(selected.filter(folder => service === "all" || matchesBackupService(folder, service)).flatMap(folder => optionalRefusal(folder) || []))]
-  const coverage = groupBackupCoverage(selected.filter(folder => !(backup.notReadCauses?.[folder] === "license" && optionalRefusal(folder))), folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
+  const coverage = groupBackupCoverage([...included].filter(folder => !excluded.has(folder)), folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
   const leftOut = (folder: string) => excluded.has(folder) || Boolean(backup.scope && !included.has(folder))
   const statusFor = (folder: string, count: number) => {
     // What only a signed-in admin can read is left out with its reason; no permission changes that.
@@ -794,9 +795,12 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
     }),
   }))
   // Directory objects are saved in their own index instead of the manifest, and only a complete index can be listed.
-  const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && !unavailable
+  const canBrowseInventory = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && !unavailable
     && Boolean(backup.largeInventory || backup.companionId) && !unread.has(type.folder) && !leftOut(type.folder)
+  const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large"
+    ? canBrowseInventory(type) : type.count > 0 && !unavailable && kind !== "running"
   const browsable = groups.flatMap(group => group.areas.flatMap(area => area.rows.filter(canBrowse)))
+  const savedType = browsable.find(type => type.folder === browsing && type.volume !== "large")
   const failed = new Set(backup.failedTypes ?? [])
   const skipped = new Set(backup.skippedTypes ?? [])
   const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
@@ -920,10 +924,13 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
         <BackupCoverage coverage={coverage.filter(row => service === "all" || service === row.service)} emptyLabel={ui("backup.notIncluded")} countsOnly />
       </div>}
 
-      <InventoryDialog credentials={credentials} backupId={backup.companionId ?? backup.id} timestamp={backup.timestamp} types={browsable} folder={browsing} onFolderChange={setBrowsing} onClose={() => setBrowsing(null)} />
+      {savedType && <SavedItemsDialog key={`${credentials.tenantId}/${storageAccountName}/${backup.id}/${savedType.folder}`}
+        credentials={credentials} backupId={backup.id} timestamp={backup.timestamp} type={savedType} onClose={() => setBrowsing(null)} />}
+      <InventoryDialog credentials={credentials} backupId={backup.companionId ?? backup.id} timestamp={backup.timestamp} types={browsable.filter(canBrowseInventory)} folder={browsing} onFolderChange={setBrowsing} onClose={() => setBrowsing(null)} />
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
         <div>
           <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.contents")}</h3>
+          {browsable.length > 0 && <p className="mb-3 text-sm text-gray-500">{ui("backup.browseHint")}</p>}
           <div className="space-y-4">
             {auditTenant && backup.auditArchive && <AuditArchiveDetails key={`${auditTenant.credentials.tenantId}/${backup.id}`} backup={backup} tenant={auditTenant} />}
             {auditTenant && backup.auditArchive && backup.auditArchivePartial && (
@@ -937,7 +944,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
                 {group.areas
                   .filter((entry) => !entry.excluded)
                   .map((entry) => (
-                    <details key={entry.area} open={entry.rows.some(canBrowse) || undefined} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
+                    <details key={entry.area} open={entry.rows.some(canBrowseInventory) || undefined} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
                       <summary className="flex cursor-pointer list-none items-center justify-between">
                         <span className="text-gray-700">{uiKnown(entry.area)}</span>
                         {entry.count > 0 && <span className="font-medium text-gray-900">{entry.count.toLocaleString(uiLocale())}</span>}
