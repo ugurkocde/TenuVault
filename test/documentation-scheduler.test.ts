@@ -310,6 +310,33 @@ describe("scheduled documentation", () => {
     expect(await readdir(folder)).toHaveLength(3)
   })
 
+  it("keeps the newest capture when an older report succeeds on retry", async () => {
+    const { scheduler, enable, backups, read, restart } = setup()
+    await enable({ keep: 1 })
+    backups.push(sunday, monday)
+    read.mockRejectedValueOnce(new Error("Unavailable"))
+    await scheduler.reconcile(tenant)
+    const newest = await readdir(folder)
+    expect(newest).toEqual([expect.stringContaining("20260202T120000Z")])
+    await restart().reconcile(tenant)
+    expect(read.mock.calls.map(call => call[1])).toEqual([sunday.id, monday.id, sunday.id])
+    expect(scheduler.status(tenant).last?.outcome).toBe("saved")
+    expect(await readdir(folder)).toEqual(newest)
+  })
+
+  it("prunes a saved ledger by capture date after a late backup and a lower retention limit", async () => {
+    const { scheduler, enable, backups, restart } = setup()
+    await enable()
+    backups.push(monday)
+    await scheduler.reconcile(tenant)
+    backups.push(sunday)
+    await scheduler.reconcile(tenant)
+    expect(await readdir(folder)).toHaveLength(2)
+    await scheduler.configure(tenant, { ...rule, keep: 1 })
+    await restart().reconcile(tenant)
+    expect(await readdir(folder)).toEqual([expect.stringContaining("20260202T120000Z")])
+  })
+
   it("persists new saves behind a blocked deletion and resumes after the old file disappears", async () => {
     const { scheduler, enable, backups, values, restart, read } = setup()
     await enable({ keep: 1 })

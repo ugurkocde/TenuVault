@@ -165,7 +165,11 @@ export class DocumentationScheduler {
       // safely replay a deletion if the file disappeared before the next write.
       delete state.pruneFailed
       const prune = async () => {
-        while (!state.pruneFailed && state.rule.keep && state.files.length > state.rule.keep) {
+        if (state.pruneFailed || !state.rule.keep || state.files.length <= state.rule.keep) return
+        // Retries and late arrivals can publish out of order. The fixed-width UTC
+        // capture stamp follows the common tenant prefix, including in older ledgers.
+        state.files.sort((a, b) => a.name.localeCompare(b.name))
+        while (state.files.length > state.rule.keep) {
           const entry = state.files[0]!
           try {
             await validate()
