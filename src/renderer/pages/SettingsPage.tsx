@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { LanguageSetting } from "../components/LanguageSetting"
 import { type UiKey, UiText, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { SharedAdministration } from "../components/SharedAdministration"
@@ -53,6 +54,7 @@ function RestoreWrites({ active }: { active: boolean }) {
   const tenants = useTenants().filter(tenant => tenant.credentials?.tenantId)
   const [selected, setSelected] = useState("")
   const tenantId = tenants.some(tenant => tenant.credentials?.tenantId === selected) ? selected : tenants[0]?.credentials?.tenantId
+  const denied = useTenantAccess(tenantId).reason("restore", ["intune", "entra"])
   if (!tenantId) {
     return (
       <Card>
@@ -68,8 +70,10 @@ function RestoreWrites({ active }: { active: boolean }) {
           {tenants.map(tenant => <option key={tenant.id} value={tenant.credentials!.tenantId}>{tenant.name}</option>)}
         </select>
       </label>
+      {denied ? <p role="status">{denied}</p> : <>
       <IdentityRestoreSafety key={`identity-${tenantId}`} tenantId={tenantId} />
       <TenantRestoreWrites key={tenantId} tenantId={tenantId} active={active} />
+      </>}
     </div>
   )
 }
@@ -262,6 +266,7 @@ function BackupsOnDevice() {
   const { hash } = useLocation()
   const tenants = useTenants()
   // A shared folder can hold tenants another device backs up with its own key; only this device's tenants matter.
+  const { reason } = useTenantAccess(tenants.flatMap(t => t.credentials?.tenantId ?? []))
   const inventory = useLocalInventoryProblems(settings, localTenantIds(tenants))
 
   useEffect(() => {
@@ -302,10 +307,10 @@ function BackupsOnDevice() {
           <p className="text-xs font-medium text-gray-500">{ui("settings.folder")}</p>
           <p className="break-all rounded-2xl bg-gray-50 px-4 py-3 font-mono text-xs text-gray-700">{settings?.localFolder ?? "..."}</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void run(async () => setSettings(await bridge.backups.chooseFolder()))}>
+            <Button variant="outline" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit")} onClick={() => void run(async () => setSettings(await bridge.backups.chooseFolder()))}>
               <FolderOpen className="mr-2 h-4 w-4" /> {ui("settings.changeFolder")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void run(() => bridge.backups.openFolder())}>
+            <Button variant="ghost" size="sm" title={reason("raw.export")} disabled={!!reason("raw.export")} onClick={() => void run(() => bridge.backups.openFolder())}>
               {ui("settings.openFolder")}
             </Button>
           </div>
@@ -345,7 +350,7 @@ function BackupsOnDevice() {
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
-              id="save-recovery-key"
+              id="save-recovery-key" title={reason("recovery.key")} disabled={!!reason("recovery.key")}
               variant="outline"
               size="sm"
               onClick={() =>
@@ -360,7 +365,7 @@ function BackupsOnDevice() {
             >
               <Save className="mr-2 h-4 w-4" /> {ui("settings.saveRecoveryKey")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setImporting((v) => !v)}>
+            <Button variant="ghost" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit")} onClick={() => setImporting((v) => !v)}>
               <Upload className="mr-2 h-4 w-4" /> {ui("settings.importARecoveryKey")}
             </Button>
           </div>

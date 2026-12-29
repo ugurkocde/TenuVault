@@ -13,7 +13,7 @@ if (process.platform === "win32") {
   const buildInfo = join(dir, "BuildInfo.cs")
   writeFileSync(buildInfo, `static class BuildInfo { public const string Handshake = ${JSON.stringify(managedHandshake(version))}; }`)
   try {
-    execFileSync(compiler, ["/nologo", "/target:exe", "/platform:anycpu", "/optimize+", "/r:System.Management.dll", "/r:System.ServiceProcess.dll", "/r:System.Security.dll", "/out:" + join(dir, "TenuVault.Service.exe"), join(source, "Service.cs"), buildInfo], { stdio: "inherit" })
+    execFileSync(compiler, ["/nologo", "/target:exe", "/platform:anycpu", "/optimize+", "/r:System.Web.Extensions.dll", "/r:System.Management.dll", "/r:System.ServiceProcess.dll", "/r:System.Security.dll", "/out:" + join(dir, "TenuVault.Service.exe"), join(source, "Service.cs"), buildInfo], { stdio: "inherit" })
   } finally { rmSync(buildInfo, { force: true }) }
 }
 cpSync(join(source, "Install-TenuVaultService.ps1"), join(dir, "Install-TenuVaultService.ps1"))

@@ -64,6 +64,7 @@ const MAX_ITEMS = 5000
 const MAX_SKIPPED = 50
 
 export interface SettingsTransferDeps {
+  authorizeImport?: (tenant: string, item: string) => Promise<void>
   activeProfiles?: () => string | null
   store: KeyValueStore
   preferences: {
@@ -349,6 +350,11 @@ export class SettingsTransfer {
     if (Array.isArray(itemIds) && itemIds.length <= MAX_ITEMS) {
       const selected = new Set(itemIds)
       for (const tenant of session.file.tenants) {
+        for (const item of selected) {
+          if (typeof item === "string" && item.startsWith(tenant.tenantId + ":") && session.reviewed.has(item)) {
+            await this.deps.authorizeImport?.(tenant.tenantId, item.slice(tenant.tenantId.length + 1))
+          }
+        }
         const id = `${tenant.tenantId}:schedule`
         if (!selected.has(id) || !session.reviewed.has(id) || !fileSchedule(tenant.schedule, tenant.tenantId)?.enabled) continue
         const reason = await this.scheduleBlock(tenant.tenantId)

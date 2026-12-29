@@ -10,6 +10,8 @@ import type { PendingCommit, SharedPolicies } from "./policy"
 import { BlobWriter } from "../backup/blob-writer"
 
 interface Runner {
+  claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>
+  copyFailed?: () => void
   audit?: Pick<BackupEngineDeps, "onStarted" | "onFinished">
   archiveIntuneAudit?: BackupEngineDeps["archiveIntuneAudit"]
   policies: SharedPolicies
@@ -90,7 +92,7 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
 /** One host tick. An idle primary still drains the encrypted outbox after restart. */
 export async function runManagedTick(host: Runner, tenant: string, now: Date): Promise<TickResult> {
   const { policies, queue } = host
-  const claim = policies.claim(tenant, now)
+  const claim = host.claim ?? policies.claim(tenant, now)
   let reconciled: TickResult["reconciled"]
   let job: BackupJob | undefined
   let staging: TickResult["staging"] = "disabled"
@@ -151,7 +153,9 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
 
   const result = { job, staging, reconciled }
   if (host.background) {
-    host.background(async () => { await drain(host, tenant, now, result) })
+    host.background(async () => {
+      if ((await drain(host, tenant, now, result)).delivery === "failed") host.copyFailed?.()
+    })
     return { ...result, delivery: "idle" }
   }
   return drain(host, tenant, now, result)

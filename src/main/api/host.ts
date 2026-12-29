@@ -21,7 +21,7 @@ export type RouteModule = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DEL
 export interface ApiHostOptions {
   routes: Record<string, RouteModule>
   /** Returns a Response to short-circuit the request (for example when the license is not active). */
-  guard?: (request: Request) => Response | null | Promise<Response | null>
+  guard?: (request: Request, metadata: ExecutionMetadata) => Response | null | Promise<Response | null>
   /** Called after every handled request, for example to write audit log entries. */
   onHandled?: (request: Request, requestBody: string, response: Response, metadata?: ExecutionMetadata) => void
   /** Streams large downloads to a native save destination before IPC can buffer them. */
@@ -113,7 +113,7 @@ export class ApiHost {
       }
     }
     try {
-      const blocked = await this.options.guard?.(request)
+      const blocked = await this.options.guard?.(request, metadata)
       if (blocked) {
         auditOutcome(blocked)
         return blocked
@@ -123,7 +123,7 @@ export class ApiHost {
       // Internal callers can withdraw approval while the asynchronous request guards run.
       recheck?.()
       // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
-      try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
+      this.options.beforeRoute?.(request, body, metadata)
       // The archive stream keeps reading storage during the native save. Hold the route's tenant
       // context and local folder guard until the save settles.
       const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))

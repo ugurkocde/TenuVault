@@ -9,7 +9,7 @@ import type { Drift, DriftBackupRef } from "../../shared/intune/drift"
 import { matchAuditEvents, publicAuditNote } from "../../shared/reports/change-report"
 import { readAudit } from "../features/reports"
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
-import { redactMcpPayload, REDACTED } from "./redactor"
+import { containsRedaction, redactMcpPayload, REDACTED } from "./redactor"
 import { type BackupItem, type McpBackupReader } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
 
@@ -20,7 +20,7 @@ type FieldChange = { field: string; oldValue: unknown; newValue: unknown }
 export function liveFields(before: Item, after: Item, maxBytes = 16 * 1024) {
   const changes: FieldChange[] = []
   function visit(oldValue: Json | undefined, newValue: Json | undefined, field: string) {
-    if (oldValue === newValue || changes.length > 50) return
+    if (oldValue === newValue || oldValue === REDACTED || newValue === REDACTED || changes.length > 50) return
     if (Array.isArray(oldValue) && Array.isArray(newValue)) {
       for (let i = 0; i < Math.max(oldValue.length, newValue.length); i++) {
         visit(oldValue[i], newValue[i], `${field}[${i}]`)
@@ -34,7 +34,7 @@ export function liveFields(before: Item, after: Item, maxBytes = 16 * 1024) {
     } else changes.push({ field, oldValue, newValue })
   }
   visit(comparableSnapshot(redactMcpPayload(withoutTokenSync(before)) as Json), comparableSnapshot(redactMcpPayload(withoutTokenSync(after)) as Json), "")
-  if (!changes.length && !sameSnapshot(before, after)) changes.push({ field: "Redacted settings", oldValue: REDACTED, newValue: REDACTED })
+  if (!changes.length && !containsRedaction(before) && !containsRedaction(after) && !sameSnapshot(before, after)) changes.push({ field: "Redacted settings", oldValue: REDACTED, newValue: REDACTED })
   return limitFields(changes, maxBytes)
 }
 
@@ -131,6 +131,14 @@ export async function diffBackupPage(
   let fieldBytes = 0
 
   const add = async (before: McpBackupReader, change: ItemChange["change"] | "unchanged", folder: string, itemId: string, displayName: string) => {
+    const hidden = [before, after].some(reader => Array.isArray(reader.metadata.RedactedFolders) && reader.metadata.RedactedFolders.includes(folder))
+    if (hidden && change === "modified") {
+      warnings.add("Redacted values were not compared.")
+      const [old, next] = await Promise.all([before.find({ folder, itemId }), after.find({ folder, itemId })])
+      if (!old || !next) return
+      const [left, right] = await Promise.all([before.snapshot(old), after.snapshot(next)])
+      if (!liveFields(...withoutUnreadAssignments(typeForFolder(folder), left, right)).fields.length) return
+    }
     summary[change]++
     if (change === "unchanged" || (options.changeType && options.changeType !== "all" && change !== options.changeType)) return
     if (matches++ < options.offset || changes.length === options.limit) return

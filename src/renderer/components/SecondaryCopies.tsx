@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { CloudUpload } from "lucide-react"
@@ -13,6 +14,7 @@ const labels = { bucket: uiSource("settings.bucket"), region: uiSource("common.r
 
 function TenantCopies({ id, active }: { id: string; active: boolean }) {
   const ui = useUiText()
+  const { reason } = useTenantAccess(id)
   const [state, setState] = useState<CopyStatus>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -53,20 +55,20 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
       {state.lastObject && <p>{ui("settings.saveTheRecoveryIndexBefore")}</p>}
       {state.problem && <p role="alert">{uiKnown(state.problem)}</p>}
       <div className="flex flex-wrap gap-2">
-        {state.lastObject && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "index" })}>{ui("settings.saveRecoveryIndex")}</Button>}
-        <Button size="sm" variant="outline" disabled={busy || !unfinished} onClick={() => void run({ action: "retry" })}>{ui("settings.retryNow")}</Button>
-        <Button size="sm" variant="outline" disabled={busy || !!unfinished} onClick={() => setEdit(!edit)}>{edit ? ui("common.cancel") : ui("settings.changeDestination")}</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: unfinished ? "abandon" : "disable" })}>{unfinished ? ui("settings.discardPendingAndStop") : ui("settings.stopCopies")}</Button>
+        {state.lastObject && <Button size="sm" variant="outline" title={reason("raw.export")} disabled={!!reason("raw.export") || busy} onClick={() => void run({ action: "index" })}>{ui("settings.saveRecoveryIndex")}</Button>}
+        <Button size="sm" variant="outline" title={reason("config.edit")} disabled={!!reason("config.edit") || busy || !unfinished} onClick={() => void run({ action: "retry" })}>{ui("settings.retryNow")}</Button>
+        <Button size="sm" variant="outline" title={reason("config.edit")} disabled={!!reason("config.edit") || busy || !!unfinished} onClick={() => setEdit(!edit)}>{edit ? ui("common.cancel") : ui("settings.changeDestination")}</Button>
+        <Button size="sm" variant="ghost" title={reason("config.edit")} disabled={!!reason("config.edit") || busy} onClick={() => void run({ action: unfinished ? "abandon" : "disable" })}>{unfinished ? ui("settings.discardPendingAndStop") : ui("settings.stopCopies")}</Button>
       </div>
     </div>}
     {(!location || edit) && <>
       <p>{ui("settings.saveYourRecoveryKeyFirst")}</p>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={busy} size="sm" variant="outline" onClick={() => void run({ action: "folder" })}>{ui("settings.chooseFolderOrNetworkShare")}</Button>
-        <Button disabled={busy} size="sm" variant="outline" aria-expanded={showS3} onClick={() => { setShowS3(!showS3 || readOnly); setReadOnly(false) }}>{ui("settings.amazonS3")}</Button>
+        <Button title={reason("config.edit")} disabled={!!reason("config.edit") || busy} size="sm" variant="outline" onClick={() => void run({ action: "folder" })}>{ui("settings.chooseFolderOrNetworkShare")}</Button>
+        <Button title={reason("config.edit")} disabled={!!reason("config.edit") || busy} size="sm" variant="outline" aria-expanded={showS3} onClick={() => { setShowS3(!showS3 || readOnly); setReadOnly(false) }}>{ui("settings.amazonS3")}</Button>
       </div>
     </>}
-    <Button size="sm" variant="outline" disabled={busy} onClick={() => { setShowS3(true); setReadOnly(true) }}>{ui("settings.recoverFromAmazonS3")}</Button>
+    <Button size="sm" variant="outline" title={reason("raw.export")} disabled={!!reason("raw.export") || busy} onClick={() => { setShowS3(true); setReadOnly(true) }}>{ui("settings.recoverFromAmazonS3")}</Button>
       {showS3 && (readOnly || !location || edit) && <form className="grid gap-3 md:grid-cols-2" onSubmit={event => { event.preventDefault(); void run(readOnly ? { action: "recover", name: object, backup: "", source: s3 } : { action: "s3", location: s3 }) }}>
         <p className="md:col-span-2">{ui("settings.usesTheAwsSdkCredentials")}{" "}{readOnly ? ui("settings.useTheDestinationAndTvc") : ui("settings.grantReadAndWriteAccess")}{" "}{ui("settings.neverEnterAccessKeysHere")}</p>
         {(Object.keys(labels) as Array<keyof typeof labels>).filter(key => !readOnly || key !== "kmsKey").map(key => <label key={key} className="space-y-1">
@@ -74,18 +76,18 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
           <input className={field} required={key !== "kmsKey"} value={s3[key]} onChange={event => setS3({ ...s3, [key]: event.target.value.trim() })} />
         </label>)}
         {readOnly && <label>{ui("settings.recoveryFile")}<input required className={field} value={object} placeholder={ui("settings.fileNameEndingInTvc")} onChange={e => setObject(e.target.value.trim())} /></label>}
-        <Button type="submit" className="self-end" disabled={busy}>{readOnly ? ui("settings.reviewAndImportFromS3") : ui("settings.reviewS3Destination")}</Button>
+        <Button type="submit" className="self-end" disabled={!!reason(readOnly ? "raw.export" : "config.edit") || busy}>{readOnly ? ui("settings.reviewAndImportFromS3") : ui("settings.reviewS3Destination")}</Button>
         <Button type="button" variant="ghost" onClick={() => setShowS3(false)}>{ui("common.cancel")}</Button>
       </form>}
     <p>{ui("settings.toRecoverFromDiskImport")}</p>
-    <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "file" })}>{ui("settings.openEncryptedCopy")}</Button>
+    <Button size="sm" variant="outline" title={reason("raw.export")} disabled={!!reason("raw.export") || busy} onClick={() => void run({ action: "file" })}>{ui("settings.openEncryptedCopy")}</Button>
     {location && <details>
       <summary className="cursor-pointer font-medium">{ui("settings.recoverACopy")}</summary>
       <div className="mt-3 space-y-3">
         <p>{ui("settings.importTheOriginalRecoveryKey")}</p>
         {!object && state.capturedAt && <p className="font-medium">{ui("settings.selectedBackupCapturedCapturedAt", { capturedAt: new Date(state.capturedAt).toLocaleString(uiLocale()) })}</p>}
         <label>{ui("settings.recoveryFile")}<input className={field} value={object} placeholder={state.lastObject || ui("settings.fileNameEndingInTvc")} onChange={e => setObject(e.target.value.trim())} /></label>
-        <Button variant="outline" disabled={busy || !(object || state.lastObject)} onClick={() => void run({ action: "recover", name: object || state.lastObject!, backup: object ? "" : state.lastBackup! })}>{ui("settings.reviewAndImportLocally")}</Button>
+        <Button variant="outline" title={reason("raw.export")} disabled={!!reason("raw.export") || busy || !(object || state.lastObject)} onClick={() => void run({ action: "recover", name: object || state.lastObject!, backup: object ? "" : state.lastBackup! })}>{ui("settings.reviewAndImportLocally")}</Button>
       </div>
     </details>}
   </div>

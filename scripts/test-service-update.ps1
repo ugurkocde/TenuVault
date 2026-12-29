@@ -185,3 +185,39 @@ try {
     Test-Update $first $first 'updated'
     Write-Output 'PASS publisher continuity, SemVer ordering, staged version checks, rollback, update status and manual downgrade'
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+
+$line = '"C:\Program Files\TenuVault.Service.exe" service ' + $id + ' S-1-5-21-10-20-30-1027'
+foreach ($suffix in @('',' roles')) {
+    $registration = Get-AccessRegistration ($line + $suffix)
+    if ($registration.Base -cne $line -or $registration.Operator -ne 'S-1-5-21-10-20-30-1027' -or $registration.Roles -ne [bool]$suffix) {
+        throw 'Incorrect service mode'
+    }
+}
+foreach ($suffix in @(' extra',' roles extra',' roles roles')) {
+    $refused = $false
+    try { Get-AccessRegistration ($line + $suffix) } catch { $refused = $true }
+    if (!$refused) { throw 'Accepted an invalid service registration' }
+}
+[void][IO.Directory]::CreateDirectory($root)
+try {
+    $header = [byte[]]::new(64)
+    [Text.Encoding]::ASCII.GetBytes("SQLite format 3`0").CopyTo($header,0)
+    foreach ($schema in @(2,3)) {
+        $header[63] = $schema
+        [IO.File]::WriteAllBytes((Join-Path $root 'managed.sqlite'),$header)
+        Assert-DatabaseMode $root $true
+        $refused = $false
+        try { Assert-DatabaseMode $root $false } catch { $refused = $true }
+        if ($refused -ne ($schema -eq 3)) { throw 'Incorrect database downgrade check' }
+    }
+    if ($env:OS -eq 'Windows_NT') {
+        $deployment = Join-Path $root 'deployment.json'
+        [IO.File]::WriteAllText($deployment,'{"account":"storage"}')
+        Set-AccessDeployment $deployment 'S-1-5-32-544' $registration.Operator $false
+        $config = Get-Content -Raw $deployment | ConvertFrom-Json
+        if ($config.account -ne 'storage' -or !$config.access.operator -or $config.access.resetId) { throw 'Upgrade lost deployment options' }
+        Set-AccessDeployment $deployment 'S-1-5-32-544' '' $true
+        $config = Get-Content -Raw $deployment | ConvertFrom-Json
+        if (!$config.access.resetId -or $config.access.operator) { throw 'Reset did not replace bootstrap options' }
+    }
+} finally { Remove-Item -LiteralPath $root -Recurse -Force }

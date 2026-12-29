@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Nachweisarchiv",
       "pdfDocument": "PDF-Dokument",
       "saveTenantReport": "Mandantenbericht speichern",
-      "wordDocument": "Word-Dokument"
+      "wordDocument": "Word-Dokument",
+      "copyServiceHistoryIsUnavailable": "Das Kopieren des Dienstverlaufs ist im Rollenmodus nicht verfügbar. Öffnen Sie gemeinsame Sicherungen im Verlauf."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Zeitraum bis (UTC)",
       "withdrawRefused": "Zurückziehen verweigert",
       "writeOutcomeUnknownCheckBefore": "Ergebnis des Schreibvorgangs unbekannt: {{message1}}. Prüfen Sie {{2}}, bevor Sie es erneut versuchen.",
-      "yourAccountCannotReadBackups": "Ihr Konto kann keine Sicherungen im Speicherkonto {{1}} lesen. Bitten Sie einen Azure-Administrator um die Rolle \"Storage Blob Data Contributor\" für dieses Konto. Es kann einige Minuten dauern, bis neue Rollenzuweisungen wirksam werden."
+      "yourAccountCannotReadBackups": "Ihr Konto kann keine Sicherungen im Speicherkonto {{1}} lesen. Bitten Sie einen Azure-Administrator um die Rolle \"Storage Blob Data Contributor\" für dieses Konto. Es kann einige Minuten dauern, bis neue Rollenzuweisungen wirksam werden.",
+      "redactedValuesWereNotCompared": "Ausgeblendete Werte wurden nicht verglichen."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Dieser Typ wurde nicht vollständig gelesen."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Warten Sie, bis aktive Vorgänge abgeschlossen sind, und versuchen Sie es erneut.",
       "waitForTheCurrentTransfer": "Warten Sie auf die aktuelle Übertragung.",
       "windowsInstallationRequired": "Windows-Installation erforderlich",
-      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen"
+      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen",
+      "aBackupOperatorAssignmentIs": "Für jeden Bereich dieser Sicherung ist die Rolle Sicherungsoperator erforderlich.",
+      "cannotVerifyWindowsServiceAccess": "Zugriff auf den Windows-Dienst nicht überprüfbar. Prüfen Sie den Dienst und versuchen Sie es erneut.",
+      "checkSecondaryCopiesInThe": "Prüfen Sie die sekundären Kopien im Windows-Sicherungsdienst.",
+      "secondaryCopyFailed": "Sekundäre Kopie fehlgeschlagen",
+      "windowsServiceActivity": "Windows-Dienstaktivität"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Eine Wiederherstellung erfordert eine Genehmigung in der App.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows-Qualitätsupdates",
       "windowsScriptSettings": "Skripteinstellungen für Windows"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "Eine Sicherung läuft bereits.",
+      "accessChangedReloadBeforeSaving": "Zugriff geändert. Laden Sie vor dem Speichern neu.",
+      "accessDeniedByTheWindows": "Der Windows-Dienst hat den Zugriff verweigert.",
+      "checkTheNotificationAddressAnd": "Prüfen Sie Benachrichtigungsadresse und geheimen Header.",
+      "chooseAValidWindowsOr": "Wählen Sie einen gültigen Windows- oder Entra-Sicherheitsprinzipal.",
+      "duplicateAssignment": "Doppelte Zuweisung",
+      "invalidAssignment": "Ungültige Zuweisung",
+      "invalidAssignments": "Ungültige Zuweisungen",
+      "invalidEntraObjectId": "Ungültige Entra-Objekt-ID",
+      "invalidServiceRequest": "Ungültige Dienstanfrage.",
+      "keepAnAdministratorAssignmentFor": "Behalten Sie die Administratorrolle für Ihr Windows-Konto oder Ihre Gruppe bei.",
+      "theServiceCouldNotRead": "Der Dienst konnte den gemeinsamen Verlauf nicht lesen.",
+      "theServiceCouldNotVerify": "Der Dienst konnte diese Sicherungsdatei nicht überprüfen."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "Was sich in den letzten TenuVault-Versionen geändert hat.",
     "youreOnVersionVersion": "Sie verwenden Version {{version}}."
+  },
+  "roles": {
+    "viewer": "Betrachter",
+    "backupOperator": "Sicherungsoperator",
+    "restoreOperator": "Wiederherstellungsoperator",
+    "auditor": "Prüfer",
+    "administrator": "Administrator",
+    "viewerInfo": "Gespeicherte Einstellungen lesen und Sicherungen vergleichen.",
+    "backupOperatorInfo": "Sicherungen ausführen und planen.",
+    "restoreOperatorInfo": "Sicherungen lesen, Änderungen wiederherstellen und bereitstellen.",
+    "auditorInfo": "Aktivität und Überwachungsprotokoll lesen.",
+    "administratorInfo": "Einstellungen, Zugriff und Wiederherstellungsschlüssel verwalten. Sicherungsinhalte erfordern eine weitere Rolle.",
+    "required": "Erfordert {{role}} für die ausgewählten Bereiche.",
+    "access": "Zugriff",
+    "yourAccess": "Ihr Zugriff",
+    "activity": "Aktivität",
+    "configuration": "Konfiguration",
+    "raw": "Rohdateien und ungeschwärzte Werte exportieren",
+    "sensitive": "Sensible Berechtigungen",
+    "warning": "Exportierte Schlüssel und Dateien bleiben nach dem Entzug des Zugriffs nutzbar.",
+    "principal": "Windows-Name, SID oder Entra-Objekt-ID",
+    "resolve": "Konto prüfen",
+    "add": "Zuweisung hinzufügen",
+    "seen": "Zuletzt bei Anmeldung erkannt · {{time}}",
+    "unseen": "Noch nicht erkannt",
+    "hint": "Entra-SIDs funktionieren nur, wenn Windows sie bei der Anmeldung einbezieht. Lokale Gruppen oder Domänengruppen sind zuverlässiger. Gruppenänderungen gelten ab der nächsten Windows-Anmeldung.",
+    "stale": "Ein Kollege hat den Zugriff geändert. Laden Sie neu, um den Entwurf zu verwerfen und die Änderungen zu sehen.",
+    "expired": "Die Dienstlizenz ist abgelaufen. Rollen gelten weiterhin. Mit den passenden Rechten können Sie Aktivitäten prüfen und Zugriff entziehen.",
+    "operators": "Alle Operatoren haben Vollzugriff. Ein Hostadministrator kann Rollen aktivieren, um Sicherung, Wiederherstellung und Prüfung zu trennen.",
+    "run": "Jetzt ausführen",
+    "replace": "Alle Kanäle ersetzen",
+    "clear": "Alle Kanäle löschen",
+    "address": "Kanaladresse",
+    "header": "Headername",
+    "secret": "Geheimnis",
+    "sign": "Anfragen signieren",
+    "set": "Geheimnis festgelegt",
+    "unset": "Kein Geheimnis",
+    "hidden": "Ausgeblendet · Nicht verglichen",
+    "refused": "Abgelehnt",
+    "shared": "Gemeinsame Sicherung",
+    "removed": "Entfernt",
+    "enable": "Rollen aktivieren",
+    "reset": "Zugriff zurücksetzen",
+    "verified": "Überprüftes Windows-Konto",
+    "all": "Alle Rollen können den Dienststatus prüfen und Sicherungen auflisten.",
+    "accessUpdated": "Zugriff gespeichert.",
+    "channelsUpdated": "Benachrichtigungskanäle gespeichert."
   }
 }

@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
@@ -23,6 +24,7 @@ const tone = (status: Promotion["status"]) => (status === "blocked" ? "danger" :
 export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
   const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
+  const denied = useTenantAccess(tenantId).reason("restore", ["intune", "entra"])
   const sources = useTenants().filter((entry) => entry.credentials?.tenantId && entry.credentials.tenantId !== tenantId)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [sourceChanges, setSourceChanges] = useState<string[]>([])
@@ -40,7 +42,8 @@ export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
 
   return (
     <div className="space-y-6">
-      {allowed && (
+      {denied && <p role="status">{denied}</p>}
+      {allowed && !denied && (
         <section aria-label={ui("promotion.planAPromotion")} className={card}>
           <div>
             <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">{ui("promotion.promoteSettingsIntoTenantName", { tenantName: tenant.name })}</h3>

@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+using Microsoft.Win32;
 using System.IO.Pipes;
 using System.Diagnostics;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -19,6 +22,9 @@ sealed class ManagedBackup : ServiceBase {
     static readonly Encoding Utf8 = new UTF8Encoding(false, true);
     readonly string tenant;
     readonly SecurityIdentifier group;
+    readonly bool roles;
+    string lastAcl;
+    const int ResponseLimit = 1048576;
     Process worker;
     volatile bool stopping;
     NamedPipeServerStream listener;
@@ -70,7 +76,8 @@ sealed class ManagedBackup : ServiceBase {
         Environment.Exit(1);
     }
 
-    ManagedBackup(string id, string sid) {
+    ManagedBackup(string id, string sid, bool rolesEnabled) {
+        roles = rolesEnabled;
         tenant = id;
         ServiceName = Prefix + id;
         group = new SecurityIdentifier(sid);
@@ -225,11 +232,11 @@ sealed class ManagedBackup : ServiceBase {
         Phase("open protected key");
         var key = Key(folder);
         Phase("send key");
-        Write(workerPipe, "TVS1 " + key);
+        Write(workerPipe, "TVS1 " + (roles ? "roles " : "operators ") + key);
         Phase("wait for worker READY");
         ReadStartupFrame(workerResponses, 64, "TVS1 READY", Log);
         Phase("create listener");
-        listener = LocalPipe(ServiceName, user, group);
+        listener = LocalPipe(ServiceName, user, roles ? null : group, roles);
         // SCM must not report Running until a round trip through the real listener succeeds.
         // Use the service account itself. The installing administrator need not be an operator.
         var thread = new Thread(Serve) { IsBackground = true };
@@ -252,7 +259,7 @@ sealed class ManagedBackup : ServiceBase {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetNamedPipeClientProcessId(SafePipeHandle handle, out uint pid);
 
-    static NamedPipeServerStream LocalPipe(string name, SecurityIdentifier user, SecurityIdentifier operators = null) {
+    static NamedPipeServerStream LocalPipe(string name, SecurityIdentifier user, SecurityIdentifier operators = null, bool mutable = false) {
         var acl = new PipeSecurity();
         acl.SetAccessRuleProtection(true, false);
         acl.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
@@ -261,10 +268,47 @@ sealed class ManagedBackup : ServiceBase {
         try {
             var sa = new SecurityAttributes { length = Marshal.SizeOf(typeof(SecurityAttributes)), descriptor = pinned.AddrOfPinnedObject() };
             // Duplex, overlapped, first instance only. Reject remote clients at the pipe itself.
-            var handle = CreateNamedPipe(@"\\.\pipe\" + name, 0x40080003, 0x08, 1, 65536, 65536, 0, ref sa);
+            var handle = CreateNamedPipe(@"\\.\pipe\" + name, mutable ? 0x400C0003u : 0x40080003u, 0x08, 1, 65536, 65536, 0, ref sa);
             if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             return new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
         } finally { pinned.Free(); }
+    }
+
+    static bool Assignable(SecurityIdentifier sid) {
+        string value = sid.Value;
+        if (value == "S-1-5-32-544") return true;
+        if (Regex.IsMatch(value, @"^S-1-12-1-\d+-\d+-\d+-\d+$")) return value != "S-1-12-1-0-0-0-0";
+        var match = Regex.Match(value, @"^S-1-5-21-\d+-\d+-\d+-(\d+)$");
+        return match.Success && UInt32.Parse(match.Groups[1].Value) >= 1000;
+    }
+
+    void RefreshAccess() {
+        if (!roles) return;
+        string frame = Read(workerResponses, 16384, true);
+        if (!frame.StartsWith("ACL ", StringComparison.Ordinal)) throw new InvalidDataException();
+        if (lastAcl == frame) return;
+        var acl = new PipeSecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        foreach (var value in frame.Substring(4).Split(',')) {
+            var sid = new SecurityIdentifier(value);
+            if (!Assignable(sid)) throw new UnauthorizedAccessException();
+            acl.AddAccessRule(new PipeAccessRule(sid, PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        }
+        // WRITE_DAC on this handle keeps the first instance claimed throughout an edit.
+        listener.SetAccessControl(acl);
+        lastAcl = frame;
+    }
+
+    static string Caller() {
+        using (var identity = WindowsIdentity.GetCurrent(true)) {
+            if (identity == null || identity.User == null || identity.Groups == null) throw new UnauthorizedAccessException();
+            var sids = new List<string>();
+            sids.Add(identity.User.Value);
+            // WindowsIdentity.Groups filters TOKEN_GROUPS to enabled, non-deny-only, non-logon SIDs.
+            foreach (SecurityIdentifier sid in identity.Groups) sids.Add(sid.Value);
+            return String.Join(",", sids.ToArray());
+        }
     }
 
     void Serve() {
@@ -276,17 +320,19 @@ sealed class ManagedBackup : ServiceBase {
                 try {
                     pipe.WaitForConnection();
                     // The initial probe already has the service startup deadline.
-                    using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, ready ? 60000 : Timeout.Infinite, Timeout.Infinite)) {
-                        var request = Read(pipe, 65536);
+                    using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, ready ? 2500 : Timeout.Infinite, Timeout.Infinite)) {
+                        var request = Read(new BufferedStream(pipe), 65536, true);
+                        if (ready) timeout.Change(60000, Timeout.Infinite);
                         if (!ready) Phase("identify listener probe");
                         string actor = null;
-                        pipe.RunAsClient(delegate { actor = WindowsIdentity.GetCurrent(true).User.Value; });
+                        pipe.RunAsClient(delegate { actor = Caller(); });
                         if (String.IsNullOrEmpty(actor)) throw new UnauthorizedAccessException();
                         if (!ready) {
-                            if (actor != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
+                            if (actor.Split(',')[0] != self || request != BuildInfo.Handshake) throw new UnauthorizedAccessException();
                             Phase("worker version handshake");
                             Write(workerPipe, request);
                             var reply = ReadStartupFrame(workerResponses, 256, request, Log);
+                            RefreshAccess();
                             Phase("return listener probe");
                             ready = true;
                             Write(pipe, reply);
@@ -297,7 +343,8 @@ sealed class ManagedBackup : ServiceBase {
                         string response;
                         try {
                             Write(workerPipe, prefix + actor + " " + Convert.ToBase64String(Utf8.GetBytes(request)));
-                            response = Read(workerResponses, 262144, true);
+                            RefreshAccess();
+                            response = Read(workerResponses, ResponseLimit, true);
                             if (!response.StartsWith(prefix, StringComparison.Ordinal)) throw new InvalidDataException();
                         } catch {
                             // A partial frame must never be handed to the next caller.
@@ -339,15 +386,38 @@ sealed class ManagedBackup : ServiceBase {
         return new NamedPipeClientStream(".", name, PipeAccessRights.ReadWrite, PipeOptions.None, TokenImpersonationLevel.Identification, HandleInheritability.None);
     }
 
-    static int Client(string name) {
-        using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {
-            try { service.Get(); }
-            catch (ManagementException e) {
-                if (e.ErrorCode == ManagementStatus.NotFound) return 3;
-                throw;
+    [StructLayout(LayoutKind.Sequential)]
+    struct ServiceStatus {
+        public uint Type, State, Accepted, Exit, SpecificExit, Checkpoint, Hint, ProcessId, Flags;
+    }
+    [DllImport("advapi32.dll", SetLastError=true)]
+    static extern bool QueryServiceStatusEx(IntPtr service, int level, out ServiceStatus status, int size, out int needed);
+
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr OpenSCManager(string machine, string database, uint access);
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr OpenService(IntPtr manager, string name, uint access);
+    [DllImport("advapi32.dll")]
+    static extern bool CloseServiceHandle(IntPtr handle);
+
+    static int Client(string name, string request) {
+        var manager = OpenSCManager(null, null, 1);
+        if (manager == IntPtr.Zero) return 1;
+        try {
+            var handle = OpenService(manager, name, 4);
+            if (handle == IntPtr.Zero) {
+                int error = Marshal.GetLastWin32Error();
+                return error == 1060 ? 3 : error == 5 ? 4 : 1;
             }
-            if ((uint)service["ProcessId"] == 0) return 1;
-        }
+            try { return Exchange(name, request, handle); }
+            finally { CloseServiceHandle(handle); }
+        } finally { CloseServiceHandle(manager); }
+    }
+
+    static int Exchange(string name, string request, IntPtr handle) {
+        ServiceStatus status;
+        int needed, size = Marshal.SizeOf(typeof(ServiceStatus));
+        if (!QueryServiceStatusEx(handle, 0, out status, size, out needed) || status.ProcessId == 0) return 1;
         using (var pipe = OpenClient(name)) {
             try { pipe.Connect(5000); }
             catch (UnauthorizedAccessException) { return 4; }
@@ -357,11 +427,9 @@ sealed class ManagedBackup : ServiceBase {
             catch (System.TimeoutException) { return 1; }
             uint pid;
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return 2;
-            using (var service = new ManagementObject("Win32_Service.Name='" + name + "'")) {
-                if ((uint)service["ProcessId"] != pid) return 2;
-            }
-            Write(pipe, Read(Console.OpenStandardInput(), 65536));
-            Write(Console.OpenStandardOutput(), Read(pipe, 262144));
+            if (!QueryServiceStatusEx(handle, 0, out status, size, out needed) || status.ProcessId != pid) return 2;
+            Write(pipe, request);
+            Write(Console.OpenStandardOutput(), Read(new BufferedStream(pipe), ResponseLimit, true));
             return 0;
         }
     }
@@ -406,8 +474,46 @@ sealed class ManagedBackup : ServiceBase {
         }
     }
 
+    [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool LookupAccountSid(string system, byte[] sid, StringBuilder name, ref uint length,
+        StringBuilder domain, ref uint domainLength, out int use);
+
+    static int Resolve(string value) {
+        var sid = value.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase) ? new SecurityIdentifier(value) :
+            (SecurityIdentifier)new NTAccount(value).Translate(typeof(SecurityIdentifier));
+        if (!Assignable(sid)) return 4;
+        if (sid.Value.StartsWith("S-1-12-1-", StringComparison.Ordinal)) {
+            Write(Console.OpenStandardOutput(), new JavaScriptSerializer().Serialize(new { sid = sid.Value, kind = "entra" }));
+            return 0;
+        }
+        var bytes = new byte[sid.BinaryLength];
+        sid.GetBinaryForm(bytes, 0);
+        uint size = 1024, domainSize = 1024;
+        var name = new StringBuilder((int)size);
+        var domain = new StringBuilder((int)domainSize);
+        int use;
+        if (!LookupAccountSid(null, bytes, name, ref size, domain, ref domainSize, out use) ||
+            (use != 1 && use != 2 && use != 4 && use != 5)) return 4;
+        var result = new { sid = sid.Value, name = (domain.Length == 0 ? "" : domain.ToString() + "\\") + name.ToString(),
+            kind = use == 1 ? "user" : "group" };
+        Write(Console.OpenStandardOutput(), new JavaScriptSerializer().Serialize(result));
+        return 0;
+    }
+
+    static string Mode(string tenant) {
+        using (var service = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + Prefix + tenant)) {
+            if (service == null) return "none";
+            string image = service.GetValue("ImagePath") as string;
+            var match = Regex.Match(image ?? "", @"^""[^""]+"" service " + tenant + @" (S-1-[0-9-]+)( roles)?\z");
+            if (!match.Success || !Assignable(new SecurityIdentifier(match.Groups[1].Value))) throw new InvalidDataException();
+            return match.Groups[2].Success ? "roles" : "operators";
+        }
+    }
+
     static int Main(string[] args) {
         try {
+            if (args.Length < 2) return 2;
+            if (args[0] == "resolve" && args.Length == 2) return Resolve(args[1]);
             var tenant = Guid.ParseExact(args[1], "D").ToString("D");
             if (args[0] == "identity" && args.Length == 2) {
                 IdentityReference expected;
@@ -417,10 +523,26 @@ sealed class ManagedBackup : ServiceBase {
                 Write(Console.OpenStandardOutput(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), Prefix + tenant));
                 return 0;
             }
-            if (args[0] == "client") return Client(Prefix + tenant);
-            if (args[0] != "service" || args.Length != 3) return 2;
+            if (args[0] == "mode" && args.Length == 2) {
+                Write(Console.OpenStandardOutput(), Mode(tenant));
+                return 0;
+            }
+            if ((args[0] == "client" || args[0] == "session") && args.Length == 2) {
+                var input = new BufferedStream(Console.OpenStandardInput());
+                do {
+                    var request = Read(input, 65536);
+                    if (request.Length == 0) return 0;
+                    // Session is strictly sequential. Any failed exchange ends the process
+                    // without a response: unavailable=1, identity=2, absent=3, denied=4, busy=5.
+                    var code = Client(Prefix + tenant, request);
+                    if (code != 0) return code;
+                } while (args[0] == "session");
+                return 0;
+            }
+            if (args[0] != "service" || !(args.Length == 3 || (args.Length == 4 && args[3] == "roles"))) return 2;
+            if (!Assignable(new SecurityIdentifier(args[2]))) return 4;
             ContainWorkerTree();
-            ServiceBase.Run(new ManagedBackup(tenant, args[2]));
+            ServiceBase.Run(new ManagedBackup(tenant, args[2], args.Length == 4));
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e.GetType().Name); return 1; }
     }

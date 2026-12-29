@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Evidence archive",
       "pdfDocument": "PDF document",
       "saveTenantReport": "Save tenant report",
-      "wordDocument": "Word document"
+      "wordDocument": "Word document",
+      "copyServiceHistoryIsUnavailable": "Copy service history is unavailable in roles mode. Open shared backups in History."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Window to (UTC)",
       "withdrawRefused": "Withdraw refused",
       "writeOutcomeUnknownCheckBefore": "Write outcome unknown: {{message1}}. Check {{2}} before retrying.",
-      "yourAccountCannotReadBackups": "Your account cannot read backups in storage account {{1}}. Ask an Azure administrator for the \"Storage Blob Data Contributor\" role on it. New role assignments can take a few minutes to apply."
+      "yourAccountCannotReadBackups": "Your account cannot read backups in storage account {{1}}. Ask an Azure administrator for the \"Storage Blob Data Contributor\" role on it. New role assignments can take a few minutes to apply.",
+      "redactedValuesWereNotCompared": "Redacted values were not compared."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "This type was not read in full."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Wait for active work to finish and try again.",
       "waitForTheCurrentTransfer": "Wait for the current transfer.",
       "windowsInstallationRequired": "Windows installation required",
-      "workerInitializationFailed": "Worker initialization failed"
+      "workerInitializationFailed": "Worker initialization failed",
+      "aBackupOperatorAssignmentIs": "A Backup Operator assignment is required for every workload in this backup.",
+      "cannotVerifyWindowsServiceAccess": "Cannot verify Windows service access. Check the service and try again.",
+      "checkSecondaryCopiesInThe": "Check secondary copies in the Windows Backup Service.",
+      "secondaryCopyFailed": "Secondary copy failed",
+      "windowsServiceActivity": "Windows service activity"
     },
     "mcp": {
       "aRestoreRequiresInApp": "A restore requires in-app approval.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows quality updates",
       "windowsScriptSettings": "Windows script settings"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "A backup is already running.",
+      "accessChangedReloadBeforeSaving": "Access changed. Reload before saving.",
+      "accessDeniedByTheWindows": "Access denied by the Windows service.",
+      "checkTheNotificationAddressAnd": "Check the notification address and secret header.",
+      "chooseAValidWindowsOr": "Choose a valid Windows or Entra principal.",
+      "duplicateAssignment": "Duplicate assignment",
+      "invalidAssignment": "Invalid assignment",
+      "invalidAssignments": "Invalid assignments",
+      "invalidEntraObjectId": "Invalid Entra object ID",
+      "invalidServiceRequest": "Invalid service request.",
+      "keepAnAdministratorAssignmentFor": "Keep an Administrator assignment for your own Windows account or group.",
+      "theServiceCouldNotRead": "The service could not read shared history.",
+      "theServiceCouldNotVerify": "The service could not verify this backup file."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "What changed in recent TenuVault releases.",
     "youreOnVersionVersion": "You're on version {{version}}."
+  },
+  "roles": {
+    "viewer": "Viewer",
+    "backupOperator": "Backup Operator",
+    "restoreOperator": "Restore Operator",
+    "auditor": "Auditor",
+    "administrator": "Administrator",
+    "viewerInfo": "Read saved settings and compare backups.",
+    "backupOperatorInfo": "Run and schedule backups.",
+    "restoreOperatorInfo": "Read backups, restore and deploy changes.",
+    "auditorInfo": "Read activity and the audit log.",
+    "administratorInfo": "Manage settings, access and recovery keys. Backup content requires another role.",
+    "required": "Requires {{role}} for the selected workloads.",
+    "access": "Access",
+    "yourAccess": "Your access",
+    "activity": "Activity",
+    "configuration": "Configuration",
+    "raw": "Export raw files and unredacted values",
+    "sensitive": "Sensitive permissions",
+    "warning": "Exported keys and files remain usable after access is removed.",
+    "principal": "Windows name, SID or Entra object ID",
+    "resolve": "Check account",
+    "add": "Add assignment",
+    "seen": "Last seen at sign-in · {{time}}",
+    "unseen": "Not seen yet",
+    "hint": "Entra SIDs work only when Windows includes them at sign-in. Local or domain groups are more reliable. Group changes apply at the next Windows sign-in.",
+    "stale": "A colleague changed access. Reload to discard this draft and see their changes.",
+    "expired": "The service license has ended. Roles still apply. You can review activity and remove access if authorized.",
+    "operators": "All operators have full access. A host administrator can enable roles to separate backup, restore and audit duties.",
+    "run": "Run now",
+    "replace": "Replace all channels",
+    "clear": "Clear all channels",
+    "address": "Channel address",
+    "header": "Header name",
+    "secret": "Secret",
+    "sign": "Sign requests",
+    "set": "Secret set",
+    "unset": "No secret",
+    "hidden": "Hidden · Not compared",
+    "refused": "Refused",
+    "shared": "Shared backup",
+    "removed": "Removed",
+    "enable": "Enable roles",
+    "reset": "Reset access",
+    "verified": "Verified Windows account",
+    "all": "All roles can check service status and list backups.",
+    "accessUpdated": "Access saved.",
+    "channelsUpdated": "Notification channels saved."
   }
 }

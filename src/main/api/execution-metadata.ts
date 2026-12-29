@@ -4,6 +4,10 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  requiresOriginal?: boolean
+  sharedRead?: boolean
+  storageCredential?: { origin: string; tenant: string; get: () => Promise<Response> }
+  authorizeParticipants?: (ids: string[]) => Promise<void>
   trigger?: "mcp"
   mcpGraphGrant?: (token: string) => import("../../shared/services/modules").GrantedPermissions | undefined
   correlationId?: string

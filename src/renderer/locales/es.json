@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Archivo de evidencias",
       "pdfDocument": "Documento PDF",
       "saveTenantReport": "Guardar informe del inquilino",
-      "wordDocument": "Documento de Word"
+      "wordDocument": "Documento de Word",
+      "copyServiceHistoryIsUnavailable": "No se puede copiar el historial del servicio en modo de roles. Abra las copias compartidas en Historial."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Una asignación de dispositivos incluye este PC.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Período hasta (UTC)",
       "withdrawRefused": "Retirada denegada",
       "writeOutcomeUnknownCheckBefore": "Resultado de la escritura desconocido: {{message1}}. Compruebe {{2}} antes de reintentarlo.",
-      "yourAccountCannotReadBackups": "Su cuenta no puede leer las copias de seguridad de la cuenta de almacenamiento {{1}}. Pida a un administrador de Azure el rol \"Storage Blob Data Contributor\" en ella. Las nuevas asignaciones de roles pueden tardar unos minutos en aplicarse."
+      "yourAccountCannotReadBackups": "Su cuenta no puede leer las copias de seguridad de la cuenta de almacenamiento {{1}}. Pida a un administrador de Azure el rol \"Storage Blob Data Contributor\" en ella. Las nuevas asignaciones de roles pueden tardar unos minutos en aplicarse.",
+      "redactedValuesWereNotCompared": "No se compararon los valores ocultos."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Este tipo no se leyó por completo."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Espere a que finalice el trabajo activo e inténtelo de nuevo.",
       "waitForTheCurrentTransfer": "Espere a que finalice la transferencia actual.",
       "windowsInstallationRequired": "Se requiere la instalación de Windows",
-      "workerInitializationFailed": "Error al inicializar el proceso de trabajo"
+      "workerInitializationFailed": "Error al inicializar el proceso de trabajo",
+      "aBackupOperatorAssignmentIs": "Se requiere el rol Operador de copia de seguridad para cada carga de trabajo de esta copia.",
+      "cannotVerifyWindowsServiceAccess": "No se puede verificar el acceso al servicio de Windows. Compruebe el servicio e inténtelo de nuevo.",
+      "checkSecondaryCopiesInThe": "Compruebe las copias secundarias en el servicio de copia de seguridad de Windows.",
+      "secondaryCopyFailed": "Error en la copia secundaria",
+      "windowsServiceActivity": "Actividad del servicio de Windows"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Una restauración requiere aprobación en la aplicación.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Actualizaciones de calidad de Windows",
       "windowsScriptSettings": "Configuración de scripts de Windows"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "Ya hay una copia de seguridad en curso.",
+      "accessChangedReloadBeforeSaving": "El acceso ha cambiado. Vuelva a cargar antes de guardar.",
+      "accessDeniedByTheWindows": "El servicio de Windows denegó el acceso.",
+      "checkTheNotificationAddressAnd": "Compruebe la dirección de notificación y el encabezado secreto.",
+      "chooseAValidWindowsOr": "Elija una entidad de seguridad válida de Windows o Entra.",
+      "duplicateAssignment": "Asignación duplicada",
+      "invalidAssignment": "Asignación no válida",
+      "invalidAssignments": "Asignaciones no válidas",
+      "invalidEntraObjectId": "Id. de objeto de Entra no válido",
+      "invalidServiceRequest": "Solicitud de servicio no válida.",
+      "keepAnAdministratorAssignmentFor": "Conserve una asignación de administrador para su cuenta o grupo de Windows.",
+      "theServiceCouldNotRead": "El servicio no pudo leer el historial compartido.",
+      "theServiceCouldNotVerify": "El servicio no pudo verificar este archivo de copia de seguridad."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Versión {{version}}",
     "whatChangedInRecentTenuvault": "Qué ha cambiado en las versiones recientes de TenuVault.",
     "youreOnVersionVersion": "Tiene la versión {{version}}."
+  },
+  "roles": {
+    "viewer": "Lector",
+    "backupOperator": "Operador de copia de seguridad",
+    "restoreOperator": "Operador de restauración",
+    "auditor": "Auditor",
+    "administrator": "Administrador",
+    "viewerInfo": "Leer la configuración guardada y comparar copias.",
+    "backupOperatorInfo": "Ejecutar y programar copias.",
+    "restoreOperatorInfo": "Leer copias, restaurar e implementar cambios.",
+    "auditorInfo": "Leer la actividad y el registro de auditoría.",
+    "administratorInfo": "Administrar configuración, acceso y claves de recuperación. El contenido requiere otro rol.",
+    "required": "Se requiere {{role}} para las cargas seleccionadas.",
+    "access": "Acceso",
+    "yourAccess": "Su acceso",
+    "activity": "Actividad",
+    "configuration": "Configuración",
+    "raw": "Exportar archivos sin procesar y valores sin ocultar",
+    "sensitive": "Permisos confidenciales",
+    "warning": "Las claves y los archivos exportados se pueden usar incluso después de retirar el acceso.",
+    "principal": "Nombre de Windows, SID o id. de objeto de Entra",
+    "resolve": "Comprobar cuenta",
+    "add": "Agregar asignación",
+    "seen": "Última detección al iniciar sesión · {{time}}",
+    "unseen": "Aún sin detectar",
+    "hint": "Windows debe incluir los SID de Entra al iniciar sesión. Los grupos locales o de dominio son más fiables. Los cambios de grupo se aplican en el siguiente inicio de sesión de Windows.",
+    "stale": "Un compañero cambió el acceso. Vuelva a cargar para descartar el borrador y ver los cambios.",
+    "expired": "La licencia del servicio ha vencido. Los roles siguen vigentes. Con permiso puede revisar la actividad y retirar el acceso.",
+    "operators": "Todos los operadores tienen acceso total. Un administrador del equipo puede activar roles para separar copia, restauración y auditoría.",
+    "run": "Ejecutar ahora",
+    "replace": "Reemplazar todos los canales",
+    "clear": "Borrar todos los canales",
+    "address": "Dirección del canal",
+    "header": "Nombre del encabezado",
+    "secret": "Secreto",
+    "sign": "Firmar solicitudes",
+    "set": "Secreto configurado",
+    "unset": "Sin secreto",
+    "hidden": "Oculto · Sin comparar",
+    "refused": "Denegado",
+    "shared": "Copia compartida",
+    "removed": "Quitado",
+    "enable": "Activar roles",
+    "reset": "Restablecer acceso",
+    "verified": "Cuenta de Windows verificada",
+    "all": "Todos los roles pueden comprobar el estado del servicio y listar copias.",
+    "accessUpdated": "Acceso guardado.",
+    "channelsUpdated": "Canales de notificación guardados."
   }
 }

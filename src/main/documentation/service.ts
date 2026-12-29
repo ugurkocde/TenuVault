@@ -25,6 +25,7 @@ import { documentRequest, evidenceBatch, evidenceRequest, tenantSchema } from ".
 type Request = DocumentRequest | EvidenceRequest
 type Format = DocumentFormat | "zip"
 interface Context {
+  access?: (tenant: string, evidence: boolean, folders?: string[]) => Promise<void>
   deps: FeatureDeps
   appStore: KeyValueStore
   encrypted: boolean
@@ -83,6 +84,7 @@ export class DocumentationService {
         return JSON.stringify([tenant.storageAccountName, tenant.clientId])
       },
       read: async (id, backup, folders) => {
+        await io.access?.(id, false, folders)
         const binding = await this.bind(id, "schedule")
         return this.sources(binding, AbortSignal.timeout(300_000), ({ storage }) =>
           readDocument(storage, backup, folders, io.deps.now().toISOString(), io.deps.appVersion?.() ?? "unknown"))
@@ -223,6 +225,7 @@ export class DocumentationService {
 
   private async check(ticket: Ticket, signal: AbortSignal) {
     signal.throwIfAborted()
+    await this.io.access?.(ticket.request.tenantId, "frameworks" in ticket.request, "folders" in ticket.request ? ticket.request.folders : undefined)
     const binding = await this.bind(ticket.request.tenantId, purpose(ticket.request))
     signal.throwIfAborted()
     if (ticket.expires <= this.io.deps.now().getTime() || ticket.identity !== binding.identity) throw stale()

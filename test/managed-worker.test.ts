@@ -212,7 +212,7 @@ it("checks host versions before opening state and rejects incomplete worker conn
   const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
   try {
     writeFileSync(join(root, "deployment.json"), "{}")
-    const key = "TVS1 " + randomBytes(32).toString("base64") + "\n"
+    const key = "TVS1 operators " + randomBytes(32).toString("base64") + "\n"
     const phases: string[] = []
     const call = (lines: string[]) => serveWorker(tenant, root, "1.0", [],
       new Duplex({
@@ -245,7 +245,7 @@ it("reads the initial service status with a secondary folder over the private du
     const frames = createInterface({ input: host })[Symbol.asyncIterator]()
     const phases: string[] = []
     const done = serveWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], worker, phase => phases.push(phase))
-    host.write("TVS1 " + randomBytes(32).toString("base64") + "\n")
+    host.write("TVS1 operators " + randomBytes(32).toString("base64") + "\n")
     expect((await frames.next()).value).toBe("TVS1 READY")
     host.write(managedHandshake("1.0") + "\n")
     expect((await frames.next()).value).toBe(managedHandshake("1.0"))
@@ -306,4 +306,38 @@ it("retries audit delivery with no entitlement while backups remain paused", asy
     await worker.stop()
     rmSync(root, { force: true, recursive: true })
   }
+})
+
+it("trusts the roles startup frame and token groups, returning a private ACL before every reply", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-role-pipe-"))
+  const actor = "S-1-5-21-1-2-3-1122", group = "S-1-5-32-544", viewer = "S-1-12-1-1-2-3-4"
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+  const iat = Math.floor(Date.now() / 1000)
+  const payload = Buffer.from(JSON.stringify({ v: 2, tenantId: tenant, status: "granted", plan: "pro", iat, exp: iat + 3600 })).toString("base64url")
+  const token = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url")
+  const request = (id: number, identity: string, request: unknown) =>
+    id + " " + identity + " " + Buffer.from(JSON.stringify({ token, request, groups: [group] })).toString("base64")
+  try {
+    writeFileSync(join(root, "deployment.json"), JSON.stringify({ access: { administrator: group, actor } }))
+    const handshake = managedHandshake("1.0")
+    const lines = ["TVS1 roles " + randomBytes(32).toString("base64"), handshake,
+      request(1, actor, { action: "read" }),
+      request(2, actor + "," + group, { action: "saveAccess", expected: 1, assignments: [
+        { sid: group, role: "administrator", workloads: ["intune", "entra"] }, { sid: viewer, role: "viewer", workloads: ["entra"] },
+      ] }),
+      request(3, actor + "," + viewer, { action: "read" }), request(4, actor + "," + viewer, { action: "recovery" })]
+    const output: string[] = []
+    const pipe = new Duplex({
+      read() { this.push(lines.join("\n") + "\n"); this.push(null) },
+      write(chunk, _encoding, done) { output.push(chunk.toString().trim()); done() },
+    })
+    await serveWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], pipe)
+    expect(output.slice(0, 4)).toEqual(["TVS1 READY", handshake, "ACL " + group, "ACL " + group])
+    expect(JSON.parse(output[4]!.slice(2))).toMatchObject({ code: "denied" })
+    for (const index of [5, 7, 9]) expect(output[index]).toBe("ACL " + group + "," + viewer)
+    expect(JSON.parse(output[6]!.slice(2)).access.matchedSids).toEqual([group])
+    expect(JSON.parse(output[8]!.slice(2)).status).toMatchObject({ caller: actor, mode: "roles", schemaVersion: 3, rights: { "history.read": ["entra"] } })
+    expect(JSON.parse(output[10]!.slice(2))).toMatchObject({ code: "denied" })
+    expect(output.join("")).not.toContain(token)
+  } finally { rmSync(root, { force: true, recursive: true }) }
 })

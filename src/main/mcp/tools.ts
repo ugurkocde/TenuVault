@@ -331,6 +331,7 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
         }
         const requested = (input as ToolInput).tenantId
         if (!mcpMeta.skipTenantResolve && name !== "list_tenants") target = (await adapter.resolve(requested)).tenantId
+        if (target && name !== "request_restore") await adapter.authorize(target, name, input)
         const mcpTimeoutMs = mcpMeta.write ? 360_000 : 120_000
         const signal = AbortSignal.any([extra.signal, AbortSignal.timeout(mcpTimeoutMs)])
         const result = await run(input, {
@@ -448,7 +449,7 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
   }, async (input, ctx) => {
     const id = await latest(ctx, input.backupId, input.folder)
     const baseline = await dispatch<{ comparedWith: string | null; baselineByFolder?: Record<string, string>; warnings?: string[]; unknownTypes?: string[]; legacyReadFailure?: boolean }>(
-      ctx, "/api/backup-changes", { backupId: id })
+      ctx, "/api/backup-changes", { backupId: id, folder: input.folder })
     const baselineByFolder = baseline.baselineByFolder ?? {}
     const comparison = createHash("sha256").update(JSON.stringify([
       ctx.tenantId, input.folder, id, baseline.comparedWith, Object.entries(baselineByFolder).sort(),
@@ -576,6 +577,8 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
     if (!mcpRecord) throw new McpRequestError(404, "This restore preview has expired or was not found. Run preview_restore again.")
     if (mcpRecord.mcpPlanData.mcpSourceTenant !== ctx.tenantId) throw new McpRequestError(404, "This restore preview belongs to another tenant.")
     await adapter.requirePlan(mcpRecord.mcpPlanData.mcpTargetTenant)
+    await adapter.authorize(ctx.tenantId, "request_restore", { targetTenantId: mcpRecord.mcpPlanData.mcpTargetTenant,
+      folders: mcpRecord.mcpPlanData.mcpItems.map(item => item.mcpFolderName) })
     adapter.requireConnected(ctx.tenantId, mcpRecord.mcpPlanData.mcpTargetTenant)
     if (!mcpRecord.mcpUsedByAction && mcpRecord.mcpPlanData.mcpItems.some(item => item.mcpPredicted === "blocked" || item.mcpBlocker)) {
       throw new McpRequestError(409, "Resolve the blocked items in TenuVault and run preview_restore again.")

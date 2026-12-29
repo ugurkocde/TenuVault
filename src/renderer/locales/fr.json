@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Archive des preuves",
       "pdfDocument": "Document PDF",
       "saveTenantReport": "Enregistrer le rapport du locataire",
-      "wordDocument": "Document Word"
+      "wordDocument": "Document Word",
+      "copyServiceHistoryIsUnavailable": "La copie de l’historique du service est indisponible en mode rôles. Ouvrez les sauvegardes partagées dans l’historique."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Une affectation d'appareil inclut ce PC.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Période au (UTC)",
       "withdrawRefused": "Retrait refusé",
       "writeOutcomeUnknownCheckBefore": "Résultat de l'écriture inconnu : {{message1}}. Vérifiez {{2}} avant de réessayer.",
-      "yourAccountCannotReadBackups": "Votre compte ne peut pas lire les sauvegardes dans le compte de stockage {{1}}. Demandez à un administrateur Azure le rôle \"Storage Blob Data Contributor\" sur ce compte. La prise en compte des nouvelles attributions de rôle peut prendre quelques minutes."
+      "yourAccountCannotReadBackups": "Votre compte ne peut pas lire les sauvegardes dans le compte de stockage {{1}}. Demandez à un administrateur Azure le rôle \"Storage Blob Data Contributor\" sur ce compte. La prise en compte des nouvelles attributions de rôle peut prendre quelques minutes.",
+      "redactedValuesWereNotCompared": "Les valeurs masquées n’ont pas été comparées."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Ce type n'a pas été lu intégralement."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Attendez la fin des tâches actives et réessayez.",
       "waitForTheCurrentTransfer": "Attendez la fin du transfert en cours.",
       "windowsInstallationRequired": "Installation Windows requise",
-      "workerInitializationFailed": "Échec de l'initialisation du processus de travail"
+      "workerInitializationFailed": "Échec de l'initialisation du processus de travail",
+      "aBackupOperatorAssignmentIs": "Le rôle Opérateur de sauvegarde est requis pour chaque charge de travail de cette sauvegarde.",
+      "cannotVerifyWindowsServiceAccess": "Impossible de vérifier l’accès au service Windows. Vérifiez le service et réessayez.",
+      "checkSecondaryCopiesInThe": "Vérifiez les copies secondaires dans le service de sauvegarde Windows.",
+      "secondaryCopyFailed": "Échec de la copie secondaire",
+      "windowsServiceActivity": "Activité du service Windows"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Une restauration nécessite une approbation dans l'application.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Mises à jour qualité Windows",
       "windowsScriptSettings": "Paramètres des scripts Windows"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "Une sauvegarde est déjà en cours.",
+      "accessChangedReloadBeforeSaving": "L’accès a changé. Rechargez avant d’enregistrer.",
+      "accessDeniedByTheWindows": "Le service Windows a refusé l’accès.",
+      "checkTheNotificationAddressAnd": "Vérifiez l’adresse de notification et l’en-tête secret.",
+      "chooseAValidWindowsOr": "Choisissez un principal de sécurité Windows ou Entra valide.",
+      "duplicateAssignment": "Affectation en double",
+      "invalidAssignment": "Affectation non valide",
+      "invalidAssignments": "Affectations non valides",
+      "invalidEntraObjectId": "ID d’objet Entra non valide",
+      "invalidServiceRequest": "Requête de service non valide.",
+      "keepAnAdministratorAssignmentFor": "Conservez une affectation Administrateur pour votre compte ou groupe Windows.",
+      "theServiceCouldNotRead": "Le service n’a pas pu lire l’historique partagé.",
+      "theServiceCouldNotVerify": "Le service n’a pas pu vérifier ce fichier de sauvegarde."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "Ce qui a changé dans les versions récentes de TenuVault.",
     "youreOnVersionVersion": "Vous utilisez la version {{version}}."
+  },
+  "roles": {
+    "viewer": "Lecteur",
+    "backupOperator": "Opérateur de sauvegarde",
+    "restoreOperator": "Opérateur de restauration",
+    "auditor": "Auditeur",
+    "administrator": "Administrateur",
+    "viewerInfo": "Lire les paramètres enregistrés et comparer les sauvegardes.",
+    "backupOperatorInfo": "Exécuter et planifier les sauvegardes.",
+    "restoreOperatorInfo": "Lire les sauvegardes, restaurer et déployer des modifications.",
+    "auditorInfo": "Lire l’activité et le journal d’audit.",
+    "administratorInfo": "Gérer les paramètres, les accès et les clés de récupération. Le contenu nécessite un autre rôle.",
+    "required": "Rôle requis pour les charges sélectionnées : {{role}}.",
+    "access": "Accès",
+    "yourAccess": "Votre accès",
+    "activity": "Activité",
+    "configuration": "Configuration",
+    "raw": "Exporter les fichiers bruts et les valeurs non masquées",
+    "sensitive": "Autorisations sensibles",
+    "warning": "Les clés et fichiers exportés restent utilisables après le retrait de l’accès.",
+    "principal": "Nom Windows, SID ou ID d’objet Entra",
+    "resolve": "Vérifier le compte",
+    "add": "Ajouter une affectation",
+    "seen": "Dernière détection à la connexion · {{time}}",
+    "unseen": "Pas encore détecté",
+    "hint": "Windows doit inclure les SID Entra à la connexion. Les groupes locaux ou de domaine sont plus fiables. Les changements de groupe prennent effet à la prochaine connexion Windows.",
+    "stale": "Un collègue a modifié l’accès. Rechargez pour abandonner le brouillon et voir les changements.",
+    "expired": "La licence du service a expiré. Les rôles restent en vigueur. Vous pouvez consulter l’activité et retirer l’accès si vous y êtes autorisé.",
+    "operators": "Tous les opérateurs ont un accès complet. Un administrateur de l’hôte peut activer les rôles pour séparer sauvegarde, restauration et audit.",
+    "run": "Exécuter maintenant",
+    "replace": "Remplacer tous les canaux",
+    "clear": "Effacer tous les canaux",
+    "address": "Adresse du canal",
+    "header": "Nom de l’en-tête",
+    "secret": "Secret",
+    "sign": "Signer les requêtes",
+    "set": "Secret défini",
+    "unset": "Aucun secret",
+    "hidden": "Masqué · Non comparé",
+    "refused": "Refusé",
+    "shared": "Sauvegarde partagée",
+    "removed": "Retiré",
+    "enable": "Activer les rôles",
+    "reset": "Réinitialiser l’accès",
+    "verified": "Compte Windows vérifié",
+    "all": "Tous les rôles peuvent vérifier l’état du service et lister les sauvegardes.",
+    "accessUpdated": "Accès enregistré.",
+    "channelsUpdated": "Canaux de notification enregistrés."
   }
 }

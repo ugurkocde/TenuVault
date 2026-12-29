@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLanguage, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
@@ -75,6 +76,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const ui = useUiText()
   const { confirm, confirmDialog } = useConfirm()
   const tenant = tenantProp ?? null
+  const denied = useTenantAccess(tenantId).reason("backup.run")
   const cloud = useCloudBackup(tenant, tenantId)
   const [scopeVersion, setScopeVersion] = useState(0)
   const [runnerChoice, setRunnerChoice] = useState<"computer" | "azure" | null>(null)
@@ -288,18 +290,19 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           action={<Button variant="outline" size="sm" onClick={reloadSchedules}>{ui("common.tryAgain")}</Button>} />}
 
         <label className="flex items-center gap-3 text-sm text-gray-800">
-          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
+          <input type="checkbox" className="h-4 w-4" checked={enabled} title={denied} disabled={!!denied || saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
           {ui("settings.backUpTenantNameAutomatically", { tenantName })}
         </label>
 
-        {enabled && <fieldset disabled={saving} className="min-w-0">
+        {denied && <p role="status">{denied}</p>}
+        {enabled && <fieldset disabled={!!denied || saving} className="min-w-0">
           <ScheduleFields id="schedule" draft={draft} onChange={updateDraft} community={community} allowBlackout attempted={attempted}
             planMessage={!planKnown ? license ? ui("settings.planNotVerified") : ui("settings.checkingPlan") : undefined} />
         </fieldset>}
 
         <div className="space-y-2 border-t border-gray-100 pt-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!dirty || showUpgradeNote || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
+            <Button disabled={!!denied || !dirty || showUpgradeNote || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {ui("common.save")}
             </Button>
@@ -520,6 +523,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const scopeDenied = useTenantAccess(tenantId).reason("config.edit")
   const [editingScope, setEditingScope] = useState(false)
 
   const load = () => {
@@ -585,7 +589,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
           </p>
         </div>
         {!editingScope && (
-          <Button variant="outline" size="sm" onClick={() => setEditingScope(true)}>{ui("common.edit")}</Button>
+          <Button variant="outline" size="sm" title={scopeDenied} disabled={!!scopeDenied} onClick={() => setEditingScope(true)}>{ui("common.edit")}</Button>
         )}
       </div>
       {editingScope && (
@@ -595,7 +599,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
           </p>
           <BackupScopePicker selection={selection} value={scope} onChange={setScope} disabled={saving} />
           <div className="flex items-center gap-3">
-            <Button disabled={!dirty || empty || saving} onClick={() => void save()}>
+            <Button disabled={!!scopeDenied || !dirty || empty || saving} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {ui("common.save")}
             </Button>
@@ -633,6 +637,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
   const [choice, setChoice] = useState<StorageChoice | null>(null)
   const [draft, setDraft] = useState<StorageChooserDraft | null>(null)
   const [settings, setSettings] = useState<BackupSettings | null>(null)
+  const { reason } = useTenantAccess(tenant?.credentials?.tenantId)
   const [exporting, setExporting] = useState(false)
   const saveRecoveryKey = async () => {
     setExporting(true)
@@ -709,8 +714,8 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
           </p>
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          {local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>{ui("settings.switchBackToSavedAzure")}</Button>}
-          <Button variant="outline" size="sm" disabled={!tenant?.credentials || !onStorageChange} onClick={() => { setChoice(null); setEditing(true) }}>
+          {local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit") || !onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>{ui("settings.switchBackToSavedAzure")}</Button>}
+          <Button variant="outline" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit") || !tenant?.credentials || !onStorageChange} onClick={() => { setChoice(null); setEditing(true) }}>
             {ui("settings.changeStorage")}
           </Button>
           <Link to={settingsHref("storage")} className="inline-flex items-center rounded-full px-2 py-1.5 text-xs font-medium underline">
@@ -720,7 +725,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
       </div>
       {local && settings && !settings.recoveryExported && <NoticeCard className="mt-3" tone="warning"
         summary={ui("settings.recoveryKeyKeyFingerprintHas", { keyFingerprint: settings.keyFingerprint })}
-        action={<Button variant="outline" size="sm" disabled={exporting} onClick={() => void saveRecoveryKey()}>{ui("settings.saveRecoveryKey")}</Button>} />}
+        action={<Button variant="outline" size="sm" title={reason("recovery.key")} disabled={!!reason("recovery.key") || exporting} onClick={() => void saveRecoveryKey()}>{ui("settings.saveRecoveryKey")}</Button>} />}
       {community && local && <div className="mt-3"><UpgradeNote feature="azureStorage" /></div>}
 
       <Dialog open={editing} onOpenChange={(open) => { if (!open) { setDraft(null); setEditing(false) } }}>
@@ -744,7 +749,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => { setDraft(null); setEditing(false) }}>{ui("common.cancel")}</Button>
-            <Button disabled={!choice} onClick={save}>{ui("common.save")}</Button>
+            <Button disabled={!!reason("config.edit") || !choice} onClick={save}>{ui("common.save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

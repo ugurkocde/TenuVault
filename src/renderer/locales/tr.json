@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Kanıt arşivi",
       "pdfDocument": "PDF belgesi",
       "saveTenantReport": "Kiracı raporunu kaydet",
-      "wordDocument": "Word belgesi"
+      "wordDocument": "Word belgesi",
+      "copyServiceHistoryIsUnavailable": "Rol modunda hizmet geçmişi kopyalanamaz. Paylaşılan yedekleri Geçmiş bölümünde açın."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Aralık bitişi (UTC)",
       "withdrawRefused": "Geri çekme reddedildi",
       "writeOutcomeUnknownCheckBefore": "Yazma işleminin sonucu bilinmiyor: {{message1}}. Yeniden denemeden önce şurayı denetleyin: {{2}}.",
-      "yourAccountCannotReadBackups": "Hesabınız {{1}} depolama hesabındaki yedekleri okuyamıyor. Bir Azure yöneticisinden bu hesapta \"Storage Blob Data Contributor\" rolünü isteyin. Yeni rol atamalarının geçerli olması birkaç dakika sürebilir."
+      "yourAccountCannotReadBackups": "Hesabınız {{1}} depolama hesabındaki yedekleri okuyamıyor. Bir Azure yöneticisinden bu hesapta \"Storage Blob Data Contributor\" rolünü isteyin. Yeni rol atamalarının geçerli olması birkaç dakika sürebilir.",
+      "redactedValuesWereNotCompared": "Gizlenen değerler karşılaştırılmadı."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Bu tür tam olarak okunmadı."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Etkin işlerin bitmesini bekleyin ve yeniden deneyin.",
       "waitForTheCurrentTransfer": "Geçerli aktarımı bekleyin.",
       "windowsInstallationRequired": "Windows yüklemesi gerekli",
-      "workerInitializationFailed": "Çalışan işlemi başlatılamadı"
+      "workerInitializationFailed": "Çalışan işlemi başlatılamadı",
+      "aBackupOperatorAssignmentIs": "Bu yedekteki her iş yükü için Yedekleme Operatörü rolü gerekir.",
+      "cannotVerifyWindowsServiceAccess": "Windows hizmetine erişim doğrulanamıyor. Hizmeti denetleyip yeniden deneyin.",
+      "checkSecondaryCopiesInThe": "Windows Yedekleme Hizmeti’nde ikincil kopyaları denetleyin.",
+      "secondaryCopyFailed": "İkincil kopya başarısız oldu",
+      "windowsServiceActivity": "Windows hizmeti etkinliği"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Geri yükleme için uygulama içinde onay gerekir.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows kalite güncelleştirmeleri",
       "windowsScriptSettings": "Windows betik ayarları"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "Bir yedekleme zaten çalışıyor.",
+      "accessChangedReloadBeforeSaving": "Erişim değişti. Kaydetmeden önce yeniden yükleyin.",
+      "accessDeniedByTheWindows": "Windows hizmeti erişimi reddetti.",
+      "checkTheNotificationAddressAnd": "Bildirim adresini ve gizli üst bilgiyi denetleyin.",
+      "chooseAValidWindowsOr": "Geçerli bir Windows veya Entra güvenlik sorumlusu seçin.",
+      "duplicateAssignment": "Yinelenen atama",
+      "invalidAssignment": "Geçersiz atama",
+      "invalidAssignments": "Geçersiz atamalar",
+      "invalidEntraObjectId": "Geçersiz Entra nesne kimliği",
+      "invalidServiceRequest": "Geçersiz hizmet isteği.",
+      "keepAnAdministratorAssignmentFor": "Windows hesabınız veya grubunuz için bir Yönetici atamasını koruyun.",
+      "theServiceCouldNotRead": "Hizmet paylaşılan geçmişi okuyamadı.",
+      "theServiceCouldNotVerify": "Hizmet bu yedek dosyasını doğrulayamadı."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Sürüm {{version}}",
     "whatChangedInRecentTenuvault": "Son TenuVault sürümlerinde neler değişti.",
     "youreOnVersionVersion": "Kullandığınız sürüm: {{version}}."
+  },
+  "roles": {
+    "viewer": "Görüntüleyici",
+    "backupOperator": "Yedekleme Operatörü",
+    "restoreOperator": "Geri Yükleme Operatörü",
+    "auditor": "Denetçi",
+    "administrator": "Yönetici",
+    "viewerInfo": "Kayıtlı ayarları oku ve yedekleri karşılaştır.",
+    "backupOperatorInfo": "Yedeklemeleri çalıştır ve zamanla.",
+    "restoreOperatorInfo": "Yedekleri oku, geri yükle ve değişiklikleri dağıt.",
+    "auditorInfo": "Etkinliği ve denetim günlüğünü oku.",
+    "administratorInfo": "Ayarları, erişimi ve kurtarma anahtarlarını yönet. Yedek içeriği için başka bir rol gerekir.",
+    "required": "Seçili iş yükleri için {{role}} gerekir.",
+    "access": "Erişim",
+    "yourAccess": "Erişiminiz",
+    "activity": "Etkinlik",
+    "configuration": "Yapılandırma",
+    "raw": "Ham dosyaları ve gizlenmemiş değerleri dışarı aktar",
+    "sensitive": "Hassas izinler",
+    "warning": "Erişim kaldırıldıktan sonra da dışarı aktarılan anahtarlar ve dosyalar kullanılabilir.",
+    "principal": "Windows adı, SID veya Entra nesne kimliği",
+    "resolve": "Hesabı denetle",
+    "add": "Atama ekle",
+    "seen": "Oturum açarken son görülme · {{time}}",
+    "unseen": "Henüz görülmedi",
+    "hint": "Entra SID’leri yalnızca Windows bunları oturum açarken eklerse çalışır. Yerel gruplar veya etki alanı grupları daha güvenilirdir. Grup değişiklikleri bir sonraki Windows oturumunda uygulanır.",
+    "stale": "Bir iş arkadaşınız erişimi değiştirdi. Taslağı atıp değişiklikleri görmek için yeniden yükleyin.",
+    "expired": "Hizmet lisansı sona erdi. Roller geçerliliğini korur. Yetkiniz varsa etkinliği inceleyebilir ve erişimi kaldırabilirsiniz.",
+    "operators": "Tüm operatörler tam erişime sahiptir. Ana bilgisayar yöneticisi yedekleme, geri yükleme ve denetim görevlerini ayırmak için rolleri etkinleştirebilir.",
+    "run": "Şimdi çalıştır",
+    "replace": "Tüm kanalları değiştir",
+    "clear": "Tüm kanalları temizle",
+    "address": "Kanal adresi",
+    "header": "Üst bilgi adı",
+    "secret": "Gizli dizi",
+    "sign": "İstekleri imzala",
+    "set": "Gizli dizi ayarlandı",
+    "unset": "Gizli dizi yok",
+    "hidden": "Gizli · Karşılaştırılmadı",
+    "refused": "Reddedildi",
+    "shared": "Paylaşılan yedek",
+    "removed": "Kaldırıldı",
+    "enable": "Rolleri etkinleştir",
+    "reset": "Erişimi sıfırla",
+    "verified": "Doğrulanmış Windows hesabı",
+    "all": "Tüm roller hizmet durumunu denetleyebilir ve yedekleri listeleyebilir.",
+    "accessUpdated": "Erişim kaydedildi.",
+    "channelsUpdated": "Bildirim kanalları kaydedildi."
   }
 }

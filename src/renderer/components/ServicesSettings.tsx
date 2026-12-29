@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
 import { privilegedRestoreEnabled } from "../../shared/intune/directory-review-folders"
@@ -191,6 +192,7 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
   const alive = useRef(true)
   const acknowledged = useRef(new Set<string>())
   const queryClient = useQueryClient()
+  const denied = useTenantAccess(tenantId).reason("config.edit")
   const statusKey = servicesStatusKey(tenantId, clientId)
   const { confirm, confirmDialog } = useConfirm()
   const run = async (action: () => Promise<ConnectionHealthReport>, refresh = false) => {
@@ -266,6 +268,7 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
     await run(async () => { await bridge.services.setEnabled(tenantId, clientId, service.id, enabled, confirmed ? { confirmed: true } : undefined); return bridge.health.report(tenantId) })
   }
   return <div className="space-y-4">
+    {denied && <p role="status">{denied}</p>}
     {confirmDialog}
     <div data-no-select className="flex flex-wrap items-center gap-3">
       <h3 className="text-sm font-medium text-gray-900">{name}</h3>
@@ -295,7 +298,7 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
         details={<ul className="list-disc space-y-2 pl-4">{report.changes.map((change, index) => <li key={index}>{changeText(change, report.since)}</li>)}</ul>} />}
       {BACKUP_SERVICES.map(({ id }) => {
         const service = report.services.find(entry => entry.id === id)
-        return service && <Service key={service.id} service={service} conditionalAccess={service.id === "entra" ? report.services.find(entry => entry.id === "conditionalAccess") : undefined} report={report} busy={busy} toggle={(service, enabled) => void toggle(service, enabled)} run={action => void run(action)} />
+        return service && <Service key={service.id} service={service} conditionalAccess={service.id === "entra" ? report.services.find(entry => entry.id === "conditionalAccess") : undefined} report={report} busy={busy || !!denied} toggle={(service, enabled) => void toggle(service, enabled)} run={action => void run(action)} />
       })}
       <OptionalPermissions tenantId={tenantId} entries={optionalPermissionStatus(report.granted ? { kind: "delegated", permissions: new Set(report.granted) } : undefined)} clientId={clientId} checking={busy} />
     </>}

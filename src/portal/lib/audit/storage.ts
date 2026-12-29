@@ -179,11 +179,11 @@ export class AuditStorageService {
     await this.deliver(entry)
   }
 
-  async deliver(input: AuditLogEntry): Promise<void> {
+  async deliver(input: AuditLogEntry, acknowledge = true): Promise<void> {
     const entry = projectEntry(input)
     if (this.credentials.provisionContainer !== false) await this.ensureContainerExists()
     await this.uploadLog(entry)
-    acknowledgeEvent(this.credentials.storageAccountName, entry.id)
+    if (acknowledge) acknowledgeEvent(this.credentials.storageAccountName, entry.id)
   }
 
   private detailPath(entry: AuditLogEntry, index: number): string {

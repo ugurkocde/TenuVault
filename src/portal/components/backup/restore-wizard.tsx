@@ -1,5 +1,7 @@
 "use client"
 
+import { workloadsForFolder } from "../../../shared/managed-access"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import {
   extractAssignmentGroupIds, MISSING_MEMBER_REASON_TEXT, type GroupPreviewStatus, type MissingGroupMember,
@@ -570,9 +572,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
   const itemBlocker = (item: BackupItem) => mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
   // What can be selected is decided here, never by the text that explains it.
-  const isBlocked = (item: BackupItem) => Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
+  const { reason } = useTenantAccess([tenant.credentials.tenantId, ...copyTargets])
+  const denied = (item: BackupItem) => reason("restore", workloadsForFolder(item.folder))
+  const isBlocked = (item: BackupItem) => !!denied(item) || Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
   const selectionBlocker = (item: BackupItem) =>
-    backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
+    denied(item) || backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
 
   const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item) || (!copying && enrollmentPolicy(item.folder)))
 
@@ -1180,8 +1184,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                                       )}
                                     </span>
                                   </label>
-                                  {!copying && !access.issueFor(item.folder) && DIRECTORY_REVIEW_FOLDERS.includes(item.folder) && <DirectoryRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={item.source} path={item.path} active={active} plan={effectivePlan} />}
-                                  {!copying && !backupOnlyRestoreMessage(item.folder) && !access.issueFor(item.folder) && (!DIRECTORY_REVIEW_FOLDERS.includes(item.folder) || item.folder === "AdministrativeUnits") && typeForFolder(item.folder)?.restoreSafety === "identity" && !["none", "metadata"].includes(restoreCapability(typeForFolder(item.folder)!)) && <ConfigurationRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={backupId!} path={item.path} singleton={restoreCapability(typeForFolder(item.folder)!) === "singleton"} />}
+                                  {!copying && !denied(item) && !access.issueFor(item.folder) && DIRECTORY_REVIEW_FOLDERS.includes(item.folder) && <DirectoryRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={item.source} path={item.path} active={active} plan={effectivePlan} />}
+                                  {!copying && !denied(item) && !backupOnlyRestoreMessage(item.folder) && !access.issueFor(item.folder) && (!DIRECTORY_REVIEW_FOLDERS.includes(item.folder) || item.folder === "AdministrativeUnits") && typeForFolder(item.folder)?.restoreSafety === "identity" && !["none", "metadata"].includes(restoreCapability(typeForFolder(item.folder)!)) && <ConfigurationRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={backupId!} path={item.path} singleton={restoreCapability(typeForFolder(item.folder)!) === "singleton"} />}
                                 </li>
                               ))}
                               <li className="pl-11">

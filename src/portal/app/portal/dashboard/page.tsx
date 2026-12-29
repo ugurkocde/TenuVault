@@ -1,5 +1,6 @@
 "use client"
 
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, uiKnown, uiLocale, uiPercent, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { durationText } from "@desktop/lib/duration"
 import { knownSentences } from "@desktop/lib/compliance-text"
@@ -239,6 +240,8 @@ function DashboardContent() {
   }), [tenantGuid, tenant?.resources?.storageAccountName, refetchStats])
 
   // Finished jobs stay in the progress list until dismissed; only unfinished ones are running.
+  const { reason } = useTenantAccess(tenantGuid)
+  const quickReason = (href: string) => href === "/portal/backup" ? reason("backup.run") : href === "/portal/backup?tab=restore" ? reason("restore") : undefined
   const tenantJobs = activeJobs.filter((job) => job.tenantId?.toLowerCase() === tenantGuid && !job.isComplete && !job.retryOf)
   // Every backup count on the tiles comes from this one summary, so the tiles cannot disagree.
   const backupStats = stats
@@ -277,7 +280,7 @@ function DashboardContent() {
   const schedulePaused = Boolean(pausedAfterSyncRemoval || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
-  const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
+  const scheduleAction = !reason("backup.run") && schedulesReady && !scheduleEnabled && !schedulePaused
     ? plan === "community" ? ui("dashboard.setUpAutomaticBackups") : ui("common.turnOnDailyBackups")
     : null
   const showHero = hero.visible && !!protectedBackup && !!scheduleAction
@@ -440,11 +443,11 @@ function DashboardContent() {
               ) : !account && accounts !== null ? (
                 <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={signInAction}>{ui("common.signIn")}</Button>
               ) : (
-                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={() => router.push("/portal/backup")}>
+                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} title={reason("backup.run")} disabled={!!reason("backup.run")} onClick={() => router.push("/portal/backup")}>
                   <Play className="h-4 w-4" /> {ui("common.runBackup")}
                 </Button>
               )}
-              <Button variant={showHero ? "outline" : "default"} onClick={() => router.push("/portal/backup?tab=restore")}>{ui("dashboard.restorePolicies")}</Button>
+              <Button variant={showHero ? "outline" : "default"} title={reason("restore")} disabled={!!reason("restore")} onClick={() => router.push("/portal/backup?tab=restore")}>{ui("dashboard.restorePolicies")}</Button>
               {backupStats && backupStats.stored > 0 && (
                 <span className="ml-auto text-sm text-gray-500 tabular-nums">
                   {ui("dashboard.countBackupsInStorage", { count: backupStats.stored })}
@@ -746,7 +749,7 @@ function DashboardContent() {
           <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-2">
             {quickActions.map((action) => (
               <button
-                key={action.href}
+                key={action.href} title={quickReason(action.href)} disabled={!!quickReason(action.href)}
                 type="button"
                 onClick={() => router.push(action.href)}
                 className="group flex flex-col items-center gap-2 rounded-2xl p-3 text-center transition-colors hover:bg-gray-50"

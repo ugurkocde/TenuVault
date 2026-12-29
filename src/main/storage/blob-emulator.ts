@@ -55,6 +55,8 @@ export function withRouteTenant<T>(tenantId: unknown, run: () => T, storageAccou
   return routeContext.run({ tenant: text(tenantId), storageAccount }, () => isLocalAccount(storageAccount ?? undefined) ? counted(run) : run())
 }
 
+export function currentRouteAccount() { return routeContext.getStore()?.storageAccount ?? null }
+
 export function currentRouteTenant(): string | null {
   return routeContext.getStore()?.tenant ?? null
 }

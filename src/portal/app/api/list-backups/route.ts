@@ -38,7 +38,7 @@ const storageHeaders = (token: string) => ({ 'x-ms-version': '2021-12-02', 'x-ms
 // At most eight missing-discovery companion lookups per history request.
 export const COMPANION_LOOKUP_BUDGET = 8
 
-interface MetadataRead { metadata: any; metadataError?: string; retryable?: boolean; unread?: boolean; unavailable?: boolean; sealed?: boolean; foreign?: boolean }
+interface MetadataRead { shared?: boolean; metadata: any; metadataError?: string; retryable?: boolean; unread?: boolean; unavailable?: boolean; sealed?: boolean; foreign?: boolean }
 
 /**
  * Why a backup on this device is unavailable, from the local store's refusal: damaged or
@@ -77,7 +77,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
         if (body.kind === 'invalid') return { metadata: null, metadataError: 'Backup metadata could not be read or parsed.' }
         const metadata = body.value as any
         if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return { metadata: null, metadataError: 'Backup metadata could not be read or parsed.' }
-        return { metadata }
+        return { metadata, shared: response.headers.has("x-tenuvault-redacted") }
       }
       const body = response.status === 409 ? await response.text() : ''
       const unavailable = unavailableReason(response.status, body, local)
@@ -97,7 +97,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   // On this device a backup can become unavailable while its metadata.json stays unchanged (another
   // of its files is damaged), so its metadata is read each time: the store checks it then.
   const metadataRead: Promise<MetadataRead> = inventory?.version
-    ? (local ? readMetadata() : metadataCache.read(inventory.cacheKey, inventory.version, readMetadata))
+    ? (local || executionMetadata.getStore()?.sharedRead && accessToken === "tenuvault-local-storage" ? readMetadata() : metadataCache.read(inventory.cacheKey, inventory.version, readMetadata))
     // On this device a listing leaves out a metadata.json it cannot read, so a folder listed without
     // one is asked for it: the store answers 409 when damaged files made the backup unavailable.
     : inventory ? (local ? readMetadata().then((read) => read.unavailable || (isLargeBackup(name) && read.retryable) ? read : { metadata: null }) : Promise.resolve({ metadata: null })) : readMetadata()
@@ -191,6 +191,8 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const maskedItems = maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems)
   return {
     id: name,
+    ...(metadataResult.shared && { shared: true }),
+    redacted: undefined as boolean | undefined,
     name,
     timestamp,
     ...(typeof metadata?.CompletedAt === "string" && Number.isFinite(Date.parse(metadata.CompletedAt)) && { completedAt: new Date(metadata.CompletedAt).toISOString() }),
@@ -392,7 +394,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
         if (folder !== null) untrustedDates.add(folder)
       }
     }
-    const backupFolders = summary ? [...inventories.keys()] : [...backupFoldersIn(blobsText).map((folder) => folder.name), ...inventories.keys()]
+    const backupFolders = summary ? [...inventories.keys()] : [...new Set([...backupFoldersIn(blobsText).map((folder) => folder.name), ...inventories.keys()])]
     // Backups on this device: the store says how many files in the folder could not be read, so
     // the list can say that some backups may be missing from it or unavailable.
     let damagedFiles = 0
@@ -695,6 +697,12 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
         }
         const result = search.result()
         if (!result.comparedWith) continue
+        // Fingerprints include hidden settings. Only the detailed comparison can
+        // distinguish visible edits from changes to those settings.
+        if (result.changes.some(change => change.change === "modified" && result.redacted.has(change.folder))) {
+          current.redacted = true
+          continue
+        }
         current.changes = summarize(result.changes)
         current.comparedWith = result.comparedWith
         current.baselineByFolder = result.baselineByFolder

@@ -1,3 +1,5 @@
+import type { EffectiveAccess, AccessSnapshot, Assignment, Principal, ActivityPage, ManagedChannel } from "./managed-access"
+import type { ManagedStatus } from "./managed-backup"
 import type { RetentionPolicy } from "./backup-retention"
 import type { Language, LanguagePreference } from "./localize"
 import type { AzureStorageAccount } from "./azure-discovery"
@@ -773,6 +775,14 @@ export interface TenuVaultBridge {
   backups: {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
+    effectiveAccess: (tenant: string) => Promise<EffectiveAccess>
+    access: (tenant: string) => Promise<AccessSnapshot>
+    saveAccess: (tenant: string, expected: number, assignments: Assignment[]) => Promise<AccessSnapshot>
+    resolvePrincipal: (tenant: string, value: string) => Promise<Principal>
+    activity: (tenant: string, before?: number) => Promise<ActivityPage>
+    runManaged: (tenant: string) => Promise<ManagedStatus>
+    saveChannels: (tenant: string, channels: ManagedChannel[]) => Promise<ManagedStatus>
+    onAccessChanged: (listener: (tenant: string) => void) => () => void
     disconnectManaged: (tenant: string) => Promise<void>
     managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
     copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>

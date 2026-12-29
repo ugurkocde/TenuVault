@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { installers, isMacInstaller, WIN32 } from "../../../shared/app-sources/installers"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
@@ -28,6 +29,7 @@ export function IntuneAppsView({ tenant, devicePanel, busy, feedback, platform, 
   const [detailsApp, setDetailsApp] = useState<IntuneBackupApp | null>(null)
   const [page,setPage] = useState(0)
   const detailsTrigger = useRef<HTMLButtonElement | null>(null), focusBackupOnClose = useRef(false)
+  const denied = useTenantAccess(tenant).reason("backup.run", ["intune"])
   const [selected, setSelected] = useState<IntuneBackupApp | null>(null)
   const [loading, setLoading] = useState(false), [error, setError] = useState("")
   const [fetchedAt, setFetchedAt] = useState(""), [search, setSearch] = useState("")
@@ -78,7 +80,7 @@ export function IntuneAppsView({ tenant, devicePanel, busy, feedback, platform, 
       </div>
       {isMacInstaller(selected.appType) && platform === "darwin" ? <>
         <p className="mt-3 max-w-prose text-sm text-gray-600">{ui("appBackup.macDeliveryGuide")}</p>
-        <Button className="mt-4" disabled={busy || !onCapture} onClick={() => void onCapture?.(selected.id)}>
+        <Button className="mt-4" title={denied} disabled={!!denied || busy || !onCapture} onClick={() => void onCapture?.(selected.id)}>
           <HardDriveDownload className="mr-2 size-4" aria-hidden="true"/>{busy ? ui("appBackup.backingUp") : ui("common.startBackup")}
         </Button>
       </> : platform === "win32" ? <>

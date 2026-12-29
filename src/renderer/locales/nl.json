@@ -3379,7 +3379,8 @@
       "evidenceArchive": "Bewijsarchief",
       "pdfDocument": "PDF-document",
       "saveTenantReport": "Tenantrapport opslaan",
-      "wordDocument": "Word-document"
+      "wordDocument": "Word-document",
+      "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -4726,7 +4727,8 @@
       "windowToUtc": "Periode tot (UTC)",
       "withdrawRefused": "Intrekken geweigerd",
       "writeOutcomeUnknownCheckBefore": "Resultaat van schrijfbewerking onbekend: {{message1}}. Controleer {{2}} voordat u het opnieuw probeert.",
-      "yourAccountCannotReadBackups": "Uw account kan geen back-ups lezen in opslagaccount {{1}}. Vraag een Azure-beheerder om de rol \"Storage Blob Data Contributor\" voor dit account. Het kan enkele minuten duren voordat nieuwe roltoewijzingen van kracht zijn."
+      "yourAccountCannotReadBackups": "Uw account kan geen back-ups lezen in opslagaccount {{1}}. Vraag een Azure-beheerder om de rol \"Storage Blob Data Contributor\" voor dit account. Het kan enkele minuten duren voordat nieuwe roltoewijzingen van kracht zijn.",
+      "redactedValuesWereNotCompared": "Verborgen waarden zijn niet vergeleken."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Dit type is niet volledig gelezen."
@@ -7506,7 +7508,12 @@
       "waitForActiveWorkTo": "Wacht tot actieve bewerkingen zijn voltooid en probeer het opnieuw.",
       "waitForTheCurrentTransfer": "Wacht op de huidige overdracht.",
       "windowsInstallationRequired": "Windows-installatie vereist",
-      "workerInitializationFailed": "Initialisatie van werkproces mislukt"
+      "workerInitializationFailed": "Initialisatie van werkproces mislukt",
+      "aBackupOperatorAssignmentIs": "Voor elke workload in deze back-up is de rol Back-upoperator vereist.",
+      "cannotVerifyWindowsServiceAccess": "Toegang tot de Windows-service kan niet worden geverifieerd. Controleer de service en probeer het opnieuw.",
+      "checkSecondaryCopiesInThe": "Controleer de secundaire kopieën in de Windows-back-upservice.",
+      "secondaryCopyFailed": "Secundaire kopie mislukt",
+      "windowsServiceActivity": "Activiteit van Windows-service"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Voor herstel is goedkeuring in de app vereist.",
@@ -10108,6 +10115,21 @@
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows-kwaliteitsupdates",
       "windowsScriptSettings": "Scriptinstellingen voor Windows"
+    },
+    "managedAccess": {
+      "aBackupIsAlreadyRunning": "Er wordt al een back-up gemaakt.",
+      "accessChangedReloadBeforeSaving": "De toegang is gewijzigd. Laad opnieuw voordat u opslaat.",
+      "accessDeniedByTheWindows": "De Windows-service heeft de toegang geweigerd.",
+      "checkTheNotificationAddressAnd": "Controleer het meldingsadres en de geheime header.",
+      "chooseAValidWindowsOr": "Kies een geldige Windows- of Entra-beveiligingsprincipal.",
+      "duplicateAssignment": "Dubbele toewijzing",
+      "invalidAssignment": "Ongeldige toewijzing",
+      "invalidAssignments": "Ongeldige toewijzingen",
+      "invalidEntraObjectId": "Ongeldige Entra-object-id",
+      "invalidServiceRequest": "Ongeldige serviceaanvraag.",
+      "keepAnAdministratorAssignmentFor": "Behoud een beheerderstoewijzing voor uw Windows-account of -groep.",
+      "theServiceCouldNotRead": "De service kon de gedeelde geschiedenis niet lezen.",
+      "theServiceCouldNotVerify": "De service kon dit back-upbestand niet verifiëren."
     }
   },
   "largeInventory": {
@@ -14667,5 +14689,53 @@
     "versionVersion": "Versie {{version}}",
     "whatChangedInRecentTenuvault": "Wat er is gewijzigd in recente TenuVault-releases.",
     "youreOnVersionVersion": "U gebruikt versie {{version}}."
+  },
+  "roles": {
+    "viewer": "Lezer",
+    "backupOperator": "Back-upoperator",
+    "restoreOperator": "Hersteloperator",
+    "auditor": "Auditor",
+    "administrator": "Beheerder",
+    "viewerInfo": "Opgeslagen instellingen lezen en back-ups vergelijken.",
+    "backupOperatorInfo": "Back-ups maken en plannen.",
+    "restoreOperatorInfo": "Back-ups lezen, herstellen en wijzigingen implementeren.",
+    "auditorInfo": "Activiteit en auditlogboek lezen.",
+    "administratorInfo": "Instellingen, toegang en herstelsleutels beheren. Inhoud vereist een andere rol.",
+    "required": "Voor de gekozen workloads is {{role}} vereist.",
+    "access": "Toegang",
+    "yourAccess": "Uw toegang",
+    "activity": "Activiteit",
+    "configuration": "Configuratie",
+    "raw": "Ruwe bestanden en ongecensureerde waarden exporteren",
+    "sensitive": "Gevoelige machtigingen",
+    "warning": "Geëxporteerde sleutels en bestanden blijven bruikbaar nadat toegang is ingetrokken.",
+    "principal": "Windows-naam, SID of Entra-object-id",
+    "resolve": "Account controleren",
+    "add": "Toewijzing toevoegen",
+    "seen": "Laatst gezien bij aanmelding · {{time}}",
+    "unseen": "Nog niet gezien",
+    "hint": "Entra-SID’s werken alleen als Windows ze bij aanmelding opneemt. Lokale of domeingroepen zijn betrouwbaarder. Groepswijzigingen gelden vanaf de volgende Windows-aanmelding.",
+    "stale": "Een collega heeft de toegang gewijzigd. Laad opnieuw om dit concept te verwerpen en de wijzigingen te bekijken.",
+    "expired": "De servicelicentie is verlopen. Rollen blijven gelden. Met toestemming kunt u activiteit bekijken en toegang intrekken.",
+    "operators": "Alle operators hebben volledige toegang. Een hostbeheerder kan rollen inschakelen om back-up, herstel en controle te scheiden.",
+    "run": "Nu uitvoeren",
+    "replace": "Alle kanalen vervangen",
+    "clear": "Alle kanalen wissen",
+    "address": "Kanaaladres",
+    "header": "Headernaam",
+    "secret": "Geheim",
+    "sign": "Aanvragen ondertekenen",
+    "set": "Geheim ingesteld",
+    "unset": "Geen geheim",
+    "hidden": "Verborgen · Niet vergeleken",
+    "refused": "Geweigerd",
+    "shared": "Gedeelde back-up",
+    "removed": "Verwijderd",
+    "enable": "Rollen inschakelen",
+    "reset": "Toegang herstellen",
+    "verified": "Geverifieerd Windows-account",
+    "all": "Alle rollen kunnen de servicestatus en de lijst met back-ups bekijken.",
+    "accessUpdated": "Toegang opgeslagen.",
+    "channelsUpdated": "Meldingskanalen opgeslagen."
   }
 }

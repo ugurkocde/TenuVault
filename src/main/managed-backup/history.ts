@@ -1,0 +1,150 @@
+import { createHash } from "node:crypto"
+import { ACCESS_ERRORS, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
+import { BACKUP_CONTAINER, MAX_BACKUP_ARCHIVE_BYTES, localStorageAccountName } from "../../shared/constants"
+import { LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
+import { currentRouteAccount, currentRouteTenant } from "../storage/blob-emulator"
+import { executionMetadata } from "../api/execution-metadata"
+import type { AccessGate } from "./gate"
+
+// Only a service response authenticated by the helper may attest that a file
+// was verified before redaction. An HTTP header from storage is not proof.
+const projected = new WeakSet<Response>()
+export const projectedRead = (response: Response) => projected.has(response)
+
+type Send = (query: HistoryRequest) => Promise<HistoryPage>
+type Waiting = { name: string; resolve: (file: HistoryFile) => void; reject: (error: unknown) => void }
+const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+const missing = () => new Response(null, { status: 404 })
+const invalid = () => new Error(ACCESS_ERRORS.unverified)
+
+export class HistoryReader {
+  private queues = new Map<string, Waiting[]>()
+  constructor(private send: Send) {}
+
+  private first(container: string, name: string) {
+    return new Promise<HistoryFile>((resolve, reject) => {
+      let queue = this.queues.get(container)
+      if (!queue) {
+        queue = []
+        this.queues.set(container, queue)
+        setImmediate(() => void this.flush(container))
+      }
+      queue.push({ name, resolve, reject })
+    })
+  }
+
+  private async flush(container: string) {
+    const queue = this.queues.get(container)!
+    this.queues.delete(container)
+    while (queue.length) {
+      const names = queue.slice(0, 16).map(entry => entry.name)
+      try {
+        const page = await this.send({ operation: "batch", container, names })
+        if (!("files" in page) || !page.files.length || page.files.length > names.length) throw invalid()
+        for (const file of page.files) {
+          const entry = queue.shift()!
+          if ("unverified" in file) entry.reject(invalid())
+          else entry.resolve(file)
+        }
+      } catch (error) {
+        for (const entry of queue.splice(0, names.length)) entry.reject(error)
+      }
+    }
+  }
+
+  async read(container: string, name: string, original: boolean) {
+    const first = await this.first(container, name)
+    if ("missing" in first) return missing()
+    const { size, digest, redacted } = first
+    if (original && redacted) throw invalid()
+    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_BACKUP_ARCHIVE_BYTES) throw invalid()
+    const parts = [Buffer.from(first.data, "base64")]
+    let offset = parts[0]!.length
+    while (offset < size) {
+      const part = await this.send({ operation: "get", container, name, offset, digest })
+      if (!("data" in part) || !part.data || part.digest !== digest || part.redacted !== redacted || part.size !== size) throw invalid()
+      const bytes = Buffer.from(part.data, "base64")
+      if (!bytes.length) throw invalid()
+      parts.push(bytes)
+      offset += bytes.length
+    }
+    const bytes = Buffer.concat(parts)
+    if (offset !== size || createHash("sha256").update(bytes).digest("hex") !== digest) throw invalid()
+    const response = new Response(new Uint8Array(bytes), { headers: { "content-type": "application/json",
+      "content-length": String(size), "x-tenuvault-redacted": String(redacted), etag: '"' + digest + '"' } })
+    if (redacted) projected.add(response)
+    return response
+  }
+
+  async list(container: string, query: URLSearchParams, marker?: string) {
+    const delimiter = query.get("delimiter")
+    if (delimiter && delimiter !== "/") throw invalid()
+    const page = await this.send({ operation: "list", container, marker, prefix: query.get("prefix") ?? "", delimiter: delimiter ? "/" : undefined })
+    if ("missing" in page) return missing()
+    if (!("entries" in page)) throw invalid()
+    const entries = page.entries.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
+      `<Blob><Name>${xml(row.name)}</Name><Properties><Last-Modified>${xml(row.modified ?? "")}</Last-Modified><Content-Length>${row.size ?? 0}</Content-Length></Properties></Blob>`).join("")
+    const next = page.marker ? "service:" + page.marker : ""
+    return new Response(`<EnumerationResults><Blobs>${entries}</Blobs><NextMarker>${xml(next)}</NextMarker></EnumerationResults>`,
+      { headers: { "content-type": "application/xml", "x-tenuvault-shared": "true" } })
+  }
+}
+
+// Only route/documentation reads enter the overlay. Engine, lease and retention
+// traffic uses the independent direct transport, including during an IPC backup.
+export function sharedHistory(gate: AccessGate, session: (tenant: string) => Send) {
+  const readers = new Map<string, HistoryReader>()
+  async function matches(tenant: string, account: string) {
+    return currentRouteTenant()?.toLowerCase() === tenant.toLowerCase() &&
+      currentRouteAccount() === account && (await gate.status(tenant))?.account === account
+  }
+  return {
+    matches,
+    async read(request: Request, local?: (request: Request) => Promise<Response>) {
+      const tenant = currentRouteTenant()
+      if (!tenant || !["GET", "HEAD"].includes(request.method)) return
+      const url = new URL(request.url)
+      const [container, ...parts] = url.pathname.slice(1).split("/")
+      if (!container || ![BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER, "audit-logs"].includes(container)) return
+      if (container === BACKUP_CONTAINER && parts[0] === "metadata") return
+      const account = url.hostname.split(".")[0]!
+      if (url.origin !== "https://" + account + ".blob.core.windows.net" || !await matches(tenant, account)) return
+      const own = account === localStorageAccountName(tenant) ? local : undefined
+      let reader = readers.get(tenant)
+      if (!reader) {
+        reader = new HistoryReader(session(tenant))
+        readers.set(tenant, reader)
+      }
+      const query = url.searchParams
+      if (!parts.length && query.get("comp") === "list") {
+        const marker = query.get("marker") ?? ""
+        if (own && !marker.startsWith("service:")) {
+          const response = await own(request)
+          if (response.status !== 404) {
+            if (!response.ok) return response
+            const text = await response.text()
+            return new Response(text.replace(/<NextMarker\s*\/>|<NextMarker><\/NextMarker>/, "<NextMarker>service:</NextMarker>"),
+              { headers: { "content-type": "application/xml" } })
+          }
+        }
+        const result = await reader.list(container, query, marker.slice("service:".length) || undefined)
+        return own && result.status === 404 ? new Response("<EnumerationResults><Blobs/><NextMarker /></EnumerationResults>") : result
+      }
+      if (!parts.length) return own?.(request) ?? missing()
+      if (parts.some(segment => /%2f|%5c/i.test(segment))) throw invalid()
+      if (own) {
+        const personal = await own(request)
+        if (personal.status !== 404) return personal
+        // A missing item in a personal backup must not be filled from a different
+        // service run that happened to start in the same second.
+        if (container !== "audit-logs" && parts.length > 1 && parts[1] !== "metadata.json") {
+          const manifest = new URL("/" + container + "/" + parts[0] + "/metadata.json", url)
+          const localManifest = await own(new Request(manifest, { method: "HEAD", headers: request.headers }))
+          if (localManifest.status !== 404) return localManifest.ok ? personal : localManifest
+        }
+      }
+      const result = await reader.read(container, parts.map(decodeURIComponent).join("/"), !!executionMetadata.getStore()?.requiresOriginal)
+      return request.method === "HEAD" ? new Response(null, result) : result
+    },
+  }
+}

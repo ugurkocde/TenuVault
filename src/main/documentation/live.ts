@@ -21,6 +21,7 @@ export type VerifySavedFile = () => Promise<"ok" | "failed" | "unavailable">
 export type SavedFileHandler = (path: string, action: SavedFileAction, verify: VerifySavedFile) => Promise<SavedFileResult>
 
 interface Context {
+  access?: (tenant: string, evidence: boolean) => Promise<void>
   deps: FeatureDeps
   appStore: KeyValueStore
   encrypted: boolean
@@ -120,6 +121,7 @@ export class LiveDocumentation {
     const current = () => this.current === ticket && ticket.saved === saved && ticket.expires > this.io.deps.now().getTime()
     const verify: VerifySavedFile = async () => {
       if (!current()) return "unavailable"
+      await this.io.access?.(ticket.document.tenantId, false)
       const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
       if (!binding) return "failed"
       if (binding.identity !== ticket.identity) return "unavailable"
@@ -149,6 +151,7 @@ export class LiveDocumentation {
     if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
     const verify = async () => {
       signal.throwIfAborted()
+      await this.io.access?.(tenantId, false)
       const binding = await this.bind(tenantId, signal)
       signal.throwIfAborted()
       if (ticket !== this.current || ticket.expires <= deps.now().getTime() || binding.identity !== ticket.identity) throw expired()

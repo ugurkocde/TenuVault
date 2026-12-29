@@ -1,8 +1,9 @@
+import { executionMetadata } from "./execution-metadata"
 import { namedSignInCode } from "../../shared/sign-in-errors"
 import { registerStorageToken } from "../storage/azure-seal"
 import { asPrecondition } from "./network-error"
 import { DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX } from "../../shared/constants"
-import { currentRouteTenant, localAccountFromUrl, routeUsesLocalStorage } from "../storage/blob-emulator"
+import { currentRouteAccount, currentRouteTenant, localAccountFromUrl, routeUsesLocalStorage } from "../storage/blob-emulator"
 
 export interface DelegatedToken {
   accessToken: string
@@ -15,6 +16,7 @@ export interface RequestAuthorization {
 }
 
 export interface FetchBridgeOptions {
+  history?: ReturnType<typeof import("../managed-backup/history").sharedHistory>
   /** Handles calls the route code makes to its own API. */
   dispatch: (request: Request) => Promise<Response>
   /** Returns a delegated token for the signed-in admin of `tenant`. */
@@ -78,7 +80,13 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
             { status: 403, headers: { "content-type": "application/xml", "x-ms-error-code": "AuthorizationFailure" } },
           )
         }
-        return await options.handleLocalBlob(new Request(input, init))
+        const request = new Request(input, init)
+        return await options.history?.read(request, options.handleLocalBlob) ?? await options.handleLocalBlob(request)
+      }
+
+      if (options.history && url.hostname.endsWith(".blob.core.windows.net") && ["GET", "HEAD"].includes(init?.method ?? (input instanceof Request ? input.method : "GET"))) {
+        const response = await options.history.read(new Request(input, init))
+        if (response) return response
       }
 
       const tokenPath = url.hostname === "login.microsoftonline.com" ? TOKEN_PATH.exec(url.pathname) : null
@@ -99,7 +107,17 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
             } catch (error) {
               return tokenError(403, "unauthorized_client", error)
             }
-            if (form.get("scope")?.includes("storage.azure.com") && routeUsesLocalStorage(tenant)) {
+            const metadata = executionMetadata.getStore()
+            const account = currentRouteAccount()
+            const local = routeUsesLocalStorage(tenant)
+            if (form.get("scope")?.includes("storage.azure.com") && (local ||
+              (metadata?.sharedRead && account && form.get("client_secret") === DELEGATED_CLIENT_SECRET && await options.history?.matches(tenant, account)))) {
+              // Restore routes can also update personal revert history. Acquire the user's
+              // storage credential only for direct traffic to this exact account.
+              if (!local && metadata && account) metadata.storageCredential = {
+                origin: "https://" + account + ".blob.core.windows.net", tenant: tenant.toLowerCase(),
+                get: () => delegatedTokenResponse(options, tenant, form),
+              }
               return Response.json({ token_type: "Bearer", access_token: LOCAL_STORAGE_TOKEN, expires_in: 3600, ext_expires_in: 3600 })
             }
             if (form.get("client_secret") === DELEGATED_CLIENT_SECRET) {
@@ -134,6 +152,16 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
         return response
       }
 
+      const credential = executionMetadata.getStore()?.storageCredential
+      if (credential?.origin === url.origin && credential.tenant === currentRouteTenant()?.toLowerCase()) {
+        const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+        if (headers.get("authorization") === "Bearer " + LOCAL_STORAGE_TOKEN) {
+          const response = await credential.get()
+          if (!response.ok) return response
+          headers.set("authorization", "Bearer " + (await response.json()).access_token)
+          init = { ...init, headers, redirect: "error" }
+        }
+      }
       const authorization = await options.authorizeRequest?.(url, input, init, currentRouteTenant())
       const authorizedUrl = authorization?.url
       authorization?.beforeDispatch?.()

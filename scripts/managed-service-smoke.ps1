@@ -25,6 +25,158 @@ $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
 if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
+    $info = [Diagnostics.ProcessStartInfo]::new("$bin\TenuVault.Service.exe", "client $id")
+    if ($FileCheck) {
+        $info.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $info.Arguments = "-NoProfile -NonInteractive -Command `"try { [void][IO.Directory]::GetFiles('$data\Backups'); exit 1 } catch [UnauthorizedAccessException] { exit 0 } catch { exit 2 }`""
+    }
+    $info.WorkingDirectory = $bin
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.LoadUserProfile = $true
+    $info.UserName = $User.Name
+    $info.Domain = $env:COMPUTERNAME
+    $info.Password = $User.Password
+    $info.RedirectStandardInput = $info.RedirectStandardOutput = $true
+    $child = [Diagnostics.Process]::Start($info)
+    if (!$FileCheck) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes((@{request=$Request} | ConvertTo-Json -Compress -Depth 12) + "`n")
+        $child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+    }
+    $child.StandardInput.Close()
+    return $child
+}
+function Receive-ProfileClient($Child, [int]$Expected=0) {
+    try {
+        $read = $Child.StandardOutput.ReadToEndAsync()
+        if (!$Child.WaitForExit(30000)) { $Child.Kill(); throw 'Profile client timed out' }
+        if ($Child.ExitCode -ne $Expected) { throw "Unexpected profile exit code $($Child.ExitCode)" }
+        if ($read.Result) { $read.Result | ConvertFrom-Json }
+    } finally { $Child.Dispose() }
+}
+function Test-RoleProfiles {
+    $usersCreated = @()
+    $groupsCreated = @()
+    $installer = "$bin\Install-TenuVaultService.ps1"
+    $helper = "$bin\TenuVault.Service.exe"
+    try {
+        foreach ($role in @('viewer','operator','outside','admin')) {
+            $suffix = [Guid]::NewGuid().ToString('N').Substring(0,12)
+            $username = "tvU$suffix"
+            $password = ConvertTo-SecureString ('T!8a' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+            $user = New-LocalUser -Name $username -Password $password
+            $usersCreated += @{Name=$username;Password=$password;Sid=$user.SID.Value}
+            $group = New-LocalGroup -Name "tvG$suffix"
+            $groupsCreated += $group
+            Add-LocalGroupMember -Group $group -Member $user
+            if (!(Get-LocalGroupMember -SID 'S-1-5-32-545' | Where-Object { $_.SID.Value -eq $user.SID.Value })) {
+                Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+            }
+        }
+        $viewer,$operator,$outside,$admin = $usersCreated
+        $viewerGroup,$operatorGroup,$outsideGroup,$adminGroup = $groupsCreated
+        $resolved = & $helper resolve "$env:COMPUTERNAME\$($viewerGroup.Name)" | ConvertFrom-Json
+        if ($resolved.sid -ne $viewerGroup.SID.Value -or $resolved.kind -ne 'group') { throw 'Incorrect group lookup' }
+        if ((& $helper mode $id) -ne 'operators') { throw 'Expected initial operators registration' }
+        # Exercise the actual rollback after the worker changed the schema and the live ACL.
+        & {
+            $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($installer,[ref]$null,[ref]$errors)
+            foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+            $root = $data
+            $before = [IO.File]::ReadAllText("$root\deployment.json")
+            $acl = (Get-Acl "$root\Backups").Sddl
+            function Start-CheckedService {
+                Start-Service -Name $name
+                if ((& $helper mode $id) -eq 'roles') { throw 'Injected health failure' }
+            }
+            $failed = $false
+            try { Set-RoleAccess 'S-1-5-32-544' } catch {
+                if ($_.Exception.Message -ne 'Injected health failure') { throw }
+                $failed = $true
+            }
+            $restored = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+            if (!$failed -or $restored.schemaVersion -ne 2 -or $restored.mode -ne 'operators' -or
+                (Get-Acl "$root\Backups").Sddl -ne $acl -or [IO.File]::ReadAllText("$root\deployment.json") -cne $before) {
+                throw 'Roles switch rollback failed'
+            }
+        }
+        & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm:$false
+        if ((& $helper mode $id) -ne 'roles') { throw 'Missing roles registration' }
+        $session = @('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id
+        if ($LASTEXITCODE -or $session.Count -ne 2) { throw 'Session did not handle consecutive requests' }
+        foreach ($reply in $session) {
+            if (($reply | ConvertFrom-Json).status.mode -ne 'roles') { throw 'Session lost its access mode' }
+        }
+        $access = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
+        $entries = @($access.assignments) + @(
+            @{sid=$viewerGroup.SID.Value;role='viewer';workloads=@('intune')},
+            @{sid=$operatorGroup.SID.Value;role='backupOperator';workloads=@('intune')},
+            @{sid=$adminGroup.SID.Value;role='administrator';workloads=@('intune','entra')}
+        )
+        $edit = @{action='saveAccess';expected=$access.revision;assignments=$entries}
+        $saved = Invoke-WorkerCheck (@{request=$edit} | ConvertTo-Json -Compress -Depth 12)
+        if ($saved.status.schemaVersion -ne 3 -or $saved.access.revision -ne 2) { throw 'Role assignments failed' }
+        $read = @{action='read'}
+        $result = Receive-ProfileClient (Start-ProfileClient $viewer $read)
+        if ($result.status.caller -ne $viewer.Sid -or $result.status.policy -or !$result.status.rights.'history.read') { throw 'Viewer identity or scope failed' }
+        Receive-ProfileClient (Start-ProfileClient $outside $read) 4
+        Receive-ProfileClient (Start-ProfileClient $viewer $read -FileCheck)
+        foreach ($user in @($viewer,$operator)) {
+            foreach ($action in @('recovery','saved','access')) {
+                $denied = Receive-ProfileClient (Start-ProfileClient $user @{action=$action})
+                if ($denied.code -ne 'denied' -or $denied.file) { throw 'A restricted account obtained privileged access' }
+            }
+        }
+        $status = (Receive-ProfileClient (Start-ProfileClient $operator $read)).status
+        $policy = @{action='save';expected=$status.revision;policy=$status.policy}
+        $policy.policy.schedule.time = '03:00'
+        $first = Start-ProfileClient $operator $policy
+        $second = Start-ProfileClient $admin $policy
+        $responses = @((Receive-ProfileClient $first),(Receive-ProfileClient $second))
+        if (@($responses | Where-Object code -eq 'stalePolicy').Count -ne 1 -or
+            @($responses | Where-Object { $_.status.revision -eq ($status.revision + 1) }).Count -ne 1) { throw 'Concurrent policy edit was lost' }
+        $edit.expected = 2
+        $first = Start-ProfileClient $admin $edit
+        $second = Start-ProfileClient $admin $edit
+        $responses = @((Receive-ProfileClient $first),(Receive-ProfileClient $second))
+        if (@($responses | Where-Object code -eq 'staleAccess').Count -ne 1 -or
+            @($responses | Where-Object { $_.access.revision -eq 3 }).Count -ne 1) { throw 'Concurrent access edit was lost' }
+        & $installer -TenantId $id -ResetAccess -AdministratorGroup $outsideGroup.Name -Confirm:$false
+        $reset = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($reset.access.revision -ne 4 -or $reset.access.assignments.Count -ne 5) { throw 'Reset removed assignments' }
+        & $installer -TenantId $id -Update -Confirm:$false
+        $updated = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($updated.status.mode -ne 'roles' -or $updated.access.revision -ne 4) { throw 'Update changed access' }
+        Set-DesktopPackage "$PSScriptRoot\win-unpacked"
+        Invoke-UpdateTask $false
+        $automatic = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($automatic.status.serviceVersion -ne $version -or $automatic.status.mode -ne 'roles' -or
+            $automatic.access.revision -ne 4) { throw 'Automatic update changed access' }
+        $edit.expected = 4
+        $edit.assignments = @($access.assignments)
+        $removed = Invoke-WorkerCheck (@{request=$edit} | ConvertTo-Json -Compress -Depth 12)
+        if ($removed.access.revision -ne 5) { throw 'Assignment removal failed' }
+        Receive-ProfileClient (Start-ProfileClient $viewer $read) 4
+    } finally {
+        foreach ($entry in $usersCreated) {
+            Remove-LocalUser -SID $entry.Sid -ErrorAction Continue
+            $entry.Password.Dispose()
+            for ($attempt=0; $attempt -lt 20; $attempt++) {
+                $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($entry.Sid)'" -ErrorAction Continue
+                if (!$profile -or !$profile.Loaded) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            if ($profile) { Remove-CimInstance -InputObject $profile -ErrorAction Continue }
+        }
+        foreach ($group in $groupsCreated) { Remove-LocalGroup -SID $group.SID -ErrorAction Continue }
+    }
+}
+
 function Test-WorkerStdio {
     # Match the host's anonymous pipes and environment, but run as the interactive administrator.
     # No key or other input is sent. The identity check must reject this account.
@@ -233,20 +385,18 @@ try {
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
     }
-    # Hold the only instance through both desktop connection waits.
+    # An idle connector must release the only instance before the next connection times out.
     $held = [IO.Pipes.NamedPipeClientStream]::new('.', $name, [IO.Pipes.PipeAccessRights]::ReadWrite,
         [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
     try {
         $held.Connect(5000)
-        foreach ($attempt in 1..2) {
-            '{"request":{"action":"read"}}' | & "$bin\TenuVault.Service.exe" client $id | Out-Null
-            if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
-        }
+        $next = Invoke-WorkerCheck '{"request":{"action":"read"}}'
+        if (!$next.status) { throw 'Idle client kept the listener' }
     } finally { $held.Dispose() }
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 2 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -384,6 +534,7 @@ process.stdout.write(digest)
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
         $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
+    Test-RoleProfiles
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }

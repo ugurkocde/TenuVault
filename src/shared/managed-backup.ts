@@ -1,3 +1,5 @@
+import type { AccessMode, Assignment, Rights, ManagedChannel, ChannelStatus, HistoryRequest, DesktopEvent, Workload } from "./managed-access"
+
 export interface S3Location {
   kind: "s3"
   region: string
@@ -40,6 +42,13 @@ export interface SharedConnection {
 }
 
 export type ManagedAction =
+  | { action: "access" | "run" }
+  | { action: "saveAccess"; expected: number; assignments: Assignment[] }
+  | { action: "activity"; before?: number }
+  | { action: "broker"; query: HistoryRequest }
+  | { action: "audit"; entry: import("../portal/lib/audit/types").AuditLogEntry }
+  | { action: "audit"; event: DesktopEvent }
+  | { action: "notifications"; channels: ManagedChannel[] }
   | { action: "read" | "cancelRenewal" | "recoverAudit" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
   | { action: "index"; before?: number }
   | { action: "discard"; expected: number; pending: number }
@@ -47,7 +56,8 @@ export type ManagedAction =
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
 export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
-export const MANAGED_PROTOCOL = 1
+export const MANAGED_PROTOCOL = 2
+export const ROLES_SCHEMA = 3
 export const MANAGED_SCHEMA = 2
 
 export function managedHandshake(version: string) {
@@ -55,10 +65,20 @@ export function managedHandshake(version: string) {
 }
 
 export function compatibleService(status: ManagedStatus) {
-  return !!status.serviceVersion && status.protocolVersion === MANAGED_PROTOCOL && status.schemaVersion === MANAGED_SCHEMA
+  if (!status.serviceVersion) return false
+  if (status.protocolVersion === 1) return status.schemaVersion === 2 && (!status.mode || status.mode === "operators")
+  return status.protocolVersion === MANAGED_PROTOCOL && (status.mode === "roles" ? status.schemaVersion === ROLES_SCHEMA && !!status.rights
+    : (!status.mode || status.mode === "operators") && status.schemaVersion === MANAGED_SCHEMA)
 }
 
 export interface ManagedStatus {
+  mode?: AccessMode
+  rights?: Rights
+  caller?: string
+  callerName?: string
+  workloads?: readonly Workload[]
+  channels?: ChannelStatus[]
+  retentionDays?: number
   recoveryFailed?: number
   auditInstance?: string
   auditLatest?: string

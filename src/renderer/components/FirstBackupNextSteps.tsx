@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { onboardingLink } from "./OnboardingCard"
@@ -28,6 +29,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
   const [recoverySaved, setRecoverySaved] = useState<boolean | null>(null)
   const [savingKey, setSavingKey] = useState(false)
   const [keyError, setKeyError] = useState("")
+  const { reason } = useTenantAccess(tenantId)
   const suggestion = suggestedSchedule(tenantId, plan)
 
   useEffect(() => {
@@ -78,12 +80,12 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
       <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
         {schedule
           ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.automaticBackupsAreOnSchedule", { schedule })}</p>
-          : <button type="button" className={onboardingLink} onClick={() => void turnOn()} disabled={scheduling || plan === null}>
+          : <button type="button" className={onboardingLink} onClick={() => void turnOn()} title={reason("backup.run")} disabled={!!reason("backup.run") || scheduling || plan === null}>
               {scheduling ? ui("onboarding.turningOnBackups") : suggestion.frequency === "daily" ? ui("common.turnOnDailyBackups") : ui("onboarding.turnOnWeeklyBackups")}
             </button>}
         {local && recoverySaved !== null && (recoverySaved
           ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.yourRecoveryKeyIsSaved")}</p>
-          : <button type="button" className={onboardingLink} onClick={() => void saveKey()} disabled={savingKey}>
+          : <button type="button" className={onboardingLink} onClick={() => void saveKey()} title={reason("recovery.key")} disabled={!!reason("recovery.key") || savingKey}>
               {savingKey ? ui("onboarding.savingRecoveryKey") : ui("onboarding.saveYourRecoveryKey")}
             </button>)}
       </div>

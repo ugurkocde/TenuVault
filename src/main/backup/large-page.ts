@@ -1,5 +1,7 @@
+import { sameSnapshot } from "../../shared/intune/compare"
+import { redactMcpPayload } from "../mcp/redactor"
 import { indexPath, LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard, type LargeEntry } from "../../shared/large-backup"
-import { typeForFolder } from "../../shared/intune/registry"
+import { typeForFolder, type Json } from "../../shared/intune/registry"
 import type { JsonFileReader } from "./large-files"
 
 /** One shard per large folder, with its total explicitly separate from the visible policies. */
@@ -72,14 +74,25 @@ export async function compareLargePage(folder: string, before: Record<string, an
   }
   const changes: Array<{ id: string; name?: string; change: "added" | "modified" | "removed" }> = []
   const changed = (entry: LargeEntry, change: "added" | "modified" | "removed") => changes.push({ id: entry.id, ...(entry.displayName ? { name: entry.displayName } : {}), change })
-  let examined = 0, unchanged = 0
+  const projected = [before, after].some(record => Array.isArray(record.RedactedFolders) && record.RedactedFolders.includes(folder))
+  let examined = 0, unchanged = 0, skipped = 0
   while (examined < LARGE_SHARD_ITEMS && changes.length < 200) {
     const [left, right] = await Promise.all([peek(0), peek(1)])
     if (!left && !right) break
     examined++
     if (!left || (right && right.id.toLowerCase() < left.id.toLowerCase())) { changed(right!, "added"); pos[1]++ }
     else if (!right || left.id.toLowerCase() < right.id.toLowerCase()) { changed(left, "removed"); pos[0]++ }
-    else { if (left.hash !== right.hash) changed(right, "modified"); else unchanged++; pos[0]++; pos[1]++ }
+    else {
+      if (left.hash === right.hash) unchanged++
+      else if (!projected) changed(right, "modified")
+      else {
+        const [a, b] = await Promise.all([readBefore(folder + "/" + left.file), readAfter(folder + "/" + right.file)])
+        if (sameSnapshot(redactMcpPayload(a) as Json, redactMcpPayload(b) as Json)) skipped++
+        else changed(right, "modified")
+      }
+      pos[0]++
+      pos[1]++
+    }
   }
-  return { changes, examined, unchanged, next: pos[0] < indexes[0]!.count || pos[1] < indexes[1]!.count ? pos : null }
+  return { changes, examined, unchanged, ...(skipped ? { notCompared: skipped } : {}), next: pos[0] < indexes[0]!.count || pos[1] < indexes[1]!.count ? pos : null }
 }

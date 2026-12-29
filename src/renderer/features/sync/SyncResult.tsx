@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { RestoreTargetAccess } from "../../components/RestoreAccess"
 import { PACK_REQUIRED } from "../../../shared/services/modules"
@@ -169,6 +170,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
   onDetails: (tenantId: string | null) => void
 }) {
   const ui = useUiText()
+  const { forTenant } = useTenantAccess(targets.map(entry => entry.target.targetTenantId))
   const box = useRef<HTMLDivElement>(null)
   const sourceNode = useRef<HTMLDivElement>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -305,7 +307,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
                     </Button>
                   )}
                   {(phase === "partial" || phase === "failed") && retryable(target) && (
-                    <Button type="button" size="sm" variant="secondary" disabled={retrying} aria-describedby={`retry-${id}`} onClick={() => onRetry(target)}>
+                    <Button type="button" size="sm" variant="secondary" title={forTenant(id, "restore", ["intune", "entra"])} disabled={!!forTenant(id, "restore", ["intune", "entra"]) || retrying} aria-describedby={`retry-${id}`} onClick={() => onRetry(target)}>
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       {ui("sync.retryFailed")}
                     </Button>

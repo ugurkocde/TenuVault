@@ -1,0 +1,116 @@
+# Roles and shared configuration for the Windows Backup Service
+
+Status: accepted design for the release after 0.7.0. It extends [shared administration](shared-administration-and-backup-destinations.md). There is one service per tenant and Windows computer. No settings leave the computer and nobody shares an interactive account.
+
+## Two access modes
+
+| Mode | Who can connect | Rights |
+| --- | --- | --- |
+| `operators` (0.7.0 behavior) | Members of the one operator group | Everything, including recovery key export |
+| `roles` | Principals with at least one assignment | Only what their assignments allow |
+
+An update never changes the mode. An elevated host administrator turns roles on with the installer script. No desktop action can turn them on or off.
+
+The service command line is the only record of the mode. The host requires the exact argument count, so a 0.7.0 host refuses a `roles` command line. `TenuVault.Service.exe mode <tenant>` prints `none`, `operators` or `roles` from the service registration and works for every local user.
+
+## Identity
+
+The host impersonates the pipe caller at identification level and reads the user SID and the **enabled** group SIDs from the Windows token. Deny-only groups do not count. The host passes them to the worker with each request. Neither the desktop nor a request body can supply an identity. Nested domain groups work because Windows expands them at sign-in. A membership change applies at the next Windows sign-in, while an assignment change applies to the next request.
+
+Assignable principals:
+
+- Local and domain users and groups with a relative ID of 1000 or higher, and the built-in Administrators group.
+- Entra users and groups (`S-1-12-1-…`, also entered as an object ID). They match only when Windows puts that SID in the token. The service never asks Microsoft Graph for membership and never trusts a name. The UI shows when a SID was last seen in a verified token, or that it has not been seen yet. The dependable alternative is a local or domain group.
+
+Everyone, Authenticated Users, Users, Guests, Domain Users, Domain Guests and other well-known broad principals are refused.
+
+## Roles and permissions
+
+Workloads are `intune` and `entra`. `entra` covers the `entra` and `conditionalAccess` modules. An assignment holds one principal, one role, one or both workloads, and optional sensitive permissions. Rights are the union of all matching assignments. A permission and its workload must come from the same assignment.
+
+| Permission | Viewer | Backup Operator | Restore Operator | Auditor | Administrator |
+| --- | --- | --- | --- | --- | --- |
+| `status` service status | yes | yes | yes | yes | yes |
+| `history.list` backup names, dates, results | yes | yes | yes | yes | yes |
+| `history.read` saved settings, compare, reports (workload) | yes | | yes | | |
+| `backup.run` run backups (workload) | | yes | | | |
+| `schedule.edit` shared schedule only (workload) | | yes | | | yes |
+| `restore` restores, reverts and other tenant writes (workload) | | | yes | | |
+| `audit.read` activity, audit log, compliance evidence | | | | yes | yes |
+| `config.edit` scope, retention, notifications, secondary copies, certificate, connection | | | | | yes |
+| `access.manage` assignments | | | | | yes |
+| `recovery.key` export the service recovery key | | | | | yes |
+| `raw.export` raw backup files, archives and unredacted values (workload) | opt-in | opt-in | opt-in | opt-in | opt-in |
+
+- `recovery.key` can also be added to another assignment. `raw.export` is never implied by a role. Both are shown separately from the role and named in the audit record when they change.
+- Administrator does not include restore or backup content. Add another assignment for that. This keeps duties separate, and self-assignment is visible in the audit.
+- `backup.run` and `schedule.edit` need every workload that the shared policy covers. An Intune operator cannot run or reschedule a policy that also backs up Entra ID.
+- A Backup Operator can change only the schedule. The service compares the whole policy and refuses any other difference without `config.edit`.
+
+## Service rules
+
+The worker authorizes each request before it acts. An unknown action is refused.
+
+- **Access history** has its own revision, separate from the policy revision. Both use the existing compare-and-insert write, so simultaneous edits cannot overwrite each other.
+- **Lockout protection.** An access edit is refused unless the caller remains an Administrator afterwards through their own token. An assignment that needs a SID the service cannot validate is refused.
+- **Entitlement.** Roles need Pro or MSP to be edited, run or scheduled. When the entitlement ends, enforcement stays on. Reading status, the audit and existing history and removing access keep working. Expiry never returns the service to `operators`.
+- **Status is filtered.** A caller receives only the fields their permissions cover, plus their own effective rights.
+- **Activity.** Each change and each refusal records the time, actor SID, action, result and a short structured detail. Access changes list the principals, roles, workloads and sensitive permissions added or removed. Repeated refusals of the same action by the same actor are combined. No record holds a token, key, webhook address or saved setting. Activity is paged and also goes to the tenant audit log with source `windows-service`.
+- **Shared notifications.** The service owns alerts about its own runs: failed, partial and successful backups, failing copies and an expiring certificate. A channel is a webhook or a Teams workflow. Its address and header secret stay in the encrypted service state and are write-only. Status shows the host and whether a secret is set. Personal alerts and change watching stay in each profile.
+- **Run now** uses the shared policy and the same claim as the schedule, so there is never more than one run.
+
+### Shared history
+
+The service reads backups for authorized users. In `roles` mode a restricted user needs neither file rights on the service folder nor an Azure role nor the recovery key.
+
+- The broker is read-only and serves only this tenant, the service's own primary account and the backup and audit containers. It has no write, delete, lease or container action.
+- `metadata.json` and run records need `history.list`, items need `history.read` for the workload of their folder, and the audit container needs `audit.read`. An unknown folder needs both workloads. Traversal, encoded separators and other containers are refused. Listings omit what the caller cannot read, and manifests omit item inventories of other workloads.
+- The service verifies a backup file against its manifest before returning it. Without `raw.export` or `restore` for that workload, secret values are replaced and the response is marked as redacted. A comparison shows such a value as not compared, never as changed. A redacted file can never be a restore source.
+- Restore Operators receive real values, since a restore needs them.
+- Responses are paged. The helper keeps a session process but opens the pipe for each request, so one reader cannot block the others.
+- A desktop can submit audit events of its own actions. The service validates them against a fixed shape and stamps the verified Windows SID.
+
+## Desktop enforcement
+
+In `roles` mode the main process checks each request for that tenant before it starts work, for interactive, scheduled, tray and MCP actions. The renderer hides or disables what is not allowed, but never decides.
+
+- A single table maps every IPC channel, API route and action to a permission and workload. An unmapped entry is refused for a governed tenant, and a test fails when a new channel or route has no mapping.
+- A request that names several tenants must be allowed for each governed tenant.
+- Rights come from the service and are cached for at most 15 seconds. Restores, exports and access edits always ask again. If the service is unavailable, governed actions stop with a clear message. **Disconnect does not lift enforcement.**
+- Existing Microsoft permission checks, restore safeguards, license gates and tenant isolation run as before. A role only ever removes rights.
+- Backup reads for the service's account go through the service. Personal local backups of the profile stay available beside shared history. The shared retention value applies to the service's account, and no cleanup runs while it is unknown.
+- `operators` and `none` keep the 0.7.0 behavior. macOS, lab builds and standalone profiles never call the service.
+
+## Setup, upgrade and recovery
+
+| Command (elevated, plus `-TenantId`) | Effect |
+| --- | --- |
+| `-EnableRoles -AdministratorGroup <group>` with install options | New installation in `roles` mode |
+| `-EnableRoles -AdministratorGroup <group>` on an existing service | Shows the change, asks for confirmation, then switches |
+| add `-KeepOperatorAccess` | Also gives the previous operator group all five roles, both workloads and both sensitive permissions, which equals its 0.7.0 rights |
+| `-ResetAccess -AdministratorGroup <group>` | Break glass: adds the group as Administrator, keeps other assignments and records the reset |
+
+Without `-KeepOperatorAccess` the previous group loses access until an Administrator assigns roles. The switch removes the group's read right on the local backup folder. It stops the service, changes the registration, starts it and runs the health check. A failure restores the previous registration, access rules and database. The database version changes only when roles are enabled, so an ordinary update can still roll back. A worker started in `operators` mode refuses a database that has roles.
+
+## Boundary
+
+Roles control what TenuVault and its service do. They do not control independent access:
+
+- Host administrators, SYSTEM and anyone who can change the service, its folder or the installed app can bypass roles.
+- A user with an Azure Blob data role, a storage key, a SAS or file rights can read backups outside TenuVault. Backups in Azure are not encrypted by TenuVault.
+- A user with Microsoft admin rights can change the tenant in the portal, with Graph or with a TenuVault copy on another computer.
+- Someone who exported a recovery key or raw backup keeps it after their role is removed.
+
+For restricted users, assign the least Microsoft role, give no Azure Blob data role and no file rights to service or copy folders, and do not hand out the recovery key. Shared history then reaches them only through the service.
+
+## What is shared
+
+| Shared, owned by the service | Per Windows profile |
+| --- | --- |
+| Schedule, blackout windows, backup scope, retention | Microsoft sign-in and tokens |
+| Secondary copy approval | Desktop preferences, language and theme |
+| Service notifications | Personal alerts and change watching |
+| App registration and storage details for onboarding | Personal schedules, local backups and their recovery key |
+| Role assignments, activity, run status, history | MCP client setup |
+
+Settings files never contain role assignments, channel addresses or keys.

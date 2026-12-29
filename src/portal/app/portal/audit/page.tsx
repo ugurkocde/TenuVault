@@ -1,5 +1,6 @@
 "use client"
 
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
 import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -209,7 +210,8 @@ function AuditPageContent() {
   const { status, error: licenseError, refresh: retryLicense } = useLicense()
   const license = tenantLicense(status, selectedTenant?.credentials?.tenantId)
   const plan = tenantPlan(license)
-  const allowed = allowsAuditLog(plan, license?.auditLog)
+  const { reason } = useTenantAccess(selectedTenant?.credentials?.tenantId)
+  const allowed = !reason("audit.read") && allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [statsError, setStatsError] = useState<string | null>(null)
@@ -649,6 +651,7 @@ function AuditPageContent() {
       </div>
     )
   }
+  if (reason("audit.read")) return <p className="p-8" role="status">{reason("audit.read")}</p>
   if (!allowed) return <RecentActivity />
 
   const notices = coverage ? auditActions(coverage) : []
@@ -789,7 +792,7 @@ function AuditPageContent() {
                   {ui("audit.autoRefresh")}
                 </label>
               </div>
-                <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
+                {reason("config.edit") ? <p>{reason("config.edit")}</p> : <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />}
               </div>
             </details>
             {confirmDialog}

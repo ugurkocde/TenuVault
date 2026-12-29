@@ -1,5 +1,6 @@
 "use client"
 
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { toast } from "@desktop/lib/toast"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -80,6 +81,7 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 /** Changes since the previous backup; `first` when no older backup exists. */
 function ChangesText({ backup, first }: { backup: BackupSummary; first: boolean }) {
   const ui = useUiText()
+  if (backup.redacted) return <span className="text-gray-500">{ui("roles.hidden")}</span>
   if (backup.failedItemsOnly) return <span className="text-gray-500">{ui("common.notCompared")}</span>
   const unknown = backup.unknownTypes?.length ?? 0
   const gap = unknown || backup.legacyReadFailure
@@ -149,6 +151,8 @@ export default function BackupRestorePage() {
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
   const sharedTenant = selectedTenant?.credentials?.tenantId
+  const { reason } = useTenantAccess(sharedTenant)
+  const restoreDenied = reason("restore")
   const plan = useTenantPlan(sharedTenant)
   const community = plan === "community"
   // Copying to other tenants is an MSP action; the main process also checks every target.
@@ -407,7 +411,7 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" title={reason("backup.run")} disabled={!tenant || !!reason("backup.run")} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
             {ui("common.runBackup")}
           </Button>
@@ -551,6 +555,7 @@ export default function BackupRestorePage() {
                           <div className="flex flex-wrap justify-end gap-2">
                             {tier && <span title={ui("backup.keptByTheMonthlyOr")} className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-gray-700">{tier === "Monthly" ? ui("backup.monthlyCopy") : tier === "Yearly" ? ui("backup.yearlyCopy") : ui("backup.monthlyAndYearlyCopy")}</span>}
                             {backup.profile && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{backup.profile}</span>}
+                            {backup.shared && <span className="text-xs font-medium">{ui("roles.shared")}</span>}
                             {backup.type && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", backup.type === "scheduled" ? "bg-blue-50 text-blue-700" : "bg-muted text-gray-700")}>{uiKnown(TRIGGER_LABEL[backup.type])}</span>}
                             <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{uiKnown(statusLabel(backup.status, backup.coverage))}</span>
                             {kind === "success" && !backup.coverage && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{ui("backup.coverageUnknown")}</span>}
@@ -615,6 +620,7 @@ export default function BackupRestorePage() {
       {/* Sidebar filters can also change the tab. Keep restore progress and results mounted. */}
       {tenant && (
         <div hidden={activeTab !== "restore"} className="space-y-6">
+          {restoreDenied && !restoreRunning ? <p role="status">{restoreDenied}</p> : <>
           <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />
           {!isLoading && !blockingError && <RestoreWizard
             key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
@@ -630,11 +636,12 @@ export default function BackupRestorePage() {
             copyCandidates={copyCandidates}
             otherTenant={otherTenant}
           />}
+          </>}
         </div>
       )}
 
       {tenant && !isLoading && !blockingError && activeTab === "drill" && (
-        <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
+        reason("restore", ["intune", "entra"]) ? <p>{reason("restore", ["intune", "entra"])}</p> : <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
       )}
 
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}
@@ -813,6 +820,8 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       const recorded = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
       return { folder, category, detail: recorded ? `${reason}. ${uiKnown(recorded)}` : reason }
     })
+  const { reason } = useTenantAccess(String(credentials.tenantId))
+  const raw = reason("raw.export")
   const maskedItems = (backup.maskedItems ?? []).filter(item => service === "all" || matchesBackupService(item.Folder, service))
   const access = omitted.filter(entry => entry.category === "access").length
   const unknown = omitted.filter(entry => entry.category === "unknown").length
@@ -844,21 +853,21 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
           <p className="text-sm text-gray-500">{backupDate(backup.timestamp)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={onChanges} disabled={!backup.changes || unavailable} title={backup.changes ? undefined : ui("backup.thereIsNoEarlierBackup")}>
+          <Button variant="outline" size="sm" onClick={onChanges} disabled={!!reason("history.read") || (!backup.changes && !backup.redacted) || unavailable} title={reason("history.read") || (backup.changes || backup.redacted ? undefined : ui("backup.thereIsNoEarlierBackup"))}>
             <GitBranch className="mr-1 h-4 w-4" />
             {ui("backup.viewChanges")}
           </Button>
-          <Button variant="outline" size="sm" onClick={onDownload} disabled={downloading || unavailable}>
+          <Button variant="outline" size="sm" onClick={onDownload} title={raw} disabled={!!raw || downloading || unavailable}>
             {downloading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Download className="mr-1 h-4 w-4" />}
             {backup.ordinaryOnlyExport ? ui("backup.downloadOrdinaryOnly") : ui("common.download")}
           </Button>
           {onDownloadOrdinary && (
-            <Button variant="outline" size="sm" onClick={onDownloadOrdinary} disabled={downloading || unavailable}>
+            <Button variant="outline" size="sm" onClick={onDownloadOrdinary} title={raw} disabled={!!raw || downloading || unavailable}>
               <Download className="mr-1 h-4 w-4" />
               {ui("backup.downloadOrdinaryOnly")}
             </Button>
           )}
-          <Button size="sm" className="bg-coral-600 text-white hover:bg-coral-700" onClick={onRestore} disabled={kind === "running" || backup.totalPolicies === 0 || unavailable}>
+          <Button size="sm" className="bg-coral-600 text-white hover:bg-coral-700" onClick={onRestore} title={reason("restore")} disabled={!!reason("restore") || kind === "running" || backup.totalPolicies === 0 || unavailable}>
             <RefreshCw className="mr-1 h-4 w-4" />
             {ui("backup.restoreFromThisBackup")}
           </Button>
@@ -925,11 +934,11 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
         <div>
           <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.contents")}</h3>
           <div className="space-y-4">
-            {auditTenant && backup.auditArchive && <AuditArchiveDetails key={`${auditTenant.credentials.tenantId}/${backup.id}`} backup={backup} tenant={auditTenant} />}
-            {auditTenant && backup.auditArchive && backup.auditArchivePartial && (
+            {!reason("audit.read") && auditTenant && backup.auditArchive && <AuditArchiveDetails key={`${auditTenant.credentials.tenantId}/${backup.id}`} backup={backup} tenant={auditTenant} />}
+            {!reason("audit.read") && auditTenant && backup.auditArchive && backup.auditArchivePartial && (
               <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm text-gray-700">{ui("backup.auditLogArchivedUpTo", { to: backupDate(backup.auditArchive.to) })}</p>
             )}
-            {auditTenant && backup.auditArchiveWarning && <p className="rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900">{uiKnown(AUDIT_ARCHIVE_WARNING)}</p>}
+            {!reason("audit.read") && auditTenant && backup.auditArchiveWarning && <p className="rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900">{uiKnown(AUDIT_ARCHIVE_WARNING)}</p>}
             {groups.map(group => (
               <section key={group.id} aria-label={uiKnown(group.label)}>
                 <h4 className="mb-2 text-sm font-medium text-gray-900">{uiKnown(group.label)}</h4>
@@ -948,7 +957,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
                             <span>{capitalize(uiKnown(type.label))}</span>
                             <span className="min-w-0 text-right">
                               {type.folder === "AutopilotDevices" && type.count > 0 && !unavailable && (
-                                <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" disabled={exportingDevices} onClick={onExportDevices}>
+                                <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" title={raw} disabled={!!raw || exportingDevices} onClick={onExportDevices}>
                                   {exportingDevices ? ui("backup.exporting") : ui("common.exportCsv")}
                                 </button>
                               )}
@@ -1003,6 +1012,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
 function AuditArchiveDetails({ backup, tenant }: { backup: BackupSummary; tenant: BackupTenant }) {
   const ui = useUiText()
   const notice = useSaveNotice()
+  const raw = useTenantAccess(tenant.credentials.tenantId).reason("raw.export")
   const window = backup.auditArchive!
   const exportAudit = (format: "csv" | "json") => void notice.save(async () => {
     const response = await fetch("/api/download-backup", {
@@ -1023,8 +1033,8 @@ function AuditArchiveDetails({ backup, tenant }: { backup: BackupSummary; tenant
       </div>
       <p className="mt-1 text-xs text-gray-600">{ui("backup.auditLogWindow", { from: backupDate(window.from), to: backupDate(window.to) })}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={notice.saving} onClick={() => exportAudit("json")}>{ui("backup.exportAuditLogJson")}</Button>
-        <Button variant="outline" size="sm" disabled={notice.saving} onClick={() => exportAudit("csv")}>{ui("common.exportCsv")}</Button>
+        <Button variant="outline" size="sm" title={raw} disabled={!!raw || notice.saving} onClick={() => exportAudit("json")}>{ui("backup.exportAuditLogJson")}</Button>
+        <Button variant="outline" size="sm" title={raw} disabled={!!raw || notice.saving} onClick={() => exportAudit("csv")}>{ui("common.exportCsv")}</Button>
       </div>
       <Notice result={notice.result} onDismiss={notice.clear} className="mt-2" />
     </div>

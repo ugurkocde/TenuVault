@@ -1,4 +1,5 @@
 import { graphCaller, locateLive, readLive, type GraphCall } from "../../portal/lib/policies/graph-restore"
+import { containsRedaction, redactMcpPayload } from "./redactor"
 import { sameSnapshot } from "../../shared/intune/compare"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { typeForFolder } from "../../shared/intune/registry"
@@ -73,7 +74,9 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
       if (!current) { results.push({ ...base, status: "missing_in_live" }); continue }
       const { assignments: _a, ...wanted } = typeof current.id === "string" ? { ...snapshot, id: current.id } : snapshot
       const { assignments: _b, ...now } = current
-      const matches = sameSnapshot(wanted, now) && (assignmentsUnread(type, snapshot) ||
+      const hidden = containsRedaction(wanted)
+      if (hidden) warnings.add("Redacted values were not compared.")
+      const matches = sameSnapshot(wanted, hidden ? redactMcpPayload(now) as typeof now : now) && (assignmentsUnread(type, snapshot) ||
         sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
       results.push({ ...base, status: matches ? "matches" : "modified", ...liveFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
     } catch (error) {

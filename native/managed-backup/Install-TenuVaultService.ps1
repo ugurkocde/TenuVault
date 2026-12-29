@@ -1,8 +1,12 @@
 #Requires -RunAsAdministrator
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [Parameter(Mandatory, ParameterSetName='Tenant')][Guid]$TenantId,
     [Parameter(Mandatory, ParameterSetName='Automatic')][switch]$UpdateAll,
+    [Parameter(ParameterSetName='Tenant')][switch]$EnableRoles,
+    [Parameter(ParameterSetName='Tenant')][string]$AdministratorGroup,
+    [Parameter(ParameterSetName='Tenant')][switch]$KeepOperatorAccess,
+    [Parameter(ParameterSetName='Tenant')][switch]$ResetAccess,
     [string]$OperatorGroup,
     [string]$AzureStorageAccount,
     [string]$SecondaryFolder,
@@ -25,6 +29,11 @@ if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantI
     throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
 }
 
+if (($EnableRoles -and $ResetAccess) -or ($KeepOperatorAccess -and !$EnableRoles) -or
+    (($EnableRoles -or $ResetAccess) -ne [bool]$AdministratorGroup) -or ($Remove -and ($EnableRoles -or $ResetAccess))) {
+    throw 'Choose -EnableRoles or -ResetAccess with -AdministratorGroup. Only -EnableRoles accepts -KeepOperatorAccess.'
+}
+$deploymentArguments = @($PSBoundParameters.Keys | Where-Object { $_ -in @('OperatorGroup','AzureStorageAccount','SecondaryFolder','S3Bucket','S3Region','S3Prefix','S3AccountId','S3KmsKey','AwsProfile','AwsConfigFile') })
 $programFiles = [Environment]::GetFolderPath('ProgramFiles')
 $taskName = 'TenuVault Backup Service Updates'
 $source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
@@ -398,6 +407,93 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     }
     Write-UpdateResult 'updated'
 }
+function Get-AccessRegistration([string]$Image) {
+    if ($Image -cnotmatch '^(?<base>"[^"]+" service [a-f0-9-]{36} (?<sid>S-1-[0-9-]+))(?<roles> roles)?\z') {
+        throw 'Unexpected service registration.'
+    }
+    return @{ Operator=$Matches.sid; Roles=[bool]$Matches.roles; Base=$Matches.base }
+}
+function Assert-DatabaseMode([string]$Root, [bool]$Roles) {
+    $file = Join-Path $Root 'managed.sqlite'
+    if (!(Test-Path -LiteralPath $file)) { return }
+    $stream = [IO.File]::OpenRead($file)
+    try {
+        $header = [byte[]]::new(64)
+        if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,16) -cne "SQLite format 3`0") {
+            throw 'Cannot determine the saved service database version.'
+        }
+        if (!$Roles -and ($header[60] -or $header[61] -or $header[62] -or $header[63] -ge 3 -or
+            (Test-Path -LiteralPath "$file-wal") -or (Test-Path -LiteralPath "$file-journal"))) {
+            throw 'Saved access data requires -EnableRoles and -AdministratorGroup.'
+        }
+    } finally { $stream.Dispose() }
+}
+function Set-ServiceImage([string]$Image) {
+    $result = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Service -Filter "Name='$name'") -MethodName Change -Arguments @{PathName=$Image}
+    if ($result.ReturnValue) { throw 'Windows refused the service registration change.' }
+}
+function Set-AccessDeployment([string]$Path, [string]$Administrator, [string]$Operator, [bool]$Reset) {
+    $config = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $access = @{ administrator=$Administrator; actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    if ($Operator) { $access.operator = $Operator }
+    if ($Reset) { $access.resetId = [Guid]::NewGuid().ToString() }
+    $config | Add-Member -NotePropertyName access -NotePropertyValue $access -Force
+    [IO.File]::WriteAllText($Path,($config | ConvertTo-Json -Compress -Depth 10))
+}
+function Set-RoleAccess([string]$Administrator) {
+    $registration = Get-AccessRegistration $existing.PathName
+    if ($registration.Roles -ne [bool]$ResetAccess) { throw 'Use -EnableRoles for operators, or -ResetAccess for an existing roles service.' }
+    if ($KeepOperatorAccess) { Assert-OperatorGroup $registration.Operator }
+    $history = Join-Path $root 'Backups'
+    $deployment = Join-Path $root 'deployment.json'
+    $snapshot = Join-Path $root ('switch-' + [Guid]::NewGuid())
+    $files = @('deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','state.bin')
+    $wasRunning = $existing.State -eq 'Running'
+    Stop-Service -Name $name
+    $complete = $false
+    try {
+        foreach ($path in @($root,$history) + @($files | ForEach-Object { Join-Path $root $_ })) {
+            if ((Test-Path -LiteralPath $path) -and ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw 'Unexpected link in the service data directory.'
+            }
+        }
+        $oldAcl = Get-Acl -LiteralPath $history
+        [void](New-Item $snapshot -ItemType Directory)
+        foreach ($file in $files) {
+            $path = Join-Path $root $file
+            if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $snapshot }
+        }
+        $complete = $true
+        $acl = Get-Acl -LiteralPath $history
+        foreach ($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.IdentityReference.Value -eq $registration.Operator -and $rule.AccessControlType -eq 'Allow') {
+                $acl.RemoveAccessRuleSpecific($rule)
+            }
+        }
+        Set-Acl -LiteralPath $history -AclObject $acl
+        $keep = if ($KeepOperatorAccess) { $registration.Operator } else { '' }
+        Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)
+        Set-ServiceImage ($registration.Base + ' roles')
+        Start-CheckedService
+    } catch {
+        if ($complete) {
+            Stop-Service -Name $name
+            foreach ($file in $files) {
+                $saved = Join-Path $snapshot $file
+                $path = Join-Path $root $file
+                if (Test-Path -LiteralPath $saved) { Copy-Item -LiteralPath $saved -Destination $path -Force }
+                elseif (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+            }
+            Set-Acl -LiteralPath $history -AclObject $oldAcl
+            Set-ServiceImage $existing.PathName
+        }
+        if ($wasRunning) { Start-CheckedService }
+        if (Test-Path -LiteralPath $snapshot) { Remove-Item -LiteralPath $snapshot -Recurse -Force }
+        throw
+    }
+    Remove-Item -LiteralPath $snapshot -Recurse -Force
+}
+
 function Install-OrRemoveService {
     $name = "TenuVaultBackup-$TenantId"
     $root = Join-Path $env:ProgramData $name
@@ -413,8 +509,18 @@ function Install-OrRemoveService {
         Write-Output "Kept encrypted data in $root."
         return
     }
+    if ($EnableRoles -or $ResetAccess) {
+        $administrator = Resolve-OperatorGroupSid $AdministratorGroup
+        Assert-OperatorGroup $administrator
+        if ($existing) {
+            if ($deploymentArguments.Count) { throw 'Change access separately from deployment options.' }
+            Set-RoleAccess $administrator
+            return
+        }
+        if ($ResetAccess -or $KeepOperatorAccess) { throw 'This access change requires an installed service.' }
+    }
     if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
-    if (!$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
+    if (!$OperatorGroup -and !$EnableRoles) { throw 'Specify a trusted Windows operator group.' }
     if ($AwsProfile -and $AwsProfile -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid AWS profile.' }
     if ($AwsConfigFile -and !$AwsConfigFile.StartsWith($programFiles + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Use an administrator-controlled AWS config file under Program Files.' }
     if ($AwsConfigFile) {
@@ -427,7 +533,7 @@ function Install-OrRemoveService {
     if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
     if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
     if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-    $sid = Resolve-OperatorGroupSid $OperatorGroup
+    $sid = if ($OperatorGroup) { Resolve-OperatorGroupSid $OperatorGroup } else { $administrator }
     Assert-OperatorGroup $sid
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
     $acl = New-Object Security.AccessControl.DirectorySecurity
@@ -441,6 +547,7 @@ function Install-OrRemoveService {
         $directory = Get-Item -LiteralPath $root -Force
         if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
+        Assert-DatabaseMode $root ([bool]$EnableRoles)
         Set-Acl -LiteralPath $root -AclObject $acl
         Reset-ServiceContents $root $admin
     } else {
@@ -454,6 +561,7 @@ function Install-OrRemoveService {
     try {
         Copy-ServiceFiles $bin
         $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
+        if ($EnableRoles) { $line += ' roles' }
         # Omit the password for the virtual service account.
         $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
             Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
@@ -473,7 +581,7 @@ function Install-OrRemoveService {
         foreach ($rule in $historyAcl.Access) {
             if (!$rule.IsInherited) { $historyAcl.RemoveAccessRuleSpecific($rule) }
         }
-        if (!$AzureStorageAccount) {
+        if (!$AzureStorageAccount -and !$EnableRoles) {
             $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
         }
         Set-Acl -LiteralPath $history -AclObject $historyAcl
@@ -482,6 +590,7 @@ function Install-OrRemoveService {
         if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
         $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
+        if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' $false }
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
         Start-CheckedService
         Register-UpdateTask
@@ -493,6 +602,12 @@ function Install-OrRemoveService {
     Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
 }
 
+if ($EnableRoles -or $ResetAccess) {
+    $change = if ($ResetAccess) { "Add $AdministratorGroup as Administrator and retain existing assignments" }
+        elseif ($KeepOperatorAccess) { "Enable roles with $AdministratorGroup as Administrator and retain all operator permissions through the service" }
+        else { "Enable roles with $AdministratorGroup as Administrator and remove previous operator access" }
+    if (!$PSCmdlet.ShouldProcess("TenuVaultBackup-$TenantId",$change)) { return }
+} elseif ($WhatIfPreference) { return }
 if (!$Remove) { Assert-InstallPath }
 # Serialize task, manual changes and last-service removal across Windows sessions.
 $lockPath = Join-Path $programFiles 'TenuVaultBackup.lock'

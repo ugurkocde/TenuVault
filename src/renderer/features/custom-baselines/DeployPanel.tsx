@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import type { ExistingPolicyAction } from "../../../shared/oib/types"
 import { ExistingPolicyActionSelect } from "../../components/oib/ExistingPolicyActionSelect"
@@ -36,6 +37,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
   const opened = selected ? JSON.parse(selected) as { tenantId: string; id: string } : null
   const openedTenant = opened ? targets.find((entry) => entry.credentials?.tenantId === opened.tenantId) ?? tenant : null
   const detail = useQuery({ queryKey: ["custom-baselines", "deployment", selected], queryFn: () => getDeployment(openedTenant!, opened!.id), enabled: !!opened && !!openedTenant })
+  const denied = useTenantAccess([owner, targetId]).reason("restore", ["intune", "entra"])
   const other = target.credentials?.tenantId !== tenant.credentials?.tenantId
   const { confirm, confirmDialog } = useConfirm()
 
@@ -90,7 +92,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
               ))}
             </div>
           </fieldset>
-          <Button type="button" disabled={busy} onClick={() => void deploy()}>{busy ? ui("customBaselines.readingTheTargetTenant") : ui("customBaselines.planDeploymentIntoTargetName", { targetName: target.name })}</Button>
+          <Button type="button" title={denied} disabled={!!denied || busy} onClick={() => void deploy()}>{busy ? ui("customBaselines.readingTheTargetTenant") : ui("customBaselines.planDeploymentIntoTargetName", { targetName: target.name })}</Button>
         </section>
       )}
 

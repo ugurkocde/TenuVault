@@ -16,6 +16,7 @@ import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shar
 import { backupRef, DriftPairError, selectBackupPair, summarizeDrifts, type BackupMetadata, type Drift, type DriftChange, type DriftResult, type DriftScanProgress, type DriftWarning, type SelectedBackup } from "../../../../shared/intune/drift"
 import { CANCELLED_HEADER, driftScanHooks, type DriftScanHooks } from "~/lib/drift/scan-hooks"
 import { mapLimit } from "../../../../shared/map-limit"
+import { REDACTED as hiddenValue } from "../../../../main/mcp/redactor"
 import { REDACTED, redactEncryptedValues, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
@@ -772,6 +773,7 @@ export function compareObjects(
   path: string = '',
   context: any = { parent: null, arrayIndex: null }
 ): { field: string; oldValue: any; newValue: any; displayName?: string; secret?: true }[] {
+  if (oldObj === hiddenValue || newObj === hiddenValue) return []
   if (path === '') {
     oldObj = withoutTokenSync(roleAssignmentSnapshot(oldObj, "arrays"))
     newObj = withoutTokenSync(roleAssignmentSnapshot(newObj, "arrays"))
@@ -856,6 +858,7 @@ export function compareObjects(
     
     const oldValue = oldObj?.[key]
     const newValue = newObj?.[key]
+    if (oldValue === hiddenValue || newValue === hiddenValue) continue
     const currentPath = path ? `${path}.${key}` : key
     
     if (typeof oldValue === 'object' && typeof newValue === 'object' && oldValue !== null && newValue !== null) {

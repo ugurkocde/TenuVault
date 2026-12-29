@@ -42,3 +42,10 @@ it("rejects malformed, duplicate and out-of-order inventory entries and incomple
   const before = descriptor(1); before.LargeItems[folder]!.complete = false
   await expect(compareLargePage(folder, before, descriptor(1), [0, 0], async () => [], async () => [])).rejects.toThrow("completely")
 })
+it("does not label a hidden-only fingerprint difference as modified", async () => {
+  const metadata = { ...descriptor(1), RedactedFolders: [folder] }
+  const read = (changed: boolean) => async (path: string) => path === indexPath(folder, 0)
+    ? [entry(0, changed)] : { id: entry(0).id, password: changed ? "after" : "before" }
+  expect(await compareLargePage(folder, metadata, metadata, [0, 0], read(false), read(true)))
+    .toMatchObject({ changes: [], notCompared: 1, unchanged: 0 })
+})

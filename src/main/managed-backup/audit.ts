@@ -1,3 +1,7 @@
+import { projectEntry } from "~/lib/audit/projection"
+import { ServiceError } from "./access"
+import type { AuditLogEntry } from "~/lib/audit/types"
+import type { Activity } from "../../shared/managed-access"
 import { auditFacts } from "../api/audit-coverage"
 import { AuditSink } from "../api/audit-sink"
 import { backupAudit, reconcileBackupAudit } from "../backup/audit"
@@ -6,7 +10,7 @@ import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/co
 import { backupStoragePath } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AuditStorageService } from "~/lib/audit/storage"
-import { quarantineDamagedEvents, moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
+import { validEntry, readyForDelivery, quarantineDamagedEvents, moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import type { KeyValueStore } from "../storage/secure-store"
 
@@ -31,7 +35,8 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     store, serviceWorker: true, bind: () => undefined,
     transport: async (target, entry) => {
       if (entry.user.tenantId !== tenant) throw new Error("Unexpected local account")
-      return new AuditStorageService({ storageAccountName: target, accessToken: await token(target, entry.job?.registrationId),
+      return new AuditStorageService({ storageAccountName: target, accessToken: await token(target,
+        entry.job?.registrationId ?? (entry.details?.serviceAction && target === account && !local ? reader().registrationId : undefined)),
         provisionContainer: target === localStorageAccountName(tenant), fetch })
     },
   })
@@ -87,7 +92,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     const sources = queuedAccounts().filter(source => source !== account)
     for (const originalAccount of [account, ...sources]) {
       for (const entry of pendingEvents(originalAccount)) {
-        if (entry.user.tenantId !== tenant) continue
+        if (entry.user.tenantId !== tenant || !readyForDelivery(entry)) continue
         try {
           const tokens = local ? undefined : reader()
           const service = new AuditStorageService({ storageAccountName: account, fetch,
@@ -109,6 +114,29 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   }
   return {
     callbacks,
+    async desktop(input: AuditLogEntry, windowsSid: string) {
+      if (!validEntry(input) || input.user.tenantId !== tenant || Buffer.byteLength(JSON.stringify(input)) > 60000 ||
+        !/^[a-zA-Z0-9-]{1,128}$/.test(input.id) || new Date(input.timestamp).toISOString() !== input.timestamp ||
+        input.details?.source === "windows-service") throw new ServiceError("invalid")
+      const entry = projectEntry({ ...input, windowsSid })
+      // Immutable PUT verifies duplicate event IDs. The desktop retains its encrypted
+      // outbox entry until the service confirms delivery.
+      const storage = new AuditStorageService({ storageAccountName: account, fetch, provisionContainer: local,
+        accessToken: local ? "" : await reader().storage() })
+      await storage.deliver(entry, false)
+    },
+    activity(event: Activity) {
+      const success = event.result === "succeeded"
+      const user = { id: event.actor, name: event.actor, email: "" }
+      return sink.record({ tenantId: tenant, storageAccountName: account, user }, {
+        eventType: event.result === "refused" ? AuditEventType.SECURITY_PERMISSION_DENIED : AuditEventType.CONFIG_UPDATED,
+        action: event.detail.added ? "Change service access" : "Windows service activity",
+        resource: { type: "configuration", id: tenant, name: "Windows service" },
+        severity: success ? AuditSeverity.INFO : AuditSeverity.WARNING,
+        result: success ? AuditResult.SUCCESS : AuditResult.FAILURE,
+        details: { source: "windows-service", serviceAction: event.action, outcome: event.result, count: event.count, ...event.detail },
+      }).catch(warn)
+    },
     gaps: () => auditFacts(store).gaps(tenant).filter(row => row.source === "device" || row.source === "queue"),
     failures: () => sink.failureRanges(tenant).map(row => ({ ...row, source: "windows-service" as const })),
     failure: () => {

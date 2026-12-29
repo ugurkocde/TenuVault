@@ -17,6 +17,7 @@ interface Options {
   path: string
   primary: () => string
   guard?: (path: string) => void
+  authorize?: (tenant: string) => Promise<void>
   allowed: (tenant: string) => boolean
   source: (intent: CopyIntent) => (path: string) => Promise<Buffer>
   account: (tenant: string) => string | undefined
@@ -164,6 +165,7 @@ export class DesktopCopies {
   private async drain(tenant: string, retry: boolean) {
     const config = this.config(tenant)
     if (!config || !this.options.allowed(tenant)) return
+    await this.options.authorize?.(tenant)
     if (retry) this.queue.retry(config.id, tenant)
     if (!this.queue.status(config.id, tenant).pending) return
     const keys = this.options.keys.existingKeyring()

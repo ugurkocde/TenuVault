@@ -1,3 +1,9 @@
+import { isDeepStrictEqual } from "node:util"
+import { ServiceAccess, ServiceError, type Bootstrap } from "./access"
+import { historyBroker } from "./broker"
+import { serviceNotifications } from "./notifications"
+import { can, DESKTOP_ACTIONS, SERVICE_ACTIONS, WORKLOADS, workloadsForSelection,
+  type AccessMode, type Permission, type Workload } from "../../shared/managed-access"
 import { managedAudit } from "./audit"
 import { allowsAuditLog } from "../../shared/plans"
 import { DEFAULT_SELECTION } from "../../shared/services/modules"
@@ -11,7 +17,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, ROLES_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
 import { decodeToken, entitlementCurrent } from "../license/service"
@@ -40,9 +46,9 @@ export function readServiceUpdate(executable: string): ManagedStatus["lastUpdate
   } catch { /* No update yet, or a concurrent replacement. */ }
 }
 
-export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer) {
+export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer, mode: AccessMode = "operators") {
   const trusted = publicKeys.map(key => createPublicKey(key))
-  const deployment: { account?: string; secondary?: CopyLocation; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
+  const deployment: { access?: Bootstrap; account?: string; secondary?: CopyLocation; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
   if (deployment.awsProfile) process.env.AWS_PROFILE = deployment.awsProfile
   if (deployment.awsConfigFile) process.env.AWS_CONFIG_FILE = deployment.awsConfigFile
   const local = localStorageAccountName(tenant)
@@ -66,10 +72,15 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
     },
   })
+  const schema = mode === "roles" ? ROLES_SCHEMA : MANAGED_SCHEMA
+  const db = new DatabaseSync(join(root, "managed.sqlite"))
+  const priorSchema = Number(db.prepare("PRAGMA user_version").get()?.user_version)
+  if (priorSchema > schema || (mode === "operators" && db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get())) {
+    db.close()
+    throw new Error("Unsupported service database")
+  }
   const auditInstance = state.get("audit.instance") ?? randomBytes(16).toString("hex")
   if (!state.get("audit.instance")) state.set("audit.instance", auditInstance)
-  const db = new DatabaseSync(join(root, "managed.sqlite"))
-  if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > MANAGED_SCHEMA) throw new Error("Unsupported service database")
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
   if (!db.prepare("PRAGMA table_info(operations)").all().some(column => column.name === "completed")) {
     db.exec("ALTER TABLE operations ADD COLUMN completed INTEGER")
@@ -108,7 +119,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     enrolled: (_, id) => id === destinationId,
   })
   const policies = access("service", true)
-  db.exec(`PRAGMA user_version=${MANAGED_SCHEMA}`)
+  if (mode === "operators") db.exec(`PRAGMA user_version=${MANAGED_SCHEMA}`)
   if (previousAccount !== account) {
     // Pause before publishing the new binding so a crash cannot enable an unattended run.
     policies.pauseForStorageChange(tenant)
@@ -152,22 +163,36 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     return fetch(request, { redirect: "error" })
   }
   const audit = managedAudit(state, tenant, account, serviceVersion, auditFetch, () => serviceReader(tenant))
+  const publishing = new Set<Promise<void>>()
+  const roles = mode === "roles" ? new ServiceAccess(db, deployment.access, event => {
+    const task = audit.activity(event).finally(() => publishing.delete(task))
+    publishing.add(task)
+  }) : undefined
+  const broker = historyBroker(tenant, account, serviceFetch, async () => account === local ? "" : serviceReader(tenant).storage())
+  const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
   let controller = new AbortController()
   let delivery: Promise<void> | undefined
-  const tick = async () => {
+  const tick = async (claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>) => {
     if (running) return
     lastTick = new Date().toISOString()
     delivery ??= audit.retry().finally(() => { delivery = undefined })
     const entitlement = proof()
-    if (!entitlement) return
+    if (!entitlement) {
+      if (claim) policies.finish(tenant, claim.token, { status: "Cancelled", message: "", retry: false })
+      return
+    }
     running = true
+    let handedOff = false
     try {
       const now = Date.now()
+      const identity = reader.status(tenant)
+      if (identity) alerts.certificate(identity.notAfter, identity.renewalPending)
       if (now - Number(state.get("seen") ?? 0) > 3600_000) state.set("seen", String(now))
       if (!transfer) controller = new AbortController()
       const signal = AbortSignal.any([controller.signal, shutdown.signal])
+      handedOff = true
       const result = await runManagedTick({
-        policies, account, store, queue, signal, keys: () => keys.existingKeyring(),
+        policies, account, store, queue, signal, claim, copyFailed: alerts.copyFailed, keys: () => keys.existingKeyring(),
         key: () => keys.keyring()[0]!,
         background: work => {
           if (!transfer) transfer = work().finally(() => { transfer = undefined })
@@ -182,15 +207,19 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
-    delivery ??= audit.retry().finally(() => { delivery = undefined })
+      delivery ??= audit.retry().finally(() => { delivery = undefined })
+      if (result.staging === "failed") alerts.copyFailed()
       const last = result.reconciled
         ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
       if (last) {
+        alerts.backup(last.status, last.time, last.backup)
         const record = JSON.stringify(last)
         state.setMany({ last: record, ...(last.status === "Completed" && last.backup ? { lastSuccess: record } : {}) })
       }
     } catch {
+      if (claim && !handedOff) policies.finish(tenant, claim.token, { status: "Failed", message: "" })
+      alerts.backup("Failed", new Date().toISOString())
       state.set("last", JSON.stringify({ time: new Date().toISOString(), status: "Check service identity, storage and license" }))
     } finally { running = false }
   }
@@ -207,29 +236,100 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     while (running) await new Promise(resolve => setTimeout(resolve, 100))
     await transfer
     await delivery
+    await Promise.allSettled(publishing)
     db.close()
   }
-  const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }, mark?: (step: RequestStep) => void) => {
-    mark?.("caller")
-    if (!/^S-1-[0-9-]+$/.test(actor)) throw new Error("Missing caller")
-    const { request, token } = input
+  type Input = { token?: string; request: ManagedAction }
+  const execute = async (sids: string[], { request, token }: Input, mark?: (step: RequestStep) => void) => {
+    const actor = sids[0]!
+    const action = request?.action
+    mark?.("authorize")
+    if (!SERVICE_ACTIONS.includes(action)) throw new ServiceError("denied")
+    let rights = roles?.identify(sids)
+    const operator = access(actor)
+    const policy = operator.read(tenant)?.policy
+    const workloads = workloadsForSelection(policy?.selection)
+    const requireRight = (permission: Permission, scopes?: readonly Workload[]) => {
+      if (!can(rights, permission, scopes)) throw new ServiceError("denied")
+    }
+    if (roles) {
+      switch (action) {
+        case "read": case "audit": case "broker": requireRight("status"); break
+        case "access": case "saveAccess": requireRight("access.manage"); break
+        case "activity": requireRight("audit.read"); break
+        case "recovery": case "saved": requireRight("recovery.key"); break
+        case "index": requireRight("config.edit"); break
+        case "run": requireRight("backup.run", workloads); break
+        case "save": {
+          if (!can(rights, "config.edit") && !can(rights, "schedule.edit", workloads)) throw new ServiceError("denied")
+          const next = operator.validate(tenant, request.policy, true)
+          if (request.expected !== (operator.read(tenant)?.revision ?? 0)) throw new ServiceError("stalePolicy")
+          const connectionChanged = request.connection !== undefined && !isDeepStrictEqual(request.connection, JSON.parse(state.get("connection") ?? "null"))
+          if (!policy || connectionChanged || !isDeepStrictEqual({ ...policy, schedule: next.schedule }, next)) requireRight("config.edit")
+          if (!policy || !isDeepStrictEqual(policy.schedule, next.schedule)) {
+            requireRight("schedule.edit", workloadsForSelection(next.selection))
+            if (policy) requireRight("schedule.edit", workloads)
+          }
+          break
+        }
+        case "cancelRenewal": case "recoverAudit": case "retryCopies": case "certificate": case "acknowledge":
+        case "discard": case "verify": case "notifications": requireRight("config.edit"); break
+        default: throw new ServiceError("denied")
+      }
+    } else if (["access", "saveAccess", "audit", "broker"].includes(action)) throw new ServiceError("denied")
     mark?.("entitlement")
     if (token && token !== state.get("entitlement")) {
       const incoming = proof(token), current = decodeToken(state.get("entitlement") ?? "", trusted)
       if (incoming && Number.isFinite(incoming.iat) && (!current || !Number.isFinite(current.iat)
         || incoming.iat > current.iat || (incoming.iat === current.iat && incoming.exp > current.exp))) state.set("entitlement", token)
     }
-    mark?.("access")
-    const operator = access(actor)
     mark?.("authorize")
-    const action = request.action
-    if (action !== "read" && action !== "discard" && action !== "recoverAudit" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
-    const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    const exempt = roles ? ["read", "discard", "access", "saveAccess", "activity", "audit", "broker", "recoverAudit"] : ["read", "activity", "discard", "recoverAudit"]
+    if (!exempt.includes(action) && !proof(roles ? undefined : token)) throw new ServiceError("entitlement")
+    const operation = !roles && action !== "activity" && action !== "read" && !(action === "index" && request.before) &&
+      db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let recoveryFailed: number | undefined
     let file: string | undefined
     let index
-    if (action === "index") {
+    let snapshot, page
+    let activity: import("../../shared/managed-access").ActivityPage | undefined
+    if (action === "access" || action === "saveAccess") {
+      if (action === "saveAccess") {
+        roles!.save(request.expected, request.assignments, sids, !!proof())
+        rights = roles!.identify(sids)
+      }
+      snapshot = { ...roles!.read(), matchedSids: roles!.principals().filter(sid => sids.includes(sid)) }
+    } else if (action === "activity") {
+      if (roles) activity = roles.page(request.before)
+      else {
+        const before = request.before ?? Number.MAX_SAFE_INTEGER
+        if (!Number.isSafeInteger(before) || before < 1) throw new ServiceError("invalid")
+        const rows = db.prepare("SELECT rowid, * FROM operations WHERE rowid<? ORDER BY rowid DESC LIMIT 11").all(before)
+        const entries = rows.slice(0, 10).map(row => ({ id: Number(row.rowid), actor: String(row.actor), action: String(row.action),
+          time: String(row.time).replace(" ", "T") + "Z", result: row.completed ? "succeeded" as const : "failed" as const, count: 1, detail: {} }))
+        activity = { entries, before: rows.length > 10 ? entries.at(-1)?.id : undefined }
+      }
+    } else if (action === "broker") page = await broker(request.query, rights!, actor)
+    else if (action === "audit") {
+      if ("entry" in request) await audit.desktop(request.entry, actor)
+      else {
+        const event = request.event
+        if (!event || Object.keys(event).sort().join() !== "action,result,workloads" || !DESKTOP_ACTIONS.includes(event.action) ||
+          !["refused", "succeeded", "failed"].includes(event.result) || !Array.isArray(event.workloads) || !event.workloads.length ||
+          event.workloads.length > 2 || event.workloads.some(id => !WORKLOADS.includes(id))) throw new ServiceError("invalid")
+        roles!.record(actor, "desktop." + event.action, event.result, { workloads: event.workloads })
+      }
+    } else if (action === "notifications") alerts.save(request.channels)
+    else if (action === "run") {
+      if (running) throw new ServiceError("busy")
+      if (!policy) throw new ServiceError("invalid")
+      if (reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
+      if ((local === account || policy.secondaryId) && !keySaved()) throw new Error("Save the service recovery key first.")
+      const claim = policies.claim(tenant, new Date(), true)
+      if (!claim) throw new ServiceError("busy")
+      void tick(claim).catch(() => undefined)
+    } else if (action === "index") {
       if (!location || !destinationId) throw new Error("Destination unavailable.")
       index = queue.recoveryPage(destinationId, tenant, location, request.before)
     } else if (action === "certificate") {
@@ -283,7 +383,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
-      if (connection && isGuid(connection.clientId)) {
+      if (connection && (!roles || can(rights, "config.edit")) && isGuid(connection.clientId)) {
         const published = JSON.parse(state.get("connection") ?? "null")?.storage
         const storage = connection.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
@@ -310,7 +410,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const status: ManagedStatus = {
       account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
-      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
+      mode, rights, caller: actor, workloads: workloadsForSelection(current?.policy.selection), retentionDays: current?.policy.retentionDays,
+      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: schema, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations
         WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','recoverAudit','acknowledge')
@@ -325,15 +426,45 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
-    return { status, file, index }
+    if (!roles || can(rights, "config.edit")) status.channels = alerts.status()
+    if (roles && !can(rights, "config.edit")) {
+      delete status.reader
+      delete status.destination
+      delete status.copies
+      status.secondaryId = null
+      status.pending = 0
+      status.transferring = false
+      if (!can(rights, "schedule.edit", status.workloads)) delete status.policy
+      if (!can(rights, "recovery.key")) status.savedKey = false
+    }
+    if (roles && !can(rights, "audit.read")) {
+      for (const key of ["operations", "actor", "auditInstance", "auditLatest", "auditFailures", "auditGaps", "auditFailure", "auditPending"] as const) delete status[key]
+    }
+    return { status, file, index, access: snapshot, activity, page }
   }
-  return { dispatch, stop, activate }
+  const dispatch = async (actor: string, input: Input, mark?: (step: RequestStep) => void, groups: string[] = []) => {
+    mark?.("caller")
+    if (!/^S-1-[0-9-]+$/.test(actor)) throw new Error("Missing caller")
+    const action = SERVICE_ACTIONS.includes(input?.request?.action) ? input.request.action : "unknown"
+    try {
+      const result = await execute([actor, ...groups], input, mark)
+      if (!["read", "access", "saveAccess", "activity", "broker", "audit"].includes(action)) {
+        roles?.record(actor, action, "succeeded", { revision: result.status.revision })
+      }
+      return result
+    } catch (error) {
+      roles?.record(actor, action, error instanceof ServiceError && ["denied", "lockout", "entitlement"].includes(error.code) ? "refused" : "failed")
+      throw error
+    }
+  }
+  return { dispatch, stop, activate, principals: () => roles?.principals() }
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
   pipe: NodeJS.ReadWriteStream, mark?: (phase: WorkerPhase) => void) {
   let dispatch: ReturnType<typeof startWorker> | undefined
   let master: Buffer | undefined
+  let mode: AccessMode = "operators"
   // The host preserves the client's UTF-8 bytes, including any leading byte order mark.
   const decoder = new TextDecoder("utf-8", { fatal: true })
   try {
@@ -341,7 +472,10 @@ export async function serveWorker(tenant: string, root: string, version: string,
     for await (const line of createInterface({ input: pipe, crlfDelay: Infinity })) {
       if (!master) {
         if (!line.startsWith("TVS1 ")) throw new Error("Unsupported service protocol")
-        master = Buffer.from(line.slice(5), "base64")
+        const parts = line.slice(5).split(" ")
+        if (parts.length !== 2 || (parts[0] !== "roles" && parts[0] !== "operators")) throw new Error("Unsupported service protocol")
+        mode = parts[0] === "roles" ? "roles" : "operators"
+        master = Buffer.from(parts.at(-1)!, "base64")
         if (master.length !== 32) throw new Error("Invalid service key")
         mark?.("key received")
         pipe.write("TVS1 READY\n")
@@ -352,35 +486,40 @@ export async function serveWorker(tenant: string, root: string, version: string,
         mark?.("handshake")
         const expected = managedHandshake(version)
         if (line !== expected) throw new Error("Incompatible service host")
-        dispatch = startWorker(tenant, root, version, publicKeys, master)
+        dispatch = startWorker(tenant, root, version, publicKeys, master, mode)
         pipe.write(expected + "\n")
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
         dispatch.activate()
         mark?.("ready")
         continue
       }
-      const [sequence, actor, body, extra] = line.split(" ")
+      const [sequence, identity, body, extra] = line.split(" ")
       const validSequence = sequence && /^\d+$/.test(sequence)
       let step: RequestStep = "frame"
       let action: unknown
       try {
         if (!validSequence) throw new Error("Missing request ID")
+        const [actor, ...groups] = (identity ?? "").split(",")
         if (!actor || !body || extra !== undefined) throw new Error("Invalid request frame")
         step = "decode"
         const text = decoder.decode(Buffer.from(body, "base64"))
         step = "parse"
         const input = JSON.parse(text)
         action = input?.request?.action
-        const data = await dispatch.dispatch(actor, input, phase => { step = phase })
+        const data = await dispatch.dispatch(actor, input, phase => { step = phase }, groups)
         step = "serialize"
         const response = JSON.stringify(data)
         step = "reply"
+        if (Buffer.byteLength(response) > 950000) throw new ServiceError("invalid")
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
         pipe.write(sequence + " " + response + "\n")
       } catch (error) {
         recordRequestError(root, action, step, error)
         if (!validSequence) throw error
-        const detail = error instanceof BackupReaderError ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
+        const detail = error instanceof ServiceError ? error.message : error instanceof BackupReaderError && (mode === "operators" || ["certificate", "verify", "cancelRenewal"].includes(String(action))) ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
           ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
-        pipe.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")
+        pipe.write(sequence + " " + JSON.stringify({ error: detail, code: error instanceof ServiceError ? error.code : undefined }) + "\n")
       }
     }
     if (!dispatch) throw new Error("Host closed input during startup")

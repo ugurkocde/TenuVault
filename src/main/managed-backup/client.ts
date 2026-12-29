@@ -1,9 +1,19 @@
 import { auditFacts } from "../api/audit-coverage"
+import { ACCESS_ERRORS, type HistoryRequest, type AccessSnapshot, type ActivityPage, type HistoryPage } from "../../shared/managed-access"
 import type { RecoveryPage } from "./copies"
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
 import { compatibleService, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
+
+export interface ManagedResponse {
+  status: ManagedStatus
+  file?: string
+  index?: RecoveryPage
+  access?: AccessSnapshot
+  activity?: ActivityPage
+  page?: HistoryPage
+}
 
 export async function managedRequest(executable: string, tenant: string, request: ManagedAction, token: string | null) {
   if (!isGuid(tenant)) throw new Error("Connect this tenant first.")
@@ -11,21 +21,22 @@ export async function managedRequest(executable: string, tenant: string, request
   const body = JSON.stringify({ request, token })
   if (Buffer.byteLength(body) > 65536) throw new Error("Shared settings are too large")
   const line = await new Promise<string>((resolve, reject) => {
-    const child = execFile(executable, ["client", tenant.toLowerCase()], { windowsHide: true, timeout: 65000, maxBuffer: 262144 }, (error, output) => {
+    const child = execFile(executable, ["client", tenant.toLowerCase()], { windowsHide: true, timeout: 65000, maxBuffer: 1048576 }, (error, output) => {
       if (error || !output.trim()) reject(serviceFailure(error?.code))
       else resolve(output)
     })
     child.stdin?.on("error", () => undefined)
     child.stdin?.end(body + "\n")
   })
-  const result = JSON.parse(line) as { status: ManagedStatus; file?: string; index?: RecoveryPage; error?: string }
-  if (result.error) throw new Error(result.error)
+  const result = JSON.parse(line) as ManagedResponse & { error?: string; code?: keyof typeof ACCESS_ERRORS }
+  if (result.error) throw Object.assign(new Error(result.error), { code: result.code })
   if (!result.status || typeof result.status.revision !== "number") throw new Error("Invalid service response")
+  if (result.status.protocolVersion === 1 && compatibleService(result.status)) result.status.mode = "operators"
   return result
 }
 
 export class ServiceDisconnected extends Error {}
-class GroupAccessLost extends ServiceDisconnected {}
+export class GroupAccessLost extends ServiceDisconnected {}
 class ServiceUnavailable extends Error {}
 
 export function serviceFailure(code: unknown) {
@@ -122,6 +133,7 @@ export class ManagedConnections {
       })
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
+      if (status.protocolVersion === 1) status.mode = "operators"
       status.desktopVersion = this.desktopVersion
       this.observe(tenant, status, true)
       return result
@@ -135,5 +147,62 @@ export class ManagedConnections {
     if (this.store.get(managedKey(tenant)) !== "yes") return
     try { return (await this.request(tenant, { action: "read" }, token)).status }
     catch (error) { if (!(error instanceof ServiceDisconnected)) throw error }
+  }
+}
+
+// One outstanding frame per tenant. A broken exchange kills the session, so no
+// subsequent request can consume a delayed response from an earlier request.
+export function historySession(executable: string, tenant: string) {
+  let child: ReturnType<typeof spawn> | undefined
+  let idle: NodeJS.Timeout | undefined
+  let tail = Promise.resolve()
+  const exchange = (query: HistoryRequest) => new Promise<HistoryPage>((resolve, reject) => {
+    clearTimeout(idle)
+    const body = JSON.stringify({ request: { action: "broker", query } })
+    if (!isGuid(tenant) || Buffer.byteLength(body) > 65536) return reject(new Error(ACCESS_ERRORS.invalid))
+    if (!child) {
+      const session = spawn(executable, ["session", tenant], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] })
+      child = session
+      session.stdin.on("error", () => undefined)
+      session.once("close", () => { if (child === session) child = undefined })
+    }
+    const session = child
+    let bytes = ""
+    const timer = setTimeout(() => fail(), 65000)
+    function clean() {
+      clearTimeout(timer)
+      session.stdout!.off("data", receive)
+      session.off("close", fail)
+      session.off("error", fail)
+    }
+    function fail(code?: unknown) {
+      clean()
+      child = undefined
+      session.kill()
+      reject(serviceFailure(code))
+    }
+    function receive(chunk: string) {
+      bytes += chunk
+      if (bytes.length > 1048576) return fail()
+      if (!bytes.endsWith("\n")) return
+      try {
+        const response = JSON.parse(bytes)
+        clean()
+        idle = setTimeout(() => { if (child === session) child = undefined; session.stdin!.end() }, 30000)
+        idle.unref()
+        if (!response.page || response.status?.mode !== "roles" || !compatibleService(response.status)) {
+          reject(new Error(response.error || ACCESS_ERRORS.unavailable))
+        } else resolve(response.page)
+      } catch { fail() }
+    }
+    session.once("error", fail)
+    session.once("close", fail)
+    session.stdout!.setEncoding("utf8").on("data", receive)
+    session.stdin!.write(body + "\n")
+  })
+  return (query: HistoryRequest) => {
+    const response = tail.then(() => exchange(query))
+    tail = response.then(() => undefined, () => undefined)
+    return response
   }
 }
