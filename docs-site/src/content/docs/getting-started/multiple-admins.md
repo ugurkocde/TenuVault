@@ -224,7 +224,7 @@ $group = Read-Host 'New Windows administrator group'
 .\TenuVault.Service.exe mode $tenant
 ```
 
-<!-- shared-shot operators: The notice for a service that still uses one operator group -->
+![The notice for a service that still uses one operator group](/images/shared-administration/operators-light.png)
 
 3. Choose how to handle the previous group. By default it loses service access unless its members also belong to the new group. To keep full access during handover, append `-KeepOperatorAccess` to the install command below. This gives the old group **all five roles, both workloads and both sensitive permissions**. Either choice removes the old group's direct read grant on the local Backups folder.
 4. Review the change and confirm. Use no storage options during the switch. The service restarts. If startup fails, the installer restores the previous registration, file permissions, deployment settings and database.
@@ -237,7 +237,7 @@ $group = Read-Host 'New Windows administrator group'
 5. Check for `roles`. As a new Administrator, open **Settings > Storage and recovery > Shared administration**. Connect and check **Status**, **Access**, the schedule and **Activity**. Verify that a former operator has only the intended access.
 6. If you kept access, assign each person or team their new role first. Check that you retain a separate Administrator assignment. Remove every old group assignment, including its sensitive permissions. Have each person reload and verify their rights. A retained group grant adds to individual grants.
 
-<!-- shared-shot administrator: Administrator reviewing Windows groups, roles and workloads in Access -->
+![Administrator reviewing Windows groups, roles and workloads in Access](/images/shared-administration/administrator-light.png)
 
 ### Hand over to another admin
 
@@ -246,11 +246,11 @@ $group = Read-Host 'New Windows administrator group'
 3. Choose the role and workloads. Leave sensitive permissions off unless needed. Select **Review**, check the changes and select **Confirm**.
 4. Have the other admin choose **Join this computer’s shared setup**, enter the tenant ID and sign in personally. Under **Status**, check the Windows account and permissions. Verify one expected action, such as opening a saved setting as a Viewer. Check that unrelated controls are absent.
 
-<!-- shared-shot add: Checking an account and choosing a role, workloads and sensitive permissions -->
+![Checking an account and choosing a role, workloads and sensitive permissions](/images/shared-administration/add-light.png)
 
-<!-- shared-shot viewer: Viewer checking restricted access under Status -->
+![Viewer checking restricted access under Status](/images/shared-administration/viewer-light.png)
 
-<!-- shared-shot schedule: Backup Operator editing the shared schedule -->
+![Backup Operator editing the shared schedule](/images/shared-administration/schedule-light.png)
 
 ### Remove an admin
 
@@ -258,7 +258,7 @@ Remove their direct assignments in **Access** and remove them from every group t
 
 Check **Activity** for the removal and verify access from a fresh sign-in. Revoke Microsoft roles, app sign-in, Azure roles, SAS, storage keys, file shares and access on other computers separately. Rotate shared credentials where needed. Retrieve or securely dispose of exported keys and raw files. Removing a role cannot recall a copy or stop an old key from opening matching files.
 
-<!-- shared-shot activity: Activity showing who changed access and which permissions changed -->
+![Activity showing who changed access and which permissions changed](/images/shared-administration/activity-light.png)
 
 ### Recover Administrator access
 

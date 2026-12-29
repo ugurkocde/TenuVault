@@ -386,22 +386,6 @@ jobs:
           # shellcheck disable=SC2086 # several arguments
           npx electron-builder --config electron-builder.config.cjs $target --publish never
 
-      # Temporary: captures for the shared administration guide. Remove before merging.
-      - name: Capture shared administration on Windows
-        if: ${{ !cancelled() && runner.os == 'Windows' && github.event_name == 'pull_request' }}
-        timeout-minutes: 8
-        run: |
-          npm run build
-          node scripts/shared-administration-shots.mjs out/shared-administration
-
-      - name: Upload Windows shared administration captures
-        if: ${{ !cancelled() && runner.os == 'Windows' && github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: shared-administration-windows
-          path: out/shared-administration/*.png
-          if-no-files-found: error
-
       - name: Smoke test Windows scheduled tasks
         if: runner.os == 'Windows' && (github.event_name != 'workflow_dispatch' || !inputs.signed_windows)
         shell: pwsh
