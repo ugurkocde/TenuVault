@@ -378,15 +378,32 @@ On disposable user profiles, open **Local MCP** with a covered tenant and a test
 
 On physical test devices with Windows Hello and macOS device authentication, confirm the signed helper prompts only after a manual approval or privilege increase. Match the request number and target ID. Cancel the prompt, verify no write, then approve a fresh request with a test tenant. Check expiration and sign-out while the prompt is open. An unavailable verifier must block elevated access while read-only setup and denial remain available. Check that the unattended option applies only to the saved scope and that direct HTTP token copy always verifies again. Never automate the system prompt or use a production tenant.
 
-## Verify a signed macOS upgrade
+## Backup readability before publication
 
-Use a test macOS account and the signed 0.5.x and 0.6 installers. In 0.5.x, save
-a local backup and download its archive. Save a separate copy of the backup
-folder before upgrading. Install 0.6 over 0.5.x in the same account and open it
-with the existing Keychain and profile. Open Backup History and download every
-backup in the test profile. Compare the archive entries and each policy and
-manifest with the originals. Check for missing entries and unreadable backup
-warnings. Stop the release if any backup cannot be read or a payload differs.
+The Release workflow blocks every stable and nightly publication until **Verify installed backup
+upgrades** passes on Windows x64 and macOS arm64. Each runner verifies and installs the signed
+NSIS installers or macOS update ZIPs for the preceding published stable, preceding published
+nightly and candidate. A missing installer or failed signature check stops the release. Automatic
+updates are disabled by policy and the test checks the running version at each launch.
+
+The candidate opens a profile last used by stable, the default profile used by stable and then
+nightly, and a fresh profile. Each build saves a local backup. The test uses Windows DPAPI or
+macOS Keychain, checks the folder and key fingerprint, lists and downloads every backup, and
+compares the manifests and encrypted files after restarting. The fresh profile must warn about
+the other profile's unreadable backups. Reopening the original profile must still work.
+
+These runs exclude all live object types so they need no tenant connection. The app writes the
+encrypted ownership marker and manifest. Separate fixture tests on both platforms cover historical
+policy payloads, older keys and recovery imports. Windows also exports those policies through the
+packaged app with DPAPI.
+
+### Manual check for the signed macOS recovery dialogs
+
+Use a disposable macOS account with an unlocked login Keychain and signed installers.
+
+1. Start with a fresh stable installation. Save a local backup, download its archive and save the recovery key. Keep a separate copy of the backup folder.
+2. Update to the next stable build, switch to nightly, update to another nightly and return to stable. Keep the same profile and Keychain. At each step, check the folder and key fingerprint, add a backup, restart and download every backup from Backup History. Compare each policy and manifest with its original. Stop the release for any missing backup, unreadable file warning or changed payload.
+3. In a second disposable account, open a copy of the backup folder. Confirm that TenuVault warns about the missing key. Import the original recovery key, restart and repeat the download checks. The warning must clear and every archive must match.
 
 ## Compatibility notes for 0.6.0
 

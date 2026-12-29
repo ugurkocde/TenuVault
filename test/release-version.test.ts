@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest"
 const load = async () => (await import("../.github/scripts/release-version.mjs" as string)) as {
   nextNightly: (pkg: string, timestamp: string, tags: string[]) => { version: string; tag: string; prerelease: boolean }
   stable: (version: string) => { version: string; tag: string; prerelease: boolean }
+  backupBaselines: (candidate: string, releases: { tagName: string; isDraft: boolean; isPrerelease: boolean }[]) => { stable: string; nightly: string }
 }
 
 describe("release versions", () => {
@@ -30,6 +31,22 @@ describe("release versions", () => {
     expect(stable("v0.1.0")).toEqual({ version: "0.1.0", tag: "v0.1.0", prerelease: false })
     expect(() => stable("0.1.0-nightly.1")).toThrow()
     expect(() => stable("main")).toThrow()
+  })
+
+  it("chooses the newest older published installer on each channel for stable and nightly candidates", async () => {
+    const { backupBaselines } = await load()
+    const released = (tagName: string, isDraft = false) => ({ tagName, isDraft, isPrerelease: tagName.includes("-nightly.") })
+    const releases = [
+      released("v0.10.0-nightly.20261229025637"), released("v0.9.9"), released("v0.9.10"),
+      released("v0.10.0-nightly.20261228025637"), released("v0.10.0-nightly.20261230025637", true),
+      released("v0.11.0-nightly.20261230025637"), released("v0.10.0"), released("v0.9.11", true),
+      released("v0.10.0-nightly.20261229025638-extra"), released("main"),
+    ]
+    expect(backupBaselines("0.10.0", releases)).toEqual({ stable: "0.9.10", nightly: "0.10.0-nightly.20261229025637" })
+    expect(backupBaselines("0.10.0-nightly.20261229025637", releases)).toEqual({ stable: "0.9.10", nightly: "0.10.0-nightly.20261228025637" })
+    expect(backupBaselines("0.10.1-nightly.20261230025637", releases).stable).toBe("0.10.0")
+    expect(() => backupBaselines("0.10.0", [released("v0.9.9")])).toThrow(/published stable and nightly/)
+    expect(() => backupBaselines("0.10.0", [releases[0]!])).toThrow(/published stable and nightly/)
   })
 })
 

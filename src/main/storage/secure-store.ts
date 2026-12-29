@@ -89,7 +89,13 @@ export class SecureStore {
   ) {}
 
   get(key: string): string | null {
-    return this.load()[key] ?? null
+    const values = this.load()
+    if (!Object.hasOwn(values, key)) return null
+    // A stored null must never look like an absent keyring. Check only the requested
+    // value so an unrelated malformed setting cannot lock out valid backup keys.
+    const value = values[key]
+    if (typeof value !== "string") throw new UnreadableStoreError(this.filePath, new Error("unexpected value"))
+    return value
   }
 
   set(key: string, value: string): void {
@@ -144,7 +150,7 @@ export class SecureStore {
     }
     try {
       const parsed: unknown = JSON.parse(this.cipher.decrypt(raw))
-      if (!parsed || typeof parsed !== "object") throw new Error("unexpected content")
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("unexpected content")
       this.values = parsed as Record<string, string>
     } catch (error) {
       if (error instanceof LockedStoreError) throw error

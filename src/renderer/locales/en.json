@@ -3345,6 +3345,7 @@
       "theOriginalFilesStayIn": "The original files stay in their folder.",
       "thePermissionPacksChangedDuring": "The permission packs changed during sign-in. Review them and try again.",
       "theQueueChangedReviewIt": "The queue changed. Review it again.",
+      "theRecoveryKeyChangedDuring": "The recovery key changed during export. Save the recovery key again.",
       "theServiceReturnedNoFile": "The service returned no file.",
       "theSettingsOfTenantWere": "The settings of {{tenant}} were compared. Click to review the results.",
       "theSettingsOfYourTenant": "The settings of your tenant were compared. Click to review the results.",

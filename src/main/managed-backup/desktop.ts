@@ -107,7 +107,7 @@ export class DesktopCopies {
 
   async enroll(tenant: string, location: CopyLocation) {
     if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or Enterprise.")
-    if (!readableJson(location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Activate Pro or Enterprise and save the current recovery key.")
+    if (!readableJson(location) && !this.options.keys.recoveryExportRecorded("current")) throw new Error("Activate Pro or Enterprise and save the current recovery key.")
     const current = this.config(tenant)
     if (current && unfinishedCopies(this.queue.status(current.id, tenant))) throw new Error("Finish pending transfers first.")
     const target = this.target({ id: randomUUID(), location })
@@ -129,7 +129,7 @@ export class DesktopCopies {
     if (!location) this.options.store.delete(this.key(tenant))
     else {
       if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or Enterprise.")
-      if (!readableJson(location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Save your current recovery key before enabling secondary copies.")
+      if (!readableJson(location) && !this.options.keys.recoveryExportRecorded("current")) throw new Error("Save your current recovery key before enabling secondary copies.")
       const config = { id: previous && sameCopyLocation(previous.location, location) ? previous.id : randomUUID(), location }
       this.target(config).close?.()
       // Older versions must not deliver encrypted catalogs into a JSON queue on downgrade.
@@ -177,7 +177,7 @@ export class DesktopCopies {
     if (!config || config.id !== expectedId || !this.options.allowed(tenant)) return
     const problem = this.key(tenant) + ".problem"
     try {
-      if (!readableJson(config.location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Save the current recovery key")
+      if (!readableJson(config.location) && !this.options.keys.recoveryExportRecorded("current")) throw new Error("Save the current recovery key")
       const account = this.options.account(tenant)
       if (!account || account !== run.storageAccountName) throw new Error("Primary changed")
       this.queue.prepare(config.id, run, this.options.keys.keyring()[0]!)

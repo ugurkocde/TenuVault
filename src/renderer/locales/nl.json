@@ -3345,6 +3345,7 @@
       "theOriginalFilesStayIn": "De oorspronkelijke bestanden blijven in hun map.",
       "thePermissionPacksChangedDuring": "De machtigingenpakketten zijn tijdens het aanmelden gewijzigd. Controleer ze en probeer het opnieuw.",
       "theQueueChangedReviewIt": "De wachtrij is gewijzigd. Controleer deze opnieuw.",
+      "theRecoveryKeyChangedDuring": "De herstelsleutel is tijdens het exporteren gewijzigd. Sla de herstelsleutel opnieuw op.",
       "theServiceReturnedNoFile": "De service heeft geen bestand geretourneerd.",
       "theSettingsOfTenantWere": "De instellingen van {{tenant}} zijn vergeleken. Klik om de resultaten te controleren.",
       "theSettingsOfYourTenant": "De instellingen van uw tenant zijn vergeleken. Klik om de resultaten te bekijken.",

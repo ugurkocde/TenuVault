@@ -3345,6 +3345,7 @@
       "theOriginalFilesStayIn": "Die Originaldateien bleiben in ihrem Ordner.",
       "thePermissionPacksChangedDuring": "Die Berechtigungspakete wurden während der Anmeldung geändert. Prüfen Sie sie, und versuchen Sie es erneut.",
       "theQueueChangedReviewIt": "Die Warteschlange wurde geändert. Prüfen Sie sie erneut.",
+      "theRecoveryKeyChangedDuring": "Der Wiederherstellungsschlüssel hat sich während des Exports geändert. Speichern Sie ihn erneut.",
       "theServiceReturnedNoFile": "Der Dienst hat keine Datei zurückgegeben.",
       "theSettingsOfTenantWere": "Die Einstellungen von {{tenant}} wurden verglichen. Klicken Sie hier, um die Ergebnisse zu prüfen.",
       "theSettingsOfYourTenant": "Die Einstellungen Ihres Mandanten wurden verglichen. Klicken Sie hier, um die Ergebnisse zu prüfen.",

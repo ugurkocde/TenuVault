@@ -1,6 +1,10 @@
 # Installs a published Windows nightly as users get it and verifies its signatures.
 #
 #   ./install-windows.ps1 -Downloads <folder with the release's x64 EXE and MSI> -ExpectedPublisher <name>
+#   ./install-windows.ps1 -Downloads <absolute x64 EXE> -ExpectedPublisher <name> -UpgradeExe
+#
+# The upgrade check installs one NSIS package at a time and prints the executable on the last line.
+# Earlier versions did not ship the current helpers. Their individual checks stay in the nightly run.
 #
 # Every installer in the folder must carry a valid Authenticode signature of the expected
 # publisher, all with the same certificate subject, before anything runs: the x64 EXE and MSI,
@@ -14,7 +18,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Downloads,
     [Parameter(Mandatory = $true)][string]$ExpectedPublisher,
     # Every published Windows installer must be there: the arm64 and combined EXE as well.
-    [switch]$RequireAll
+    [switch]$RequireAll,
+    [switch]$UpgradeExe
 )
 $ErrorActionPreference = 'Stop'
 $checkSignatures = Join-Path $PSScriptRoot '..\check-capture-signatures.ps1'
@@ -56,6 +61,30 @@ function Find-Install([string[]]$Roots, [string]$Fallback) {
     throw "TenuVault.exe was not found after the installation (looked in the uninstall entries and $Fallback)."
 }
 
+# NSIS: the download from the website and the release page, for the current user.
+function Install-Nsis([string]$File) {
+    $process = Start-Process $File -ArgumentList @('/S', '/currentuser') -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "The installer did not install (exit code $($process.ExitCode))." }
+    $appDir = Find-Install @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall') (Join-Path $env:LOCALAPPDATA 'Programs\TenuVault')
+    Write-Output "Installed to $appDir"
+    if (-not $UpgradeExe) { & $checkSignatures -AppDirectory $appDir -ExpectedPublisher $ExpectedPublisher }
+    $app = Join-Path $appDir 'TenuVault.exe'
+    $installed = Assert-Signed $app
+    if (-not [string]::Equals($installed, $subject, [StringComparison]::Ordinal)) { throw 'The installed app is signed with another certificate subject than its installer.' }
+    # Nothing the installer started may hold the single instance lock.
+    Get-Process TenuVault -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ($UpgradeExe -or -not $env:GITHUB_OUTPUT) { Write-Output $app } else { "app=$app" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 }
+}
+
+if ($UpgradeExe) {
+    if ($RequireAll -or -not [IO.Path]::IsPathFullyQualified($Downloads) -or $Downloads -notlike '*-win-x64.exe' -or -not (Test-Path -LiteralPath $Downloads -PathType Leaf)) {
+        throw 'Expected an absolute path to one x64 NSIS installer with -UpgradeExe.'
+    }
+    Assert-Publisher $Downloads
+    Install-Nsis $Downloads
+    return
+}
+
 $exe = @(Get-ChildItem $Downloads -Filter '*-win-x64.exe')
 $msi = @(Get-ChildItem $Downloads -Filter '*-win-x64.msi')
 if ($exe.Count -ne 1 -or $msi.Count -ne 1) { throw "Expected one x64 EXE and one x64 MSI in $Downloads." }
@@ -79,16 +108,4 @@ $process = Start-Process msiexec.exe -ArgumentList @('/x', "`"$($msi[0].FullName
 if ($process.ExitCode -ne 0) { throw "The MSI did not uninstall (exit code $($process.ExitCode))." }
 Write-Output 'MSI removed again'
 
-# NSIS: the download from the website and the release page, for the current user.
-$process = Start-Process $exe[0].FullName -ArgumentList @('/S', '/currentuser') -Wait -PassThru
-if ($process.ExitCode -ne 0) { throw "The installer did not install (exit code $($process.ExitCode))." }
-$appDir = Find-Install @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall') (Join-Path $env:LOCALAPPDATA 'Programs\TenuVault')
-Write-Output "Installed to $appDir"
-& $checkSignatures -AppDirectory $appDir -ExpectedPublisher $ExpectedPublisher
-$installed = (Get-AuthenticodeSignature -LiteralPath (Join-Path $appDir 'TenuVault.exe')).SignerCertificate.Subject
-if (-not [string]::Equals($installed, $subject, [StringComparison]::Ordinal)) { throw 'The installed app is signed with another certificate subject than its installer.' }
-# Nothing the installer started may hold the single instance lock.
-Get-Process TenuVault -ErrorAction SilentlyContinue | Stop-Process -Force
-
-$app = Join-Path $appDir 'TenuVault.exe'
-if ($env:GITHUB_OUTPUT) { "app=$app" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8 } else { Write-Output $app }
+Install-Nsis $exe[0].FullName

@@ -3345,6 +3345,7 @@
       "theOriginalFilesStayIn": "Los archivos originales permanecen en su carpeta.",
       "thePermissionPacksChangedDuring": "Los paquetes de permisos cambiaron durante el inicio de sesión. Revíselos e inténtelo de nuevo.",
       "theQueueChangedReviewIt": "La cola ha cambiado. Revísela de nuevo.",
+      "theRecoveryKeyChangedDuring": "La clave de recuperación cambió durante la exportación. Vuelva a guardarla.",
       "theServiceReturnedNoFile": "El servicio no devolvió ningún archivo.",
       "theSettingsOfTenantWere": "Se comparó la configuración de {{tenant}}. Haga clic para revisar los resultados.",
       "theSettingsOfYourTenant": "Se comparó la configuración de su inquilino. Haga clic para revisar los resultados.",
