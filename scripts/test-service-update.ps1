@@ -223,7 +223,7 @@ try {
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 
 # Use the installer's real parameter binding, confirmation and switch functions.
-# Replace only the Windows boundaries and inject filesystem faults in Copy-Item.
+# Replace only the Windows boundaries and inject filesystem faults in Copy-ServiceFile.
 . "$PSScriptRoot/managed-service-roles.ps1"
 $text = $ast.Extent.Text
 $header = $text.Substring($text.IndexOf('[CmdletBinding'),$text.IndexOf('# Load modules') - $text.IndexOf('[CmdletBinding'))
@@ -263,7 +263,8 @@ function Set-AccessDeployment($Path) {
     [IO.File]::WriteAllText($Path,'changed')
     if ($fault -eq 'disk') { throw [IO.IOException]::new('disk full') }
 }
-function Copy-Item($LiteralPath,$Destination,[switch]$Force) {
+function Wait-ServiceWorkers {}
+function Copy-ServiceFile($LiteralPath,$Destination,[switch]$Force) {
     if (!$Force -and $LiteralPath -like '*state.bin') {
         if ($fault -eq 'skip') { return }
         if ($fault -eq 'copy') { Write-Error 'copy failed' }
@@ -347,3 +348,56 @@ try {
     }
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 Write-Output 'PASS confirmation, dry run, snapshot integrity, failed switches, reset and recovery'
+
+# Hold real exclusive handles. Release on the first retry or keep the handle
+# until the retry budget expires, without racing a background timer.
+& {
+    [void][IO.Directory]::CreateDirectory($root)
+    $database = Join-Path $root 'managed.sqlite'
+    $snapshot = Join-Path $root 'switch-locked'
+    $saved = Join-Path $snapshot 'managed.sqlite'
+    $lock = @{ Retries=0; Release=$true }
+    function Start-Sleep([int]$Milliseconds) {
+        $lock.Retries++
+        if ($Milliseconds -ne 250 -or $lock.Retries -gt 20) { throw 'Unexpected retry budget' }
+        if ($lock.Release) { $lock.Handle.Dispose() }
+    }
+    try {
+        [IO.File]::WriteAllText($database,'original')
+        $lock.Handle = [IO.File]::Open($database,'Open','ReadWrite','None')
+        $entries = Save-ServiceData $root $snapshot
+        if ($lock.Retries -ne 1 -or [IO.File]::ReadAllText($saved) -ne 'original') { throw 'Snapshot did not retry' }
+        [IO.File]::WriteAllText($database,'changed')
+        $lock.Retries = 0
+        $lock.Handle = [IO.File]::Open($database,'Open','ReadWrite','None')
+        Restore-ServiceData $entries
+        if ($lock.Retries -ne 1 -or [IO.File]::ReadAllText($database) -ne 'original') { throw 'Restore did not retry' }
+        $lock.Release = $false
+        $lock.Handle = [IO.File]::Open($database,'Open','ReadWrite','None')
+        foreach ($action in @('save','restore')) {
+            $lock.Retries = 0
+            $failed = $false
+            try {
+                if ($action -eq 'save') { Save-ServiceData $root "$snapshot-again" }
+                else { Restore-ServiceData $entries }
+            } catch [IO.IOException] { $failed = $true }
+            if (!$failed -or $lock.Retries -ne 20 -or [IO.File]::ReadAllText($saved) -ne 'original') {
+                throw "$action did not fail safely on a persistent lock"
+            }
+        }
+        $lock.Retries = 0
+        try { Invoke-ServiceFile { throw [IO.IOException]::new('disk full') }; throw 'Accepted disk failure' }
+        catch [IO.IOException] { if ($_.Exception.Message -ne 'disk full' -or $lock.Retries) { throw } }
+        $warning = & {
+            function Remove-Item { Write-Error 'locked' }
+            Remove-ServiceSnapshot $snapshot
+        } 3>&1
+        if (!$warning -or !$warning.ToString().Contains($snapshot) -or $warning -notlike '*service key state*Delete*') {
+            throw 'Missing snapshot cleanup warning'
+        }
+    } finally {
+        if ($lock.Handle) { $lock.Handle.Dispose() }
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+}
+Write-Output 'PASS transient and persistent service file locks, immediate disk errors and cleanup warning'

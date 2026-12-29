@@ -34,6 +34,7 @@ export const canRead = (deps: Pick<FeatureDeps, "actor" | "reads">, tenantId: st
 
 export interface FeatureDeps {
   records: TenantRecords
+  canEditConfig: (id: string) => Promise<boolean>
   background?: <T>(id: string, rule: "history.read" | "config.edit", run: () => Promise<T>) => Promise<T>
   recheckCis?: (tenantId: string, changeSetId: string) => Promise<void>
   /** The tenant's plan; throws when the tenant is not signed in or not licensed. */

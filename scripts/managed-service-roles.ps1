@@ -47,9 +47,9 @@ function Receive-ProfileClient($Child, [int]$Expected=0) {
     } finally { Stop-ProfileClient $Child.Process }
 }
 function Get-HelperMode {
-    $mode = & $helper mode $id
-    if ($LASTEXITCODE -or !$mode) { throw "Could not read registration mode ($LASTEXITCODE)" }
-    return $mode
+    $mode = @(& $helper mode $id)
+    if ($LASTEXITCODE -or $mode.Count -ne 1) { throw "Could not read registration mode ($LASTEXITCODE)" }
+    return $mode[0]
 }
 function Assert-Refused($User, $Request, $Code='denied') {
     $requests = @($Request)
@@ -70,8 +70,9 @@ function Test-SharedHistory {
     if ($custody.file -cne $key -or $custody.status.rights.'raw.export' -or $custody.status.rights.'access.manage') {
         throw 'Explicit key export was not isolated from raw export and administration'
     }
-    $digest = $key | & $FixtureRuntime --no-warnings "$PSScriptRoot\seed.mjs" "$data\Backups" $id
-    if ($LASTEXITCODE -or $digest -notmatch '^[a-f0-9]{64}$') { throw 'Failed to seed encrypted history' }
+    $lines = @($key | & $FixtureRuntime --no-warnings "$PSScriptRoot\seed.mjs" "$data\Backups" $id)
+    if ($LASTEXITCODE -or $lines.Count -ne 1 -or $lines[0] -notmatch '^[a-f0-9]{64}$') { throw 'Failed to seed encrypted history' }
+    $digest = $lines[0]
     Receive-ProfileClient (Start-ProfileClient $viewer $read -FileCheck)
     $folder = 'backup-2026-12-16-010000'
     $item = @{action='broker';query=@{operation='get';container='intune-backups';name="$folder/DeviceConfigurations/one.json"}}
@@ -462,25 +463,35 @@ public class InstallerTestUI : PSHostUserInterface {
         $space.Open()
         $ps.Runspace = $space
         foreach ($key in $Variables.Keys) { $space.SessionStateProxy.SetVariable($key,$Variables[$key]) }
-        try { $null = $ps.AddScript($Command).Invoke() }
-        finally {
-            if ($testHost.Answers.Count -ne $Expected) { throw "Expected $Expected confirmations, got $($testHost.Answers.Count)." }
-        }
-        if ($ps.HadErrors) { throw $ps.Streams.Error[0] }
+        $failure = $null
+        try { $null = $ps.AddScript('$ErrorActionPreference = "Stop"; ' + $Command).Invoke() }
+        catch { $failure = $_ }
+        if ($ps.Streams.Error.Count) { $failure = $ps.Streams.Error[0] }
+        if ($testHost.Answers.Count -ne $Expected) { throw "Expected $Expected confirmations, got $($testHost.Answers.Count). $failure" }
+        if ($failure) { throw $failure }
+        if ($ps.HadErrors) { throw 'Installer runspace failed without an error record.' }
     } finally { $ps.Dispose(); $space.Dispose() }
 }
 
 function Get-SwitchState {
     $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if ($service.State -ne 'Running' -or !$service.ProcessId) { throw 'Expected a running service' }
+    if (@(Get-ChildItem -LiteralPath $data -Directory -Force | Where-Object { $_.Name -match '^(switch|install)-' }).Count) {
+        throw 'Unexpected service snapshot'
+    }
+    # Exclude mutable SQLite files, logs and tick records. Allow the worker to keep its handles.
     $service.PathName
-    $service.State
+    $service.StartName
+    $service.StartMode
     $service.ProcessId
-    (Get-Acl "$data\Backups").Sddl
-    foreach ($item in Get-ChildItem -LiteralPath $data -Force | Sort-Object Name) {
-        $item.Name
-        if (!$item.PSIsContainer -and $item.Name -match '^(deployment\.json|managed\.sqlite.*|state\.bin)$') {
-            (Get-FileHash -LiteralPath $item.FullName).Hash
-        }
+    (Get-Process -Id $service.ProcessId).StartTime.ToUniversalTime().Ticks
+    foreach ($path in @($data,"$data\Backups","$data\deployment.json","$data\state.bin")) {
+        (Get-Acl -LiteralPath $path).Sddl
+    }
+    foreach ($file in @('deployment.json','state.bin')) {
+        $stream = [IO.File]::Open("$data\$file",'Open','Read','ReadWrite,Delete')
+        try { (Get-FileHash -InputStream $stream -ErrorAction Stop).Hash }
+        finally { $stream.Dispose() }
     }
 }
 
@@ -518,6 +529,7 @@ function Test-RoleProfiles {
         & {
             $errors = $null
             $ast = [Management.Automation.Language.Parser]::ParseFile($installer,[ref]$null,[ref]$errors)
+            if ($errors.Count) { throw $errors[0] }
             foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
                 . ([scriptblock]::Create($definition.Extent.Text))
             }
@@ -530,7 +542,7 @@ function Test-RoleProfiles {
                 if ((Get-HelperMode) -eq 'roles') { throw 'Injected health failure' }
             }
             $failed = $false
-            try { Set-RoleAccess 'S-1-5-32-544' } catch {
+            try { & { $bin = $serviceBin; Set-RoleAccess 'S-1-5-32-544' } } catch {
                 if ($_.Exception.Message -ne 'Injected health failure') { throw }
                 $failed = $true
             }
@@ -545,7 +557,7 @@ function Test-RoleProfiles {
         Write-Host 'Roles: Enable roles and test session'
         $before = Get-SwitchState
         & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -WhatIf
-        if (Compare-Object $before (Get-SwitchState)) { throw 'WhatIf changed service, permissions or data' }
+        if (Compare-Object $before (Get-SwitchState) -SyncWindow 0 -CaseSensitive) { throw 'WhatIf changed service, permissions or data' }
         Invoke-InstallerPromptTest '& $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm' @{ installer=$installer; id=$id } 1
         if ((Get-HelperMode) -ne 'roles') { throw 'Missing roles registration' }
         $session = @(@('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id)

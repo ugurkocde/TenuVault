@@ -448,9 +448,52 @@ function Set-AccessDeployment([string]$Path, [string]$Administrator, [string]$Op
     $config | Add-Member -NotePropertyName access -NotePropertyValue $access -Force
     [IO.File]::WriteAllText($Path,($config | ConvertTo-Json -Compress -Depth 10))
 }
+function Wait-ServiceWorkers([string]$Directory) {
+    $image = Join-Path $Directory 'app\TenuVault.exe'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($worker in [Diagnostics.Process]::GetProcessesByName('TenuVault')) {
+        try {
+            if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$worker.WaitForExit([Math]::Max(0,10000 - [int]$clock.ElapsedMilliseconds))) {
+                throw "Timed out waiting for $image to exit."
+            }
+        } catch [InvalidOperationException] {
+            if (!$worker.HasExited) { throw }
+        } finally { $worker.Dispose() }
+    }
+}
+function Invoke-ServiceFile([scriptblock]$Operation) {
+    for ($retry = 0; ; $retry++) {
+        try { & $Operation; return }
+        catch [IO.IOException] {
+            # Win32 sharing and lock violations. Unix test hosts report EWOULDBLOCK.
+            $code = $_.Exception.GetBaseException().HResult
+            $locked = if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
+                $code -in @(0x80070020,0x80070021)
+            } else { $code -in @(11,35) }
+            if (!$locked -or $retry -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+function Get-ServiceFileHash([string]$Path) {
+    # Open directly so the original sharing error reaches the retry loop.
+    Invoke-ServiceFile {
+        $stream = [IO.File]::OpenRead($Path)
+        try { (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash }
+        finally { $stream.Dispose() }
+    }
+}
+function Copy-ServiceFile([string]$LiteralPath, [string]$Destination, [switch]$Force) {
+    [IO.File]::Copy($LiteralPath,$Destination,[bool]$Force)
+}
+function Remove-ServiceSnapshot([string]$Snapshot) {
+    try { Remove-Item -LiteralPath $Snapshot -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Could not remove $Snapshot. It holds service key state. Delete this folder after resolving the cleanup error. $_" -WarningAction Continue }
+}
 function Assert-ServiceCopy($Entry, [string]$Path) {
     if ((Get-Item -LiteralPath $Path -Force).Length -ne $Entry.Length -or
-        (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $Entry.Hash) {
+        (Get-ServiceFileHash $Path) -cne $Entry.Hash) {
         throw "Service file verification failed for $Path."
     }
 }
@@ -467,9 +510,9 @@ function Save-ServiceData([string]$Root, [string]$Snapshot) {
         }
         if ($attributes -band [IO.FileAttributes]'Directory,ReparsePoint') { throw "Unexpected service file at $path." }
         $entry = @{ Path=$path; Saved=$saved; Length=(Get-Item -LiteralPath $path -Force).Length
-            Hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
+            Hash=(Get-ServiceFileHash $path) }
         if (!$entry.Hash) { throw "Cannot hash $path." }
-        Copy-Item -LiteralPath $path -Destination $saved
+        Invoke-ServiceFile { Copy-ServiceFile $path $saved }
         Assert-ServiceCopy $entry $saved
         $entries += $entry
     }
@@ -484,11 +527,11 @@ function Restore-ServiceData($Entries) {
         if ($entry.Absent) {
             # A first start can create the only copy of a key or database.
             if ($entry.Path -match '[\\/](state\.bin|managed\.sqlite)$' -and (Test-Path -LiteralPath $entry.Path)) {
-                [IO.File]::Move($entry.Path,$entry.Saved)
+                Invoke-ServiceFile { [IO.File]::Move($entry.Path,$entry.Saved) }
                 $entry.Retained = $true
-            } else { [IO.File]::Delete($entry.Path) }
+            } else { Invoke-ServiceFile { [IO.File]::Delete($entry.Path) } }
         } else {
-            Copy-Item -LiteralPath $entry.Saved -Destination $entry.Path -Force
+            Invoke-ServiceFile { Copy-ServiceFile $entry.Saved $entry.Path -Force }
             Assert-ServiceCopy $entry $entry.Path
         }
     }
@@ -523,6 +566,7 @@ function Set-RoleAccess([string]$Administrator) {
             }
         }
         $oldAcl = Get-Acl -LiteralPath $history
+        Wait-ServiceWorkers $bin
         $entries = Save-ServiceData $root $snapshot
         $acl = Get-Acl -LiteralPath $history
         foreach ($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
@@ -542,6 +586,7 @@ function Set-RoleAccess([string]$Administrator) {
         try {
             if ($entries) {
                 Stop-Service -Name $name
+                Wait-ServiceWorkers $bin
                 Restore-ServiceData $entries
                 Set-Acl -LiteralPath $history -AclObject $oldAcl
                 Set-ServiceImage $existing.PathName
@@ -553,10 +598,10 @@ function Set-RoleAccess([string]$Administrator) {
             if ($wasRunning) { Start-CheckedService }
         } catch { throw "$failure Rollback failed. Keep the snapshot at $snapshot. $_" }
         if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
-        if (Test-Path -LiteralPath $snapshot) { Remove-Item -LiteralPath $snapshot -Recurse -Force }
+        if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
     }
-    Remove-Item -LiteralPath $snapshot -Recurse -Force
+    Remove-ServiceSnapshot $snapshot
 }
 
 function Install-OrRemoveService {
@@ -631,6 +676,7 @@ function Install-OrRemoveService {
     $entries = $null
     try {
         Copy-ServiceFiles $bin
+        Wait-ServiceWorkers $bin
         $entries = Save-ServiceData $root $snapshot
         $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
         if ($EnableRoles) { $line += ' roles' }
@@ -673,15 +719,16 @@ function Install-OrRemoveService {
         try {
             if ($registered) {
                 Remove-Registration
+                Wait-ServiceWorkers $bin
                 Restore-ServiceData $entries
             }
             Remove-ServiceFiles
         } catch { throw "$failure Installation rollback failed. Keep the snapshot at $snapshot. $_" }
         if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
-        if (Test-Path -LiteralPath $snapshot) { Remove-Item -LiteralPath $snapshot -Recurse -Force }
+        if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
     }
-    Remove-Item -LiteralPath $snapshot -Recurse -Force
+    Remove-ServiceSnapshot $snapshot
     if ($savedRoles) { Write-Output "Recorded an access reset adding $AdministratorGroup as Administrator. Existing assignments were retained." }
     Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
 }

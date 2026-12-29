@@ -334,9 +334,20 @@ it.each(ROLES)("checks personal alert callers and watcher actions as %s", async 
   for (const action of actions) {
     const metadata: ExecutionMetadata = {}
     const blocked = await gate.guard(req({ route: "/api/notifications", scope: "any", body: { tenantId, action } }), undefined, metadata)
-    const allowed = config.includes(action) ? role === "administrator" : deploy.includes(action) ? role === "restoreOperator" : true
+    const allowed = config.includes(action) ? role === "administrator" :
+      action === "revoke-watcher-deploy" ? role === "restoreOperator" : !deploy.includes(action)
     expect(blocked === null, action).toBe(allowed)
     if (allowed) expect(metadata.historyView, action).toBeDefined()
   }
   await expect(gate.ipc("backups:saveChannels", [tenantId]).then(() => true, () => false)).resolves.toBe(role === "administrator")
+})
+
+it("requires both roles for the watcher deployment callers, including both restore workloads", async () => {
+  for (const workloads of scopes) {
+    const gate = gateFor([assignment(workloads), { sid: tenantId, role: "administrator", workloads: WORKLOADS }])
+    for (const action of ["watcher-deploy-start", "watcher-deploy-resume", "watcher-deploy-confirm"]) {
+      const blocked = await gate.guard(req({ route: "/api/notifications", scope: "any", body: { tenantId, action } }))
+      expect(blocked === null, action).toBe(workloads.length === 2)
+    }
+  }
 })

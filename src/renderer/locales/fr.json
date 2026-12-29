@@ -7667,6 +7667,7 @@
       "alertsChangedDuringSetup": "Alertes modifiées pendant la configuration initiale",
       "alertsChangedSendingThemAgain": "Alertes modifiées ; nouvel envoi en cours",
       "alertsWrittenToTheWatcher": "Alertes écrites dans le watcher",
+      "anAdministratorMustUpdateThe": "Un administrateur doit mettre à jour le watcher Azure. En attendant, il continuera à envoyer les anciennes alertes.",
       "andMoreOpenTenuvaultFor": "Et {{1}} de plus. Ouvrez TenuVault pour voir la liste complète.",
       "anotherAzureWatcherSetupIs": "Une autre configuration initiale du watcher Azure est encore ouverte pour ce locataire. Terminez-la ou annulez-la d'abord.",
       "anyHttpsEndpointWithAn": "N'importe quel point de terminaison https, avec un en-tête secret ou une signature HMAC en option.",

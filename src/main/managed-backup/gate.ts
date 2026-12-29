@@ -13,7 +13,7 @@ import { isLargeBackup } from "../../shared/backup-storage"
 import { isGuid } from "../../shared/security"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { GroupAccessLost } from "./client"
-import { rules, type Rule } from "./rules"
+import { requiresRestore, rules, type Rule } from "./rules"
 
 const unavailable = "Cannot verify Windows service access. Check the service and try again."
 const backupDenied = "A Backup Operator assignment is required for every workload in this backup."
@@ -62,7 +62,7 @@ interface Options {
   audit?: (id: string, rule: Rule | undefined, scopes: readonly Workload[], refused: boolean) => void
 }
 const scoped = new Set<Permission>(["history.read", "raw.export", "restore", "backup.run", "schedule.edit"])
-const freshRules = new Set<Rule>(["restore", "raw.export", "recovery.key", "access.manage"])
+const freshRules = new Set<Rule>(["restore", "restore+config.edit", "raw.export", "recovery.key", "access.manage"])
 const pathFolder = (path: unknown) => {
   if (typeof path !== "string" || /[%\\?#]/.test(path)) return ""
   const [backup, folder, file, extra] = path.split("/")
@@ -189,6 +189,12 @@ export class AccessGate {
     return latest?.status
   }
 
+  // Automatic watcher sync is optional. A skipped push is not a refused user operation.
+  async canEditConfig(id: string) {
+    const status = await this.status(id, true)
+    return !status || can(status.rights, "config.edit")
+  }
+
   async authorizeRun(id: string, selection: ServiceSelection) {
     const safety = safetyWorkloads(id)
     const status = await this.status(id, true)
@@ -224,7 +230,9 @@ export class AccessGate {
   private authorize(status: ManagedStatus, id: string, rule: Rule | undefined, scopes: readonly Workload[] | undefined, start: boolean) {
     if (rule === "personal" || rule === "delegated") return
     const workloads = scopes ?? (rule === "backup.run" ? workloadsForSelection(this.options.selection(id)) : WORKLOADS)
-    const allowed = !!rule && can(status.rights, rule, scoped.has(rule) ? workloads : undefined)
+    const allowed = rule === "restore+config.edit"
+      ? can(status.rights, "restore", workloads) && can(status.rights, "config.edit")
+      : !!rule && can(status.rights, rule, scoped.has(rule) ? workloads : undefined)
     if (!allowed || start && rule !== "status" && rule !== "history.list") this.options.audit?.(id, rule, workloads, !allowed)
     if (!allowed) throw new Error(rule === "backup.run" ? backupDenied : ACCESS_ERRORS.denied)
   }
@@ -298,7 +306,7 @@ export class AccessGate {
       for (const id of ids) await this.check(id, rule, metadata.intuneOnly ? ["intune"] : undefined)
     }
     if (!metadata.historyView) return
-    metadata.requiresOriginal = rule === "restore" || rule === "raw.export"
+    metadata.requiresOriginal = requiresRestore(rule) || rule === "raw.export"
     metadata.brokerCredential = metadata.requiresOriginal || rule === "history.read" || rule === "history.list" || rule === "audit.read"
   }
 
@@ -333,9 +341,9 @@ export class AccessGate {
         if (!status) continue
         const history = filtered ? readableScopes(status, account) : WORKLOADS
         const restore = status.rights?.restore ?? []
-        if (metadata && permission === "restore" && id === String(body.tenantId).toLowerCase()) metadata.restoreWorkloads = restore
         let stored: readonly Workload[] | undefined
-        if (permission === "restore") {
+        if (requiresRestore(permission)) {
+          if (metadata && id === String(body.tenantId).toLowerCase()) metadata.restoreWorkloads = restore
           try { stored = storedWorkloads(id, path, body, restore) }
           catch (error) {
             this.options.audit?.(id, permission, WORKLOADS, true)

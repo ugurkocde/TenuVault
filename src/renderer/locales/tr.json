@@ -7667,6 +7667,7 @@
       "alertsChangedDuringSetup": "Uyarılar kurulum sırasında değişti",
       "alertsChangedSendingThemAgain": "Uyarılar değişti; yeniden gönderiliyor",
       "alertsWrittenToTheWatcher": "Uyarılar izleyiciye yazıldı",
+      "anAdministratorMustUpdateThe": "Bir yöneticinin Azure izleyicisini güncellemesi gerekiyor. O zamana kadar izleyici önceki uyarıları göndermeye devam edecek.",
       "andMoreOpenTenuvaultFor": "Ve {{1}} tane daha. Tam liste için TenuVault'u açın.",
       "anotherAzureWatcherSetupIs": "Bu kiracı için başka bir Azure izleyicisi kurulumu hâlâ açık. Önce onu tamamlayın veya iptal edin.",
       "anyHttpsEndpointWithAn": "İsteğe bağlı gizli üst bilgi veya HMAC imzası ile herhangi bir https uç noktası.",

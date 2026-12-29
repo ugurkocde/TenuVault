@@ -10,7 +10,7 @@ import { historyBroker } from "../src/main/managed-backup/broker"
 import { HistoryReader, sharedHistory } from "../src/main/managed-backup/history"
 import { ApiHost } from "../src/main/api/host"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
-import { executionMetadata } from "../src/main/api/execution-metadata"
+import { executionMetadata, type ExecutionMetadata } from "../src/main/api/execution-metadata"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { handleLocalBlobRequest, withRouteTenant } from "../src/main/storage/blob-emulator"
 import { effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
@@ -42,6 +42,33 @@ function setup(role: Role = "viewer", workloads: readonly Workload[] = WORKLOADS
   return { options, gate: new AccessGate(options) }
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it("refreshes both watcher grants on recheck and probes automatic updates without auditing", async () => {
+  const { options } = setup("administrator")
+  const audit = vi.fn()
+  const gate = new AccessGate({ ...options, audit })
+  const both = status("restoreOperator")
+  both.rights = { ...both.rights, ...status("administrator").rights }
+  for (const action of ["watcher-deploy-start", "watcher-deploy-resume", "watcher-deploy-confirm"]) {
+    expect(rules.get("/api/notifications/" + action)).toBe("restore+config.edit")
+    for (const role of ["administrator", "restoreOperator"] as const) {
+      options.read.mockResolvedValue(both)
+      const metadata: ExecutionMetadata = {}
+      expect(await gate.guard(request("notifications", { tenantId: tenant, action }), undefined, metadata)).toBeNull()
+      options.read.mockResolvedValue(status(role))
+      await expect(metadata.recheckAccess!()).rejects.toThrow()
+    }
+  }
+  expect(rules.get("/api/notifications/revoke-watcher-deploy")).toBe("restore")
+  audit.mockClear()
+  options.read.mockResolvedValue(status("administrator"))
+  expect(await gate.canEditConfig(tenant)).toBe(true)
+  options.read.mockResolvedValue(status("restoreOperator"))
+  expect(await gate.canEditConfig(tenant)).toBe(false)
+  expect(audit).not.toHaveBeenCalled()
+  await expect(gate.check(tenant, "config.edit")).rejects.toThrow()
+  expect(audit).toHaveBeenCalledOnce()
+})
 
 it("covers registered desktop channels, file routes, dynamic routes, feature handlers and MCP tools", () => {
   const read = (file: string) => readFileSync(file, "utf8")

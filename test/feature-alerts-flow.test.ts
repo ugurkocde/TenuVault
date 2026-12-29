@@ -249,9 +249,13 @@ describe("updating the Azure watcher's alerts from the app", () => {
     const channelId = await webhook(w)
     await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Changes", eventTypes: ["intune.change"], channelIds: [channelId] })
     await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: true })
-    w.deps.background = async () => { throw new Error("Access denied") }
+    const background = vi.fn(async () => { throw new Error("Access denied") })
+    w.deps.background = background
+    w.deps.canEditConfig = async () => false
     const off = await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-disable-channel", channelId })
     expect(off.body.channel.enabled).toBe(false)
+    expect(off.body.watcherSync).toMatchObject({ ok: false, needsAdministrator: true, error: expect.stringContaining("previous alerts") })
+    expect(background).not.toHaveBeenCalled()
     expect(writes).toHaveLength(1)
   })
 

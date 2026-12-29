@@ -63,7 +63,8 @@ vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
   },
 }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({ useTenants: () => [] }))
-vi.mock("../../src/renderer/lib/toast", () => ({ toast: () => undefined }))
+const notify = vi.hoisted(() => vi.fn())
+vi.mock("../../src/renderer/lib/toast", () => ({ toast: notify }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: { packConsentPlan: async () => ({ packs: [] }) }, license: { open: vi.fn() }, app: { openExternal: async (url: string) => { opened.push(url) } } } }))
 vi.mock("../../src/renderer/features/notifications/optional-permissions", async (original) => ({
   ...(await original<typeof import("../../src/renderer/features/notifications/optional-permissions")>()),
@@ -456,6 +457,17 @@ describe("the Azure watcher card", () => {
     watcherAlerts: { current: "new", reported: "old", source: "storage", runbookVersion, readsAlertsFile: runbookVersion === null ? null : runbookVersion >= "1.2.0", auto: false, pushedAt: null, pushedHash: null, error: null, errorAt: null, ...watcherAlerts },
   })
   const card = (container: HTMLElement) => container.querySelector('[aria-labelledby="notifications-watcher-sync-heading"]') as HTMLElement
+
+  it("shows a watcher notice while returning the locally saved channel", async () => {
+    const { notificationsApi } = await vi.importActual<typeof import("../../src/renderer/features/notifications/api")>("../../src/renderer/features/notifications/api")
+    const error = "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts."
+    vi.stubGlobal("fetch", async () => Response.json({ channel: teams, watcherSync: { needsAdministrator: true, error } }))
+    try {
+      const result = await notificationsApi.revokeDisableChannel(tenant, teams.id)
+      expect(result.channel).toEqual(teams)
+      expect(notify).toHaveBeenCalledWith(error, "info")
+    } finally { vi.unstubAllGlobals() }
+  })
 
   it("keeps personal alerts editable when the watcher cannot be changed", async () => {
     access.denied = true

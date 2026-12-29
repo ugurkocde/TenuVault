@@ -1,6 +1,7 @@
 import type { Permission } from "../../shared/managed-access"
 
-export type Rule = Permission | "personal" | "delegated"
+export type Rule = Permission | "restore+config.edit" | "personal" | "delegated"
+export const requiresRestore = (rule: Rule | undefined) => rule === "restore" || rule === "restore+config.edit"
 export const rules = new Map<string, Rule>()
 function add(rule: Rule, names: string, prefix = "") {
   for (const name of names.trim().split(/\s+/)) rules.set(prefix + name, rule)
@@ -124,7 +125,8 @@ add("status", `get-status add-channel update-channel revoke-disable-channel revo
   get-card-layout save-card-layout revoke-card-layout list-groups`, "/api/notifications/")
 add("config.edit", `push-watcher-alerts revoke-pause-watcher watcher-preflight get-watcher-deploy
   export-watcher-alerts portfolio-copy-rules`, "/api/notifications/")
-add("restore", "watcher-deploy-start watcher-deploy-resume watcher-deploy-confirm revoke-watcher-deploy", "/api/notifications/")
+add("restore+config.edit", "watcher-deploy-start watcher-deploy-resume watcher-deploy-confirm", "/api/notifications/")
+add("restore", "revoke-watcher-deploy", "/api/notifications/")
 add("history.read", `list get policies target-objects target-groups target-group-counts plan preview`, "/api/promotion/")
 add("restore", `approve reject apply retry rollback-preview rollback-create rollback-review rollback-approve rollback-reject
   rollback-apply`, "/api/promotion/")

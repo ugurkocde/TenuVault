@@ -10,7 +10,7 @@ import { folderTarget, s3ErrorMessage } from "./managed-backup/targets"
 import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
 import { parseRecoveryIndex, readRecoveryIndex } from "./managed-backup/recovery-index"
 import { AccessGate, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
-import { rules } from "./managed-backup/rules"
+import { requiresRestore, rules } from "./managed-backup/rules"
 import { sharedHistory } from "./managed-backup/history"
 import { ACCESS_ERRORS, can, WORKLOADS, type Assignment, type ManagedChannel } from "../shared/managed-access"
 import { historySession, managedRequest, ManagedConnections, submitDesktopAudit } from "./managed-backup/client"
@@ -736,7 +736,7 @@ async function bootstrap(): Promise<void> {
         return
       }
       operationAudit(tenant, "Write refused", { permission: rule })("refused")
-      const action = rule === "restore" ? "restore" : rule === "backup.run" ? "backup" :
+      const action = requiresRestore(rule) ? "restore" : rule === "backup.run" ? "backup" :
         rule === "raw.export" || rule === "recovery.key" ? "export" : rule === "history.read" ? "compare" : "settings"
       void managedRequest(managedExecutable, tenant, { action: "audit", event: {
         action, workloads: [...scopes], result: "refused",
@@ -1098,6 +1098,7 @@ async function bootstrap(): Promise<void> {
     return clientId
   }
   const featureDeps: FeatureDeps = {
+    canEditConfig: id => gate.canEditConfig(id),
     background: (id, rule, run) => gate.background(id, rule, run),
     holdAdministrator: tenantId => appSignIn!.hold([tenantId]),
     records,

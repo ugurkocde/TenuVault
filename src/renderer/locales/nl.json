@@ -7667,6 +7667,7 @@
       "alertsChangedDuringSetup": "Waarschuwingen gewijzigd tijdens configuratie",
       "alertsChangedSendingThemAgain": "Waarschuwingen gewijzigd; ze worden opnieuw verzonden",
       "alertsWrittenToTheWatcher": "Waarschuwingen naar de watcher geschreven",
+      "anAdministratorMustUpdateThe": "Een beheerder moet de Azure-watcher bijwerken. Tot die tijd blijft deze de oude meldingen versturen.",
       "andMoreOpenTenuvaultFor": "En nog {{1}}. Open TenuVault voor de volledige lijst.",
       "anotherAzureWatcherSetupIs": "Er staat nog een andere configuratie van een Azure-watcher open voor deze tenant. Voltooi of annuleer die eerst.",
       "anyHttpsEndpointWithAn": "Elk https-eindpunt, optioneel met een geheime header of HMAC-ondertekening.",

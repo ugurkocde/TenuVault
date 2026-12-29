@@ -1018,7 +1018,7 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 
 export type WatcherPushResult =
   | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
-  | { ok: false; error: string; status: number }
+  | { ok: false; error: string; status: number; needsAdministrator?: boolean }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
@@ -1131,6 +1131,7 @@ export function saveWatcherSync(deps: FeatureDeps, tenantId: string, change: Par
 const pushQueues = new Map<string, Promise<unknown>>()
 
 interface WatcherWriteOptions {
+  automatic?: boolean
   requireOwnership?: boolean
   paused?: boolean
   bindings?: WatcherBindings
@@ -1152,6 +1153,11 @@ export function pushWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: st
 }
 
 async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor: string | null, options: WatcherWriteOptions): Promise<WatcherPushResult> {
+  // Keep the connection captured at enqueue time, but check rights when this write reaches the front.
+  if (options.automatic && !await deps.canEditConfig(tenantId).catch(() => false)) {
+    return { ok: false, status: 403, needsAdministrator: true,
+      error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." }
+  }
   const fail = (error: string, status = 400): WatcherPushResult => {
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)
     return { ok: false, error, status }
@@ -1201,9 +1207,7 @@ export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, act
   const mustPause = pauseWhenEmpty && document.state === "paused"
   if (!mustPause && (!licensed || !watch.watcherAlertsSync?.auto)) return null
   if (watcherAlertsHash(document) === watch.watcherAlertsSync?.pushedHash) return null
-  // A personal edit or heartbeat can trigger a push even after the profile lost admin access.
-  if (deps.background && !await deps.background(tenantId, "config.edit", async () => true).catch(() => false)) return null
-  return writeWatcherAlerts(deps, tenantId, actor)
+  return writeWatcherAlerts(deps, tenantId, actor, { automatic: true })
 }
 
 /**

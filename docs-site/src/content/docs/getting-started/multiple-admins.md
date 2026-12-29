@@ -243,6 +243,16 @@ $group = Read-Host 'New Windows administrator group'
 
 ![Administrator reviewing Windows groups, roles and workloads in Access](/images/shared-administration/administrator-light.png)
 
+### Recover a retained service snapshot
+
+The installer names a `switch-…` or `install-…` folder under `%ProgramData%\TenuVaultBackup-<tenant ID>`. Treat it as secret. It can contain the service key state in `state.bin`, the database and deployment settings. The folder inherits access from the service data directory. Local Administrators, SYSTEM and the tenant’s service account can read it. A TenuVault role alone gives no file access. Keep it on the original host with those permissions and never attach it to a support request.
+
+- **Cleanup warning after success** — Check the service mode, access and backup history. Once the file lock clears, delete only the snapshot folder named in the warning. Leave the live files in place.
+- **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. For a complete pre-change snapshot, restore `deployment.json`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately. The snapshot does not contain them.
+- **New data preserved or incomplete snapshot** — The folder may hold the only copy of a newly created key or database. Keep both sets of files and get help identifying the matching set before restarting. Never combine a key and database from different installations.
+
+After recovery, start the service and verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.
+
 ### Hand over to another admin
 
 1. In **Access**, select **Add assignment**. Enter a local name such as `CONTOSO-PC\Backup Team`, a domain name such as `CONTOSO\Backup Team`, or an Entra object ID or SID. Choose **Check account** and verify the security identifier (SID). Prefer a dedicated Windows group. Broad groups such as Everyone and Domain Users are refused.
