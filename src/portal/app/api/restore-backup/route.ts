@@ -22,6 +22,7 @@ import { copyPrefixProblem, RESTORED_COPY_PREFIX } from "../../../../shared/intu
 import { grantedPermissions } from "../../../../shared/services/token"
 import { type NextRequest, NextResponse } from "next/server"
 import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../../../shared/intune/live-state-hash"
+import { withoutTokenSync } from "../../../../shared/intune/compare"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { assignmentBlocker, mcpGraphGrant, mcpMissingScopesForFolders } from "../../../../main/mcp/restore-guards"
 
@@ -41,7 +42,7 @@ export function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<
 export function mcpVerifyCurrentFor(mcpExpectedHash: string): (current: Item) => void {
   return (current: Item) => {
     if (mcpExpectedHash === MCP_LIVE_ABSENT) throw new LiveDriftedError()
-    if (liveStateHash(current) !== mcpExpectedHash) throw new LiveDriftedError()
+    if (liveStateHash(withoutTokenSync(current)) !== mcpExpectedHash) throw new LiveDriftedError()
   }
 }
 export async function getAccessToken(tenantId: string, appId: string, clientSecret: string, scope: string, forceRefresh = false) {
