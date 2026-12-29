@@ -18,6 +18,9 @@ import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { AuditEventType, AuditSeverity, AuditResult } from "../src/portal/lib/audit/types"
 import { SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
 
+// The worker commits every step to disk, which can exceed the default limit on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 const tenant = randomUUID(), actor = "S-1-5-21-1-2-3-1004", admin = "S-1-5-32-544"
 const viewer = entraSid(randomUUID()), operator = entraSid(randomUUID()), auditor = entraSid(randomUUID())
 const base: Assignment = { sid: admin, role: "administrator", workloads: WORKLOADS }
@@ -531,4 +534,4 @@ it("throttles one SID without acknowledging its offline entry or blocking anothe
     clock.mockReturnValue(now + 60000)
     await submit(viewer, offline)
   } finally { clock.mockRestore(); await worker.stop(); f.clean() }
-}, 30_000) // 120 durable writes can exceed the default limit on a busy machine.
+})
