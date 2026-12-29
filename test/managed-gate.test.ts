@@ -455,3 +455,31 @@ it("requires a complete pre-change backup under the restore grant and stops on s
   expect(routes.at(-1)).toBe("/api/backup/status")
   await expect(gate.authorizeRun(tenant, { services: ["intune"] })).rejects.toThrow("Backup Operator")
 })
+
+it("validates only restorable inventory through the service even with broader Viewer rights", async () => {
+  const { broker, files } = historyFixture()
+  const metadata = JSON.parse(files.get(folder + "/metadata.json")!)
+  metadata.Scope.Included.push(other)
+  metadata.Items[other + "/two"] = { file: "two.json", hash: "private", sha256: "private" }
+  files.set(folder + "/metadata.json", JSON.stringify(metadata))
+  files.set(folder + "/" + other + "/two.json", "{}")
+  const { options } = setup()
+  const service = status("restoreOperator", ["intune"])
+  service.rights!["history.read"] = [...WORKLOADS]
+  options.read.mockResolvedValue(service)
+  const gate = new AccessGate(options)
+  const history = sharedHistory(gate, () => query => broker(query, service.rights!, tenant))
+  const host = new ApiHost({ routes: { "/api/restore-validate": await import("../src/portal/app/api/restore-validate/route") },
+    guard: (request, meta) => gate.guard(request, undefined, meta),
+    bindAccess: (_request, _body, meta) => { meta.sharedRead = true; meta.requiresOriginal = true } })
+  const network = vi.fn(async () => { throw new Error("No direct access") })
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req), fetch: network, getDelegatedToken: network })
+  vi.stubGlobal("fetch", bridge)
+  const response = await bridge(request("restore-validate", { tenantId: tenant, storageAccountName: account,
+    appId: tenant, clientSecret: DELEGATED_CLIENT_SECRET, backupId: folder }))
+  const report = await response.json()
+  expect(response.status, JSON.stringify(report)).toBe(200)
+  expect(report.items.map((row: { path: string }) => row.path)).toEqual([path])
+  expect(JSON.stringify(report)).not.toContain(other)
+  expect(network).not.toHaveBeenCalled()
+})

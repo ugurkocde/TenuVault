@@ -89,10 +89,10 @@ function structured(value: unknown) {
 export function projectSnapshot(folder: string, input: unknown, key: Buffer, relation = false): unknown {
   const kind = classification.get(folder) ?? "opaque"
   const allowed = new Set([...common, ...fields[kind] ?? []])
-  function visit(value: unknown, field: string, depth: number): unknown {
+  function visit(value: unknown, field: string, depth: number, presentation = false): unknown {
     if (depth > 48) return hidden
     if (value === null) return null
-    if (Array.isArray(value)) return value.map(item => visit(item, field, depth + 1))
+    if (Array.isArray(value)) return value.map(item => visit(item, field, depth + 1, presentation))
     if (typeof value !== "object") {
       if (typeof value === "boolean") return value
       if (typeof value === "number") return ["count", "shards", "version"].includes(field) ? value : hidden
@@ -101,6 +101,7 @@ export function projectSnapshot(folder: string, input: unknown, key: Buffer, rel
     const row = value as Record<string, unknown>
     const ref = row.format === "sorted-id-shards-v1" || row.format === "sorted-object-shards-v1"
     return Object.fromEntries(Object.entries(row).map(([name, child]) => {
+      if (presentation && name === "name") return [name, hidden]
       if (name === "hash" && ref && typeof child === "string") return [name, fingerprint(key, child)]
       if (kind === "archive" && depth === 0 && name === "value") return [name, visit(child, name, 1)]
       if (kind === "groups" && depth === 0 && name === "groups" && child && typeof child === "object") {
@@ -109,7 +110,7 @@ export function projectSnapshot(folder: string, input: unknown, key: Buffer, rel
       if (unsafeText.test(name)) return [hidden, hidden]
       if (kind === "application" && /^(encodedSettingXml|payloadJson|appConfigKeyValue|value)$/i.test(name)) return [name, structured(child)]
       if (opaque.test(name) || row.isEncrypted === true && name !== "id") return [name, hidden]
-      return [name, visit(child, name, depth + 1)]
+      return [name, visit(child, name, depth + 1, presentation || name === "presentationValues")]
     }))
   }
   return visit(input, relation ? "id" : "", 0)

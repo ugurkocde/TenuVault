@@ -110,3 +110,18 @@ it("retains only the format of recognized encoded settings and hides malformed v
     .toEqual({ encodedSettingXml: { format: "xml", content: SERVICE_REDACTED }, payloadJson: { format: "json", content: SERVICE_REDACTED },
       settings: [{ appConfigKeyValue: SERVICE_REDACTED }] })
 })
+
+it("hides nested presentation names without hiding the policy name", () => {
+  const snapshot = { name: "Policy", settings: [{ presentationValues: [{ values: [{ name: secret }] }] }] }
+  expect(projectSnapshot("GroupPolicyConfigurations", snapshot, key)).toEqual({
+    name: "Policy", settings: [{ presentationValues: [{ values: [{ name: SERVICE_REDACTED }] }] }],
+  })
+})
+
+it("waits for the previous connection to release its timer and probes busy before idle eviction", () => {
+  const host = readFileSync("native/managed-backup/Service.cs", "utf8")
+  expect(host).toMatch(/lock \(connectionLock\)[^{]*\{\s*if \(generation == connection\) try \{ pipe.Disconnect/)
+  expect(host).toMatch(/finally\s*\{\s*lock \(connectionLock\)\s*\{\s*\+\+generation;/)
+  const smoke = readFileSync("scripts/managed-service-smoke.ps1", "utf8")
+  expect(smoke).toMatch(/--no-wait[\s\S]*LASTEXITCODE -ne 5[\s\S]*Idle client[\s\S]*Unread response/)
+})

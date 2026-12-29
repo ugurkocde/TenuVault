@@ -988,8 +988,8 @@ async function bootstrap(): Promise<void> {
       })
     },
     fetch: createBridgedFetch(bridgeOptions),
-    authorizeRun: (id, selection) => gate.authorizeRun(id, selection),
-    governedRetention: async (id, account) => {
+    authorizeRun: process.platform === "win32" && !__TV_LAB_BUILD__ ? (id, selection) => gate.authorizeRun(id, selection) : undefined,
+    governedRetention: process.platform === "win32" && !__TV_LAB_BUILD__ ? async (id, account) => {
       const service = await gate.status(id, true)
       if (!service) return
       if (inRecovery(id) || safetyWorkloads(id)) return 0
@@ -997,7 +997,7 @@ async function bootstrap(): Promise<void> {
       if (!isLocalAccount(account) && service.account === account) {
         return service.stagingPending !== false || service.running ? 0 : service.retentionDays ?? 0
       }
-    },
+    } : undefined,
     getToken: backupAccess.getToken,
     graphGrant: token => capabilities.graphGrant(token),
     wizardConnection: tenant => connections.get(tenant)?.origin === "wizard",
@@ -1747,12 +1747,6 @@ async function bootstrap(): Promise<void> {
 
   const runScheduledBackup = async (tenantId: string, trigger: "scheduled" | "tray", afterFailure = false, slot?: string) => {
     const profile = tenantProfile(tenantId)
-    try { await gate.check(tenantId, "backup.run", undefined, true) }
-    catch (error) {
-      const message = (error as Error).message
-      failedAttempts.record({ tenantId, trigger, slot, message })
-      return { status: "Failed" as const, message }
-    }
     if (!profile) {
       const message = "This tenant is no longer connected."
       failedAttempts.record({ tenantId, trigger, slot, message })
@@ -1799,7 +1793,7 @@ async function bootstrap(): Promise<void> {
     })
     const result = scheduledResult(job)
     // A repeated failure to reach Microsoft or storage in the same slot was already reported.
-    if (!reportsResult(afterFailure, result)) return result
+    if (job.repeatedRefusal || !reportsResult(afterFailure, result)) return result
     const ok = result.status === "Completed"
     const cancelled = result.status === "Cancelled"
     origin.notifyKey ??= trigger === "scheduled" && slot && !liveBefore.has(job.id) ? `slot:${slot}` : job.backupFolder ?? `job:${job.id}`

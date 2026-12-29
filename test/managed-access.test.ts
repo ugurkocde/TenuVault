@@ -300,6 +300,12 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
   try {
     await worker.dispatch(actor, { request: { action: "saveAccess", expected: 1, assignments }, token }, undefined, [admin])
     await worker.dispatch(viewer, { request: { action: "audit", event: { action: "report", result: "succeeded", workloads: ["intune"] } } })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      for (let i = 0; i < 3; i++) await expect(worker.dispatch(viewer, { request: { action: "recovery" } })).rejects.toMatchObject({ code: "denied" })
+      vi.setSystemTime(Date.now() + 60000)
+      await worker.dispatch(actor, { request: { action: "recoverAudit" } }, undefined, [admin])
+    } finally { vi.useRealTimers() }
     const entry = {
       id: randomUUID(), timestamp: new Date().toISOString(), eventType: AuditEventType.RESTORE_COMPLETED,
       result: AuditResult.SUCCESS, severity: AuditSeverity.INFO, action: "private input", windowsSid: admin,
@@ -330,6 +336,7 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
       const result = await worker.dispatch(auditor, { request: { action: "broker", query: { operation: "get", container, name } } })
       entries.push(...unpack(result.page!).entries)
     }
+    expect(entries.filter(row => row.details?.serviceAction === "recovery").map(row => row.details.count)).toContain(3)
     const desktop = entries.filter(row => row.id === entry.id)
     expect(desktop).toHaveLength(1)
     expect(desktop[0]).toMatchObject({ windowsSid: viewer, timestamp: entry.timestamp, desktopReceivedAt: expect.any(String), details: { source: "desktop" }, user: { tenantId: tenant, email: entry.user.email } })
@@ -474,4 +481,36 @@ it("keeps other callers' list cursors when one reader fills its allowance", asyn
   for (let i = 0; i < 260; i++) await list(viewer)
   await expect(list(viewer, own.marker)).rejects.toThrow()
   await expect(list(actor, first.marker)).resolves.toHaveProperty("marker")
+})
+
+it("bounds history even when storage token acquisition ignores cancellation", async () => {
+  vi.useFakeTimers()
+  try {
+    const broker = historyBroker(tenant, "example", vi.fn(), () => new Promise(() => {}))
+    const result = expect(broker({ operation: "list", container: BACKUP_CONTAINER }, effectiveRights(assignments, [viewer]), viewer))
+      .rejects.toMatchObject({ code: "unavailable" })
+    await vi.advanceTimersByTimeAsync(3000)
+    await result
+  } finally { vi.useRealTimers() }
+})
+
+it("throttles one SID without acknowledging its offline entry or blocking another caller", async () => {
+  const f = fixture(), worker = f.start()
+  const now = Date.now()
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now)
+  try {
+    await worker.dispatch(actor, { request: { action: "saveAccess", expected: 1, assignments }, token }, undefined, [admin])
+    const offline = randomUUID()
+    const submit = (sid: string, id = randomUUID()) => worker.dispatch(sid, { request: { action: "audit", entry: {
+      id, timestamp: "2024-01-01T00:00:00.000Z", eventType: AuditEventType.RESTORE_COMPLETED,
+      result: AuditResult.SUCCESS, severity: AuditSeverity.INFO, action: "Restore",
+      user: { tenantId: tenant, id: tenant, email: "example@example.org", name: "Example" },
+      resource: { type: "backup", id: tenant, name: "Backup" }, context: { ipAddress: "", userAgent: "" },
+    } } })
+    for (let i = 0; i < 120; i++) await submit(viewer)
+    await expect(submit(viewer, offline)).rejects.toMatchObject({ code: "unavailable" })
+    await submit(operator)
+    clock.mockReturnValue(now + 60000)
+    await submit(viewer, offline)
+  } finally { clock.mockRestore(); await worker.stop(); f.clean() }
 })

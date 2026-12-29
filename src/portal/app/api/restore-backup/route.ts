@@ -1,3 +1,4 @@
+import { visibleApproval } from "../../../../main/managed-backup/restore-access"
 import { extractAssignmentGroupIds, parseGroupResolutions, type GroupResolutionOutcome } from "../../../../shared/intune/assigned-groups"
 import { mapLimit } from "../../../../shared/map-limit"
 import { applyGroupResolutions, readAssignedGroups } from "~/lib/policies/group-restore"
@@ -487,7 +488,7 @@ const approvalLocks = new Set<string>()
 async function approvalAction(body: any): Promise<Response> {
   const { tenantId, appId, clientSecret, approvalAction: action, approvalId } = body
   if (typeof tenantId !== "string" || !/^[0-9a-f-]{36}$/i.test(tenantId) || !appId || !clientSecret) return NextResponse.json({ error: "Tenant credentials are required" }, { status: 400 })
-  if (action === "list" && !body.refresh) return NextResponse.json({ records: restoreApprovals(tenantId).map(record => approvalRow(record, false)) })
+  if (action === "list" && !body.refresh) return NextResponse.json({ records: restoreApprovals(tenantId).filter(visibleApproval).map(record => approvalRow(record, false)) })
   const token = await getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default")
   const context = requesterContext(token, tenantId)
   const graph = graphCaller(token, fetch, { tenant: tenantId, refreshToken: () => getAccessToken(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) })
@@ -500,13 +501,13 @@ async function approvalAction(body: any): Promise<Response> {
   if (!context) return NextResponse.json({ error: "Sign in with the requester account to manage restore approvals" }, { status: 403 })
   if (action === "list") {
     const restorer = new Restorer(graph, { mode: "copy", assignments: false, approvalContext: context })
-    const records = restoreApprovals(tenantId).filter(record => !(record.status === "completed" && record.stepNumber === 0))
+    const records = restoreApprovals(tenantId).filter(visibleApproval).filter(record => !(record.status === "completed" && record.stepNumber === 0))
     const refreshed = await Promise.all(records.map(async record => {
       try { return body.refresh ? await restorer.refreshApproval(record) : record } catch { return record }
     }))
     return NextResponse.json({ records: refreshed.map(record => approvalRow(record, record.requesterId.toLowerCase() === context.requesterId.toLowerCase())) })
   }
-  const record = restoreApprovals(tenantId).find(entry => entry.id === approvalId)
+  const record = restoreApprovals(tenantId).filter(visibleApproval).find(entry => entry.id === approvalId)
   if (!record) return NextResponse.json({ error: "Request not found" }, { status: 404 })
   if (action === "submit" || action === "complete") {
     const blocker = await identityRestoreBlocker(tenantId)

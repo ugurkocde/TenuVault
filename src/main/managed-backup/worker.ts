@@ -264,6 +264,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     db.close()
   }
   type Input = { token?: string; request: ManagedAction }
+  // One desktop retry pass sends up to 100 outbox entries. Leave room for
+  // interactive activity and return a retryable failure before accepting more.
+  const auditWindows = new Map<string, { until: number; count: number }>()
   const execute = async (sids: string[], { request, token }: Input, mark?: (step: RequestStep) => void) => {
     const actor = sids[0]!
     const action = request?.action
@@ -339,6 +342,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       }
     } else if (action === "broker") page = await broker(request.query, rights!, actor)
     else if (action === "audit") {
+      const now = Date.now()
+      for (const [sid, window] of auditWindows) if (window.until <= now) auditWindows.delete(sid)
+      const window = auditWindows.get(actor) ?? { until: now + 60_000, count: 0 }
+      if (window.count >= 120) throw new ServiceError("unavailable")
+      window.count++
+      auditWindows.set(actor, window)
       if ("entry" in request) await audit.desktop(request.entry, actor)
       else {
         const event = request.event
@@ -484,6 +493,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       }
       return result
     } catch (error) {
+      if (action === "audit" && error instanceof ServiceError && error.code === "unavailable") throw error
       roles?.record(actor, action, error instanceof ServiceError && ["denied", "lockout", "entitlement"].includes(error.code) ? "refused" : "failed")
       throw error
     }

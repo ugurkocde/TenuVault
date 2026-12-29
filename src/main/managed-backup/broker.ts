@@ -170,15 +170,28 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
   // storage whose timestamps alone are not a reliable validator.
   const parsed = new Map<string, ReturnType<typeof json>>()
   const filesByManifest = new WeakMap<object, Map<string, string | undefined>>()
-  return (query: HistoryRequest, rights: Rights, actor: string) => serve(query, rights, actor)
+  return async (query: HistoryRequest, rights: Rights, actor: string) => {
+    // The host serializes exchanges and its clients wait five seconds to connect.
+    // Bound the entire read, including token acquisition and local file I/O.
+    const controller = new AbortController()
+    const deadline = setTimeout(() => controller.abort(), 3000)
+    try {
+      return await Promise.race([
+        serve(query, rights, actor, new Map(), controller.signal),
+        new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new ServiceError("unavailable")), { once: true })),
+      ])
+    } finally { clearTimeout(deadline) }
+  }
   async function serve(query: HistoryRequest, rights: Rights, actor: string,
-    batch = new Map<string, ReturnType<typeof json>>(), signal = AbortSignal.timeout(25000)): Promise<HistoryPage> {
+    batch: Map<string, ReturnType<typeof json>>, signal: AbortSignal): Promise<HistoryPage> {
+    signal.throwIfAborted()
     if (!query || typeof query !== "object") return deny()
     const { container, operation } = query
     if (operation === "batch") {
       if (Object.keys(query).length !== 3 || !Array.isArray(query.names) || !query.names.length || query.names.length > 32) return deny()
       const files = []
       let length = 0
+      const started = performance.now()
       for (const name of query.names) {
         try {
           const file = await serve({ operation: "get", container, name }, rights, actor, batch, signal)
@@ -190,7 +203,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
           files.push({ unverified: true as const })
         }
         // The client resubmits the remaining names. Leave room for status and the final chunk.
-        if (length >= 480000) break
+        if (length >= 480000 || performance.now() - started >= 1500) break
       }
       return { files }
     }
@@ -201,9 +214,13 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       !can(rights, container === audit ? "audit.read" : "history.list")) deny()
     const base = `https://${account}.blob.core.windows.net/${container}`
     let bearer: Promise<string> | undefined
-    const get = async (suffix: string) => fetcher(base + suffix, { method: "GET", signal, redirect: "error", headers: {
-      "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString(), Authorization: "Bearer " + await (bearer ??= token()),
-    } })
+    const get = async (suffix: string) => {
+      const accessToken = await (bearer ??= token())
+      signal.throwIfAborted()
+      return fetcher(base + suffix, { method: "GET", signal, redirect: "error", headers: {
+        "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString(), Authorization: "Bearer " + accessToken,
+      } })
+    }
     const read = async (name: string) => {
       const response = await get("/" + blobPath(name))
       return response.status === 404 ? null : bounded(response)

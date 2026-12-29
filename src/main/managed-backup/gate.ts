@@ -1,3 +1,4 @@
+import { storedWorkloads } from "./restore-access"
 import { safetyWorkloads } from "./safety"
 import { executionMetadata, type ExecutionMetadata } from "../api/execution-metadata"
 import { lstat } from "node:fs/promises"
@@ -76,7 +77,7 @@ export function requestWorkloads(body: Body): readonly Workload[] {
     const list = body[key]
     if (!Array.isArray(list) || !list.length) return WORKLOADS
     for (const row of list) {
-      if (key === "paths") folders.push(pathFolder(row))
+      if (key === "paths" || key === "selectedPolicies" && typeof row === "string") folders.push(pathFolder(row))
       else if (key === "folders") folders.push(typeof row === "string" ? row : "")
       else if (row && typeof row === "object" && ("path" in row || "folder" in row)) {
         if ("path" in row) folders.push(pathFolder(row.path))
@@ -106,9 +107,10 @@ export function namedTenants(input: unknown) {
 }
 
 export function intuneRoute(path: string, body: Body) {
-  return ["/api/oib", "/api/settings-catalog-check", "/api/promotion", "/api/sync", "/api/baseline-upgrades",
+  return ["/api/recovery-drill", "/api/oib", "/api/settings-catalog-check", "/api/promotion", "/api/sync", "/api/baseline-upgrades",
     "/api/custom-baselines", "/api/cis-remediation", "/api/standards"].includes(path) ||
-    path === "/api/frameworks" && /^(cis-|workspace-cis-|create$)/.test(String(body.action))
+    path === "/api/frameworks" && (/^(cis-|workspace-cis-|create$|load-ncsc$|assess-jobs$)/.test(String(body.action)) ||
+      ["cis-benchmarks", "oib"].includes(String(body.frameworkId)) && /^(workspace-|assess(?:-start|-status)?$)/.test(String(body.action)))
 }
 
 function readableScopes(status: ManagedStatus | undefined, account: unknown) {
@@ -183,14 +185,17 @@ export class AccessGate {
 
   async authorizeRun(id: string, selection: ServiceSelection) {
     const safety = safetyWorkloads(id)
-    const status = safety && await this.status(id, true)
+    const status = await this.status(id, true)
     if (safety && status) {
       this.authorize(status, id, "restore", safety, false)
       const services = selection.services.filter(module => safety.includes(module === "intune" ? "intune" : "entra"))
       if (!services.length) throw new Error("Enable the workload required for the pre-change backup.")
       return { ...selection, services }
     }
-    await this.check(id, "backup.run", workloadsForSelection(selection), true)
+    if (status) {
+      this.authorize(status, id, "backup.run", workloadsForSelection(selection), false)
+      return selection
+    }
   }
 
   async historyScopes(id: string, account: unknown) {
@@ -236,6 +241,7 @@ export class AccessGate {
       const status = shared ? await this.status(id) : undefined
       const requested = channel === "documentation:collect" ? second : undefined
       const scopes = Array.isArray(requested) && requested.length && requested.every(id => WORKLOADS.includes(id)) ? requested :
+        channel === "auth:savedDirectoryRestores" ? ["entra"] as const :
         channel.startsWith("appSources:") ? ["intune"] as const :
         shared ? status?.workloads ?? WORKLOADS : channel === "documentation:preview" ? requestWorkloads(first as Body) :
         channel === "documentation:configure" ? requestWorkloads(second as Body) : undefined
@@ -254,7 +260,10 @@ export class AccessGate {
       const job = path === "/api/backup/status" ? this.options.jobTenant(String(body.jobId)) : undefined
       if (job) ids.add(job)
       const global = ["/api/restore-backup/progress", "/api/drift-scan/jobs", "/api/frameworks/assess-jobs",
-        "/api/frameworks/native-jobs"].includes(body.action ? path + "/" + body.action : path)
+        "/api/frameworks/native-jobs", "/api/frameworks/cis-sample-pdf", "/api/frameworks/load-ncsc",
+        "/api/oib/oib-versions", "/api/oib/oib-downloads", "/api/oib/settings-explorer-categories",
+        "/api/oib/settings-explorer-get"].includes(body.action ? path + "/" + body.action : path) ||
+        path === "/api/oib" && body.action === "settings-explorer-search" && body.configured !== true
       if (!isGuid(body.tenantId) && !job || global) {
         for (const id of this.options.tenants()) if (isGuid(id)) ids.add(id)
       }
@@ -275,17 +284,22 @@ export class AccessGate {
             !can(status.rights, "history.read", [workload]) ? "omit" :
               can(status.rights, "restore", [workload]) || can(status.rights, "raw.export", [workload]) ? "full" : "redacted")])
         }
-        const scope = path === "/api/backup/start" ? safety :
+        const restore = status.rights?.restore ?? []
+        if (metadata && permission === "restore" && id === String(body.tenantId).toLowerCase()) metadata.restoreWorkloads = restore
+        const stored = permission === "restore" ? storedWorkloads(id, path, body, restore) : undefined
+        const scope = stored ?? (path === "/api/backup/start" ? safety :
+          path === "/api/identity-recovery" || path === "/api/restore-safety" ? ["entra"] as const :
+          path === "/api/revert-policy" ? requestWorkloads({ backupPath: body.backupPath }) :
           intuneRoute(path, body) ? ["intune"] as const :
           path === "/api/restore-backup" && body.restoreType !== "selective" ? WORKLOADS :
           trigger === "mcp" && body.folder && ["/api/list-backup-contents", "/api/backup-changes"].includes(path) ? requestWorkloads({ folder: body.folder }) :
           path === "/api/mcp/read-backup" && !body.folder && ["search", "diff", "previous"].includes(String(body.operation)) ? history :
           path === "/api/list-backup-contents" && isBackupName(body.backupId) && isLargeBackup(body.backupId) && body.largeFolder ?
             requestWorkloads({ folder: body.largeFolder }) :
-          path === "/api/restore-validate" && history.length === 1 ? history :
+          path === "/api/restore-validate" && status.account && status.account === account ? restore :
           ["/api/history-snapshots", "/api/restore-preview", "/api/restore-configuration", "/api/restore-backup", "/api/restore-directory",
-            "/api/revert-policy", "/api/large-backup-page", "/api/mcp/read-backup", "/api/mcp/action-tools"].includes(path)
-            ? requestWorkloads(body) : history
+            "/api/large-backup-page", "/api/mcp/read-backup", "/api/mcp/action-tools"].includes(path)
+            ? requestWorkloads(body) : history)
         this.authorize(status, id, isGuid(body.tenantId) || job || global ? permission : undefined, scope,
           !safety && !executionMetadata.getStore())
       }

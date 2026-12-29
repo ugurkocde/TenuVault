@@ -1,3 +1,7 @@
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { manifestView } from "../../../../main/managed-backup/broker"
+import { visibleRestore } from "../../../../main/managed-backup/restore-access"
+import { workloadsForFolder } from "../../../../shared/managed-access"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { type NextRequest, NextResponse } from "next/server"
 import { decodeXml, listBlobPages } from "~/lib/storage/list"
@@ -45,19 +49,22 @@ export async function POST(request: NextRequest) {
     const readBlob = (name: string) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(token) })
     const owned = await readOwnedBackup(readBlob, backupId, tenantId)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
-    const metadata = owned.metadata
+    const allowed = executionMetadata.getStore()?.restoreWorkloads
+    const metadata = allowed && allowed.length < 2 && owned.metadata
+      ? JSON.parse(manifestView(owned.metadata, { "history.read": [...allowed], restore: [...allowed] }, Buffer.alloc(0)).toString())
+      : owned.metadata
     const listedPaths: string[] = []
     if (metadata?.LargeItems) {
       for (const [key, value] of Object.entries(metadata.Items ?? {})) {
         const path = `${backupId}/${key.split('/')[0]}/${(value as { file: string }).file}`
-        if (validPolicyPath(path, backupId)) listedPaths.push(path)
+        if (validPolicyPath(path, backupId) && visibleRestore(workloadsForFolder(path.split("/")[1]!))) listedPaths.push(path)
       }
     } else {
       const listUrl = `https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${encodeURIComponent(`${backupId}/`)}`
       const xml = await listBlobPages(listUrl, token)
       for (const match of xml.matchAll(/<Blob>[\s\S]*?<Name>(.*?)<\/Name>[\s\S]*?<\/Blob>/g)) {
         const name = decodeXml(match[1] ?? "")
-        if (validPolicyPath(name, backupId)) listedPaths.push(name)
+        if (validPolicyPath(name, backupId) && visibleRestore(workloadsForFolder(name.split("/")[1]!))) listedPaths.push(name)
       }
     }
 

@@ -1,3 +1,4 @@
+import { journalWorkloads, visibleRestore } from '../../../../main/managed-backup/restore-access'
 import { removeWrite, saveWrite, writeRecords, authorizeRestoreJournal } from '../../../../main/storage/restore-journal'
 import { ServiceOffError } from '../../../../main/services/access'
 export async function POST(request: Request): Promise<Response> {
@@ -7,7 +8,7 @@ export async function POST(request: Request): Promise<Response> {
   try { await authorizeRestoreJournal(tenantId) }
   // A tenant whose services cannot prove access is told which one to turn on; every other refusal keeps the one general answer.
   catch (error) { return Response.json({ error: error instanceof ServiceOffError ? error.message : 'Sign in with a license and management access to this tenant before viewing or changing restore history.' }, { status: 403 }) }
-  const scopedRecords = () => writeRecords().filter(record => record.tenant.toLowerCase() === tenantId)
+  const scopedRecords = () => writeRecords().filter(record => record.tenant.toLowerCase() === tenantId && visibleRestore(journalWorkloads(record)))
   if (body.action === 'list') return Response.json({ records: scopedRecords() })
   if (body.confirmed !== true || typeof body.key !== 'string') return Response.json({ error: 'Review the write in Intune and confirm reconciliation.' }, { status: 400 })
   const record = scopedRecords().find(entry => entry.key === body.key)

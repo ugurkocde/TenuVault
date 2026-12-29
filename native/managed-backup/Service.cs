@@ -316,11 +316,19 @@ sealed class ManagedBackup : ServiceBase {
         using (var pipe = listener) {
             long sequence = 0;
             bool ready = false;
+            var connectionLock = new object();
+            long generation = 0;
             while (!stopping) {
                 try {
                     pipe.WaitForConnection();
                     // The initial probe already has the service startup deadline.
-                    using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, ready ? 2500 : Timeout.Infinite, Timeout.Infinite)) {
+                    long connection;
+                    lock (connectionLock) connection = ++generation;
+                    using (var timeout = new Timer(delegate {
+                        lock (connectionLock) {
+                            if (generation == connection) try { pipe.Disconnect(); } catch { }
+                        }
+                    }, null, ready ? 2500 : Timeout.Infinite, Timeout.Infinite)) {
                         var request = Read(new BufferedStream(pipe), 65536, true);
                         if (ready) timeout.Change(Timeout.Infinite, Timeout.Infinite);
                         if (!ready) Phase("identify listener probe");
@@ -366,7 +374,12 @@ sealed class ManagedBackup : ServiceBase {
                 }
                 // A caller that went away leaves the pipe broken, not connected. It still has to be
                 // disconnected, or the listener can never accept the next caller.
-                finally { try { pipe.Disconnect(); } catch { } }
+                finally {
+                    lock (connectionLock) {
+                        ++generation;
+                        try { pipe.Disconnect(); } catch { }
+                    }
+                }
             }
         }
     }
@@ -406,7 +419,7 @@ sealed class ManagedBackup : ServiceBase {
     [DllImport("advapi32.dll")]
     static extern bool CloseServiceHandle(IntPtr handle);
 
-    static int Client(string name, string request) {
+    static int Client(string name, string request, int wait) {
         var manager = OpenSCManager(null, null, 1);
         if (manager == IntPtr.Zero) return 1;
         try {
@@ -415,17 +428,17 @@ sealed class ManagedBackup : ServiceBase {
                 int error = Marshal.GetLastWin32Error();
                 return error == 1060 ? 3 : error == 5 ? 4 : 1;
             }
-            try { return Exchange(name, request, handle); }
+            try { return Exchange(name, request, handle, wait); }
             finally { CloseServiceHandle(handle); }
         } finally { CloseServiceHandle(manager); }
     }
 
-    static int Exchange(string name, string request, IntPtr handle) {
+    static int Exchange(string name, string request, IntPtr handle, int wait) {
         ServiceStatus status;
         int needed, size = Marshal.SizeOf(typeof(ServiceStatus));
         if (!QueryServiceStatusEx(handle, 0, out status, size, out needed) || status.ProcessId == 0) return 1;
         using (var pipe = OpenClient(name)) {
-            try { pipe.Connect(5000); }
+            try { pipe.Connect(wait); }
             catch (UnauthorizedAccessException) { return 4; }
             // Another request can hold the single pipe longer than this wait. The wait then ends with
             // ERROR_SEM_TIMEOUT (121). A timeout without that error means there is no pipe to wait for.
@@ -533,14 +546,15 @@ sealed class ManagedBackup : ServiceBase {
                 Write(Console.OpenStandardOutput(), Mode(tenant));
                 return 0;
             }
-            if ((args[0] == "client" || args[0] == "session") && args.Length == 2) {
+            bool probe = args[0] == "client" && args.Length == 3 && args[2] == "--no-wait";
+            if (probe || ((args[0] == "client" || args[0] == "session") && args.Length == 2)) {
                 var input = new BufferedStream(Console.OpenStandardInput());
                 do {
                     var request = Read(input, 65536);
                     if (request.Length == 0) return 0;
                     // Session is strictly sequential. Any failed exchange ends the process
                     // without a response: unavailable=1, identity=2, absent=3, denied=4, busy=5.
-                    var code = Client(Prefix + tenant, request);
+                    var code = Client(Prefix + tenant, request, probe ? 250 : 5000);
                     if (code != 0) return code;
                 } while (args[0] == "session");
                 return 0;

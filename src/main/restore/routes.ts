@@ -1,3 +1,5 @@
+import { visibleRestore } from "../managed-backup/restore-access"
+import { workloadsForFolder } from "../../shared/managed-access"
 import type { RouteModule } from "../api/host"
 import { isGuid } from "../../shared/security"
 import type { RecoveryAccounts } from "./safety-resolvers"
@@ -19,7 +21,7 @@ export function restoreSafetyRoutes(journal: GuardedRunJournal, recovery: Recove
         if (!isGuid(body.runId)) throw new Error("Select a saved restore run.")
         await service.reconcile(tenant, body.runId)
       } else if (body.action !== "list") return Response.json({ error: "Unknown restore safety action." }, { status: 400 })
-      return Response.json({ accountIds: recovery.get(tenant), runs: journal.list(tenant).map(run => ({ id: run.id, origin: run.origin, entries: run.entries.map(entry => ({ key: entry.step.key, folder: entry.step.folder, sourceId: entry.step.sourceId, targetId: entry.targetId, state: entry.state, reason: entry.reason })), replacedReferences: run.replacedReferences, referenceWarning: run.referenceWarning })) })
+      return Response.json({ accountIds: recovery.get(tenant), runs: journal.list(tenant).filter(run => run.entries.every(entry => visibleRestore(workloadsForFolder(entry.step.folder)))).map(run => ({ id: run.id, origin: run.origin, entries: run.entries.map(entry => ({ key: entry.step.key, folder: entry.step.folder, sourceId: entry.step.sourceId, targetId: entry.targetId, state: entry.state, reason: entry.reason })), replacedReferences: run.replacedReferences, referenceWarning: run.referenceWarning })) })
     } catch (error) { return Response.json({ error: error instanceof Error ? error.message : "Restore safety is unavailable." }, { status: 409 }) }
   } } }
 }

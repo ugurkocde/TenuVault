@@ -122,6 +122,8 @@ export interface BackupJob {
   credentialError?: true
   /** Set when the job failed because Microsoft or the storage account could not be reached, including timeouts. */
   unreachable?: boolean
+  accessRefused?: boolean
+  repeatedRefusal?: boolean
   /** A manifest PUT was dispatched, but the final response did not confirm it. */
   commitUnconfirmed?: boolean
   log: string[]
@@ -605,8 +607,7 @@ export class BackupEngine {
         await sleep(1000 - wall.getUTCMilliseconds(), controller.signal)
       }
       job.startTime = this.now().toISOString()
-      const configured = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
-      const selection = await this.deps.authorizeRun?.(request.tenantId, configured) ?? configured
+      const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
       const off = new Set(disabledFolders(selection))
       const large = includedTypes(normalizeScope(request.scope ?? EVERYTHING)).some(type => type.volume === "large" && !off.has(type.folder))
       const duration = large ? LARGE_JOB_MS : JOB_DEADLINE_MS
@@ -710,7 +711,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, selection: ServiceSelection, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, configured: ServiceSelection, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -793,6 +794,17 @@ export class BackupEngine {
     if (!streaming) this.write(job, `Backup folder: ${backupFolder}`)
     if (tokens.mode === "app-only") this.write(job, "Reading as the tenant's Backup Reader (app-only, read-only).")
 
+    let authorized: ServiceSelection | void = undefined
+    const authorizeRun = this.deps.authorizeRun
+    if (authorizeRun) {
+      try { authorized = await withAbort(() => authorizeRun(request.tenantId, configured), signal) }
+      catch (error) {
+        signal.throwIfAborted()
+        job.accessRefused = true
+        throw error
+      }
+      signal.throwIfAborted()
+    }
     const observeToken = (granted: ReturnType<typeof grantedPermissions>) => {
       try {
         this.deps.onToken?.(job.id, granted)
@@ -821,6 +833,7 @@ export class BackupEngine {
     const scope = normalizeScope(request.scope ?? EVERYTHING)
     // The answer needs the reader's token, so a reader Microsoft refuses stops the run here as it would at the first read.
     const readerExcluded = new Set(tokens.excludedTypes ? await tokenOrStop(tokens.excludedTypes, outcome) : [])
+    const selection = authorized ?? this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
     const moduleOff = new Set(disabledFolders(selection))
     if (retry && [...retry.items.keys()].some(folder => moduleOff.has(folder))) {
       throw new Error("Turn on the services for these items in Settings before retrying.")

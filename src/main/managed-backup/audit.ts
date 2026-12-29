@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { projectEntry } from "~/lib/audit/projection"
 import { ServiceError } from "./access"
 import type { AuditLogEntry } from "~/lib/audit/types"
@@ -142,7 +143,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
         severity: success ? AuditSeverity.INFO : AuditSeverity.WARNING,
         result: success ? AuditResult.SUCCESS : AuditResult.FAILURE,
         details: { source: "windows-service", serviceAction: event.action, outcome: event.result, count: event.count, ...event.detail },
-      }).catch(warn)
+      }, { id: randomUUID(), timestamp: event.time }).catch(warn)
     },
     gaps: () => auditFacts(store).gaps(tenant).filter(row => row.source === "device" || row.source === "queue"),
     failures: () => sink.failureRanges(tenant).map(row => ({ ...row, source: "windows-service" as const })),

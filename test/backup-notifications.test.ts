@@ -1,3 +1,4 @@
+import { FailedAttemptLog } from "../src/main/backup/failed-attempts"
 import { recordBackupAudit } from "../src/main/backup/audit"
 import { EventEmitter } from "node:events"
 import { readFileSync } from "node:fs"
@@ -52,11 +53,13 @@ function tenantProfileFixture(metadata: { name?: string; domain?: string }) {
 }
 
 // Exercise the main-process runner with the real engine, without starting Electron.
-function unattendedFixture(getToken: () => Promise<string>) {
+function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () => Promise<void>, attempts = new FailedAttemptLog(memoryStore())) {
   const dispatch = vi.fn(async (input: unknown) => input)
   const engine = new BackupEngine({
+    authorizeRun,
     fetch: vi.fn(async () => new Response(null, { status: 201 })), getToken,
     onFinished: (job, request, tokens) => {
+      attempts.finished(job, request)
       if (tokens) void recordBackupAudit({ record: async (_binding, input) => { await dispatch(input) } },
         job, request, tokens, { id: "admin", email: "", name: "Admin" }, "1.0.0")
     },
@@ -64,7 +67,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
   const start = vi.spyOn(engine, "start")
   const source = index.slice(index.indexOf("const refusals ="), index.indexOf("const scheduler = new BackupScheduler"))
   const dependencies = {
-    RefusalLog,
+    RefusalLog, LATE_SLOT_MS: 60_000, emitLateBackup: async () => {},
     appStore: { get: () => null, set: vi.fn() },
     mainWindow: null,
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
@@ -102,7 +105,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
   }
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),
-  ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean) => Promise<ScheduledRunResult>
+  ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean, slot?: string) => Promise<ScheduledRunResult>
   return { run, start, engine, dispatch }
 }
 
@@ -624,4 +627,20 @@ describe("failure notification in another language", () => {
     expect(unnamed!.title).toContain("dieses Mandanten")
     expect(unnamed!.body).not.toContain("Open TenuVault")
   })
+})
+
+it("records and notifies a service refusal once per scheduled slot across restarts", async () => {
+  const store = memoryStore()
+  const token = vi.fn(async () => "unused")
+  const deny = async () => { throw new Error("Access denied") }
+  const slot = new Date(Date.now() - 120000).toISOString()
+  const run = (slot: string, retry: boolean) => unattendedFixture(token, deny, new FailedAttemptLog(store)).run(tenant.tenantId, "scheduled", retry, slot)
+  expect(await run(slot, false)).toMatchObject({ status: "Failed", message: "Access denied" })
+  await run(slot, true)
+  expect(new FailedAttemptLog(store).list(tenant.tenantId)).toHaveLength(1)
+  expect(notifications.created).toHaveLength(1)
+  await run(new Date().toISOString(), false)
+  expect(new FailedAttemptLog(store).list(tenant.tenantId)).toHaveLength(2)
+  expect(notifications.created).toHaveLength(2)
+  expect(token).not.toHaveBeenCalled()
 })

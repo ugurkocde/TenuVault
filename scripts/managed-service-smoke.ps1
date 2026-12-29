@@ -240,6 +240,8 @@ try {
         [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
     try {
         $held.Connect(5000)
+        '{"request":{"action":"read"}}' | & "$bin\TenuVault.Service.exe" client $id --no-wait | Out-Null
+        if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
         $next = Invoke-WorkerCheck '{"request":{"action":"read"}}'
         if (!$next.status) { throw 'Idle client kept the listener' }
     } finally { $held.Dispose() }

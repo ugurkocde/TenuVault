@@ -1,7 +1,7 @@
 import { DocumentationError } from "./errors"
 import type { DocumentItem, DocumentSection, TenantDocument } from "../../shared/documentation"
 
-import { REDACTED } from "../mcp/redactor"
+import { REDACTED } from "./credential-filter"
 
 export function documentPartial(document: TenantDocument): boolean {
   return !!document.warnings.length || document.sections.some(section => section.status !== "complete" || section.warnings.length > 0)

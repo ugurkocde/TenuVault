@@ -370,6 +370,7 @@ export interface FailedBackupAttempt {
   slot?: string
   /** Set when Microsoft or the storage could not be reached. */
   unreachable?: boolean
+  accessRefused?: boolean
   /** The first line of the failure, shortened. */
   message: string
 }

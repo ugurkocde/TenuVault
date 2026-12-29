@@ -6,6 +6,7 @@ import type { AuditBinding } from "./audit-sink"
 export interface ExecutionMetadata {
   intuneOnly?: boolean
   governed?: boolean
+  restoreWorkloads?: readonly import("../../shared/managed-access").Workload[]
   historyView?: string
   requiresOriginal?: boolean
   sharedRead?: boolean
