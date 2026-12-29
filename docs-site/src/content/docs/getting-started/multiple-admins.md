@@ -89,7 +89,7 @@ Replace the example account with the same account used in each desktop profile t
 
 <figure class="docs-screenshot" data-focus="3.6 61.3 23.7 5">
   <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
-    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1365" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1394" loading="lazy" decoding="async" />
   </a>
   <figcaption>After you verify the service identity and pause personal schedules, select Run while users are signed out. This example uses the Berlin time zone.</figcaption>
 </figure>
@@ -100,7 +100,7 @@ Reload shared settings. If another request is keeping the service busy, wait a m
 
 <figure class="docs-screenshot" data-focus="5.1 58.7 16.5 4.3">
   <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
-    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1412" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1416" loading="lazy" decoding="async" />
   </a>
   <figcaption>Compare Last successful backup with the expected run time. In this example, the service checked in again after the backup finished.</figcaption>
 </figure>

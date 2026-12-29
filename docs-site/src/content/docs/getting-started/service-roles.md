@@ -104,7 +104,7 @@ In **Settings > Storage and recovery > Shared administration**, select the tenan
 
 <figure class="docs-screenshot" data-focus="0.8 68.3 24.2 8.2">
   <a href="/images/screenshots/shared-configuration.webp" aria-label="Open full-size screenshot of the Administrator’s Configuration tab with a verified certificate, client ID and retention">
-    <img src="/images/screenshots/shared-configuration.webp" alt="The Administrator’s Configuration tab with a verified certificate, client ID and retention" width="1436" height="1080" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-configuration.webp" alt="The Administrator’s Configuration tab with a verified certificate, client ID and retention" width="1436" height="1144" loading="lazy" decoding="async" />
   </a>
   <figcaption>Check the client ID before you verify the service identity. Save any changes to retention or backup scope.</figcaption>
 </figure>
@@ -115,7 +115,7 @@ Pause personal schedules in every profile and check for duplicate Azure Automati
 
 <figure class="docs-screenshot" data-focus="1 46 36 8">
   <a href="/images/screenshots/shared-operator-schedule.webp" aria-label="Open full-size screenshot of the Backup Operator’s Schedule tab with daily backups enabled">
-    <img src="/images/screenshots/shared-operator-schedule.webp" alt="The Backup Operator’s Schedule tab with daily backups enabled" width="1436" height="864" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-operator-schedule.webp" alt="The Backup Operator’s Schedule tab with daily backups enabled" width="1436" height="868" loading="lazy" decoding="async" />
   </a>
   <figcaption>A Backup Operator can change the timing. Ask an Administrator to change what the schedule backs up.</figcaption>
 </figure>
@@ -202,7 +202,7 @@ In **Backup & Restore > History**, select a shared backup. Check **Backup Detail
 
 <figure class="docs-screenshot" data-focus="51.5 19 9.6 14">
   <a href="/images/screenshots/shared-history.webp" aria-label="Open full-size screenshot of the Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons">
-    <img src="/images/screenshots/shared-history.webp" alt="The Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons" width="2080" height="520" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-history.webp" alt="The Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons" width="2080" height="488" loading="lazy" decoding="async" />
   </a>
   <figcaption>Select View Changes for visible settings. Point to the disabled Restore from this backup button. Its tooltip says “Requires Restore Operator for the selected workloads.”</figcaption>
 </figure>
