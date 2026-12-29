@@ -1,5 +1,5 @@
 import { graphCaller, locateLive, readLive, type GraphCall } from "../../portal/lib/policies/graph-restore"
-import { containsRedaction, redactMcpPayload } from "./redactor"
+import { containsRedaction } from "./redactor"
 import { sameSnapshot } from "../../shared/intune/compare"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { typeForFolder } from "../../shared/intune/registry"
@@ -76,9 +76,11 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
       const { assignments: _b, ...now } = current
       const hidden = containsRedaction(wanted)
       if (hidden) warnings.add("Redacted values were not compared.")
-      const matches = sameSnapshot(wanted, hidden ? redactMcpPayload(now) as typeof now : now) && (assignmentsUnread(type, snapshot) ||
-        sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
-      results.push({ ...base, status: matches ? "matches" : "modified", ...liveFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
+      const fields = liveFields(wanted, now, 4096)
+      const assignments = assignmentDiff(type, snapshot, current)
+      const matches = hidden ? !fields.fields.length && !("fields" in assignments && assignments.fields.length) :
+        sameSnapshot(wanted, now) && (assignmentsUnread(type, snapshot) || sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
+      results.push({ ...base, status: matches ? "matches" : "modified", ...fields, assignments })
     } catch (error) {
       context.signal.throwIfAborted()
       if (error instanceof McpRequestError && error.status === 401) signInRequired = true

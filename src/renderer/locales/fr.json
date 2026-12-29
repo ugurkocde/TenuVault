@@ -3099,7 +3099,6 @@
       "applicationServicePrincipal": "Principal de service d'application",
       "approvalRequestWithdrawn": "Demande d'approbation retirée",
       "askItToCheckThis": "Demandez au service informatique de vérifier les certificats approuvés de cet appareil et l'inspection HTTPS pour {{1}}.",
-      "auditEventsAreRecordedBy": "Les événements d'audit sont enregistrés par le processus principal.",
       "auditStorageIsUnavailable": "Le stockage d'audit n'est pas disponible",
       "auditWriteFailed": "Échec de l'écriture d'audit ({{1}})",
       "backupStarted": "Sauvegarde démarrée",
@@ -3155,7 +3154,8 @@
       "azureAutomationAudit": "Azure Automation",
       "desktopQueue": "File du bureau",
       "desktopQueueLabel": "File du bureau: ",
-      "deviceQueue": "File de l’appareil"
+      "deviceQueue": "File de l’appareil",
+      "thisRouteIsReservedFor": "Cette route est réservée au processus principal."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copier les sauvegardes chiffrées du service et les entrées du journal pour {{1}} dans ce profil ?",
@@ -4728,7 +4728,9 @@
       "withdrawRefused": "Retrait refusé",
       "writeOutcomeUnknownCheckBefore": "Résultat de l'écriture inconnu : {{message1}}. Vérifiez {{2}} avant de réessayer.",
       "yourAccountCannotReadBackups": "Votre compte ne peut pas lire les sauvegardes dans le compte de stockage {{1}}. Demandez à un administrateur Azure le rôle \"Storage Blob Data Contributor\" sur ce compte. La prise en compte des nouvelles attributions de rôle peut prendre quelques minutes.",
-      "redactedValuesWereNotCompared": "Les valeurs masquées n’ont pas été comparées."
+      "redactedValuesWereNotCompared": "Les valeurs masquées n’ont pas été comparées.",
+      "desktopSubmissionReceivedUtc": "Envoi du bureau reçu (UTC)",
+      "verifiedWindowsSid": "SID Windows vérifié"
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Ce type n'a pas été lu intégralement."
@@ -5052,7 +5054,9 @@
       "writtenAndVerifiedByRead": "Écrit et vérifié par relecture.",
       "writtenButTheObjectCould": "Écrit, mais l'objet est resté introuvable lors de la relecture.",
       "writtenButTheReadBack": "Écrit, mais la relecture diffère de la configuration proposée.",
-      "writtenButTheReadBackWas": "Écrit, mais la relecture a été refusée ou a échoué ({{message1}}). Le résultat n'est pas vérifié."
+      "writtenButTheReadBackWas": "Écrit, mais la relecture a été refusée ou a échoué ({{message1}}). Le résultat n'est pas vérifié.",
+      "checkWriteAccessToBackup": "Vérifiez les droits en écriture sur le stockage des sauvegardes.",
+      "theWindowsServiceRequiresA": "Le service Windows exige une sauvegarde avant la modification."
     },
     "cisRemediation": {
       "aSelectedBenchmarkPolicyDoes": "Une stratégie de benchmark sélectionnée n'existe pas dans le pack de benchmark.",
@@ -7513,7 +7517,8 @@
       "cannotVerifyWindowsServiceAccess": "Impossible de vérifier l’accès au service Windows. Vérifiez le service et réessayez.",
       "checkSecondaryCopiesInThe": "Vérifiez les copies secondaires dans le service de sauvegarde Windows.",
       "secondaryCopyFailed": "Échec de la copie secondaire",
-      "windowsServiceActivity": "Activité du service Windows"
+      "windowsServiceActivity": "Activité du service Windows",
+      "enableTheWorkloadRequiredFor": "Activez la charge de travail requise pour la sauvegarde avant la modification."
     },
     "mcp": {
       "aRestoreRequiresInApp": "Une restauration nécessite une approbation dans l'application.",
@@ -14748,6 +14753,8 @@
     "verified": "Compte Windows vérifié",
     "all": "Tous les rôles peuvent vérifier l’état du service et lister les sauvegardes.",
     "accessUpdated": "Accès enregistré.",
-    "channelsUpdated": "Canaux de notification enregistrés."
+    "channelsUpdated": "Canaux de notification enregistrés.",
+    "desktopReceipt": "Envoi du bureau depuis le compte Windows {{sid}}, reçu le {{time}}",
+    "policyUnreadable": "Le service ne peut pas lire la stratégie enregistrée. Demandez à un administrateur de la réenregistrer."
   }
 }

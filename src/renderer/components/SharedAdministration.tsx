@@ -90,7 +90,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const roles = status?.mode === "roles" || !!access?.governed
   const rights = roles && access?.governed ? access.rights : status?.rights
   const config = !roles || can(rights, "config.edit")
-  const scheduleAllowed = !roles || can(rights, "schedule.edit", status?.workloads) && (!!status?.policy || config)
+  const scheduleAllowed = !roles || config || !status?.policyUnreadable && can(rights, "schedule.edit", status?.workloads) && !!status?.policy
   const recovery = !roles || can(rights, "recovery.key")
   const audit = can(rights, "audit.read")
   const manage = can(rights, "access.manage")
@@ -145,11 +145,12 @@ function ServiceSettings({ tenant }: { tenant: string }) {
             {!audit && <p>{ui("roles.activity")} · {ui("roles.required", { role: ui("roles.auditor") })}</p>}
             {!runAllowed && <p>{ui("known.managedBackup.aBackupOperatorAssignmentIs")}</p>}
           </div>
-          {runAllowed && <Button size="sm" disabled={!licensed || status.running || !status.revision} onClick={() => void run({ action: "runNow" })}>{status.running ? ui("common.running") : ui("roles.run")}</Button>}
+          {runAllowed && <Button size="sm" disabled={!licensed || status.running || status.policyUnreadable || !status.revision} onClick={() => void run({ action: "runNow" })}>{status.running ? ui("common.running") : ui("roles.run")}</Button>}
         </>}
       </>}
       {show("status") && <>
       <div className="space-y-1 rounded-xl bg-muted p-4" role="status">
+        {status.policyUnreadable && <p role="alert">{ui("roles.policyUnreadable")}</p>}
         <p className="font-medium">{licencePaused ? ui("settings.pausedRefreshTheServiceLicence") : status.running ? ui("common.running") : roles && !status.policy ? ui("common.status") : status.policy?.schedule.enabled ? ui("common.scheduled") : ui("common.paused")} · {ui("settings.revisionRevision", { revision: status.revision })}</p>
         {licencePaused && <p role="alert">{ui("settings.theServiceHasNoValid")}</p>}
         {licensed && <p>{ui("settings.licenceVerifiedThroughExpires", { expires: new Date(expires).toLocaleString(uiLocale()) })}</p>}

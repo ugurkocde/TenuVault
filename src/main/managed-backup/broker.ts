@@ -1,6 +1,6 @@
 import { comparableSnapshot } from "../../shared/intune/compare"
 import { indexPath, largeIndexes, LARGE_MAX_ITEMS, LARGE_SHARD_ITEMS, readIndexShard, relationPath, safeLargeId } from "../../shared/large-backup"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { projectEntry, projectItem } from "~/lib/audit/projection"
 import { decodeXml } from "~/lib/storage/list"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
@@ -9,7 +9,8 @@ import { isBackupName } from "../../shared/intune/backup-names"
 import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
 import { blobPath } from "../../shared/security"
 import { can, WORKLOADS, workloadsForFolder, type HistoryPage, type HistoryRequest, type Rights } from "../../shared/managed-access"
-import { redactMcpPayload } from "../mcp/redactor"
+import { fingerprint, indexEntry, projectSnapshot } from "./projection"
+import { LEGACY_FOLDERS } from "../../shared/intune/scope"
 import { ServiceError } from "./access"
 
 const audit = "audit-logs"
@@ -79,13 +80,17 @@ async function largeFile(record: Record<string, unknown>, path: string, read: (p
   return invalid()
 }
 
-function readable(rights: Rights, path: string) {
+export function readable(rights: Rights, path: string) {
   if (!path || path === "metadata.json" || path === BACKUP_RUN_RECORD_FILE) return can(rights, "history.list")
   if (path === AUDIT_ARCHIVE_FILE || path === "AuditEvents/") return can(rights, "audit.read")
   return can(rights, "history.read", workloadsForFolder(itemFolder(path)))
 }
 
-function manifestView(record: Record<string, unknown>, rights: Rights) {
+function raw(rights: Rights, folder: string) {
+  return workloadsForFolder(folder).every(id => can(rights, "raw.export", [id]) || can(rights, "restore", [id]))
+}
+
+export function manifestView(record: Record<string, unknown>, rights: Rights, secret: Buffer) {
   const view: Record<string, unknown> = {}
   for (const key of ["BackupDate", "BackupFolder", "StartTime", "EndTime", "CompletedAt", "Duration", "DurationSeconds", "Status",
     "RunbookVersion", "BackupFormat", "FormatVersion", "Source", "TenantId", "Trigger", "RunId", "RetryOf", "Failures", "AuthMode",
@@ -94,10 +99,28 @@ function manifestView(record: Record<string, unknown>, rights: Rights) {
   }
   const visible = (folder: unknown) => typeof folder === "string" && can(rights, "history.read", workloadsForFolder(folder))
   for (const key of ["Items", "LargeItems", "ItemCounts", "LargeSizes", "LargeIndexHashes"]) {
-    if (record[key]) view[key] = Object.fromEntries(Object.entries(record[key]!).filter(([name]) => visible(key === "LargeIndexHashes" ? itemFolder(name) : name.split("/")[0])))
+    if (!record[key]) continue
+    const entries: [string, unknown][] = []
+    for (const [name, value] of Object.entries(record[key]!)) {
+      const folder = key === "LargeIndexHashes" ? itemFolder(name) : name.split("/")[0]!
+      if (!visible(folder)) continue
+      if (raw(rights, folder)) entries.push([name, value])
+      else if (key === "Items") entries.push([name, indexEntry(value, secret)])
+      else if (key === "LargeIndexHashes") entries.push([name, fingerprint(secret, value)])
+      else if (key === "ItemCounts" && typeof value === "number") entries.push([name, value])
+      else if (key === "LargeItems") {
+        const { version, count, shards, complete } = value
+        entries.push([name, { version, count, shards, complete }])
+      }
+    }
+    view[key] = Object.fromEntries(entries)
   }
   for (const key of ["Outcomes", "LargeBackupOutcomes", "MaskedSecretItems"]) {
-    if (Array.isArray(record[key])) view[key] = record[key].filter(row => visible(row?.Folder))
+    if (Array.isArray(record[key])) view[key] = record[key].filter(row => visible(row?.Folder)).map(row => {
+      if (raw(rights, row.Folder)) return row
+      const { Folder, Outcome, Cause, Count, Id } = row
+      return { Folder, Outcome, Cause, Count, Id }
+    })
   }
   for (const key of ["SkippedTypes", "FailedTypes", "AppOnlyExcludedTypes"]) {
     if (Array.isArray(record[key])) view[key] = record[key].filter(visible)
@@ -108,9 +131,17 @@ function manifestView(record: Record<string, unknown>, rights: Rights) {
   if (hidden.length) view.RedactedFolders = hidden
   if (record.Import) view.Import = true
   const scope = record.Scope as { Included?: string[]; Excluded?: string[] } | undefined
-  if (scope) view.Scope = { Included: scope.Included?.filter(visible), Excluded: scope.Excluded?.filter(visible) }
-  if (can(rights, "history.read", WORKLOADS)) view.AssignedGroups = record.AssignedGroups
-  if (can(rights, "audit.read")) view.AuditArchive = record.AuditArchive
+  if (scope || !can(rights, "history.read", WORKLOADS)) view.Scope = {
+    Included: (scope?.Included ?? LEGACY_FOLDERS).filter(visible), Excluded: scope?.Excluded?.filter(visible),
+  }
+  if (record.AssignedGroups && can(rights, "history.read", WORKLOADS)) {
+    const { file, count, sha256 } = record.AssignedGroups as Record<string, string>
+    view.AssignedGroups = { file, count, sha256: raw(rights, BACKUP_ASSIGNED_GROUPS_FILE) ? sha256 : fingerprint(secret, sha256!) }
+  }
+  if (record.AuditArchive && can(rights, "audit.read")) {
+    const { from, to, count, sha256, searchIncomplete } = record.AuditArchive as Record<string, string>
+    view.AuditArchive = { from, to, count, searchIncomplete, sha256: raw(rights, "AuditEvents") ? sha256 : fingerprint(secret, sha256!) }
+  }
   if (record.RunCounts) {
     const { saved, failures } = record.RunCounts as Record<string, number>
     view.RunCounts = { saved: Number(saved), failures: Number(failures) }
@@ -132,9 +163,9 @@ async function bounded(response: Response) {
   }
 }
 
-export function historyBroker(tenant: string, account: string, fetcher: typeof fetch, token: () => Promise<string>) {
+export function historyBroker(tenant: string, account: string, fetcher: typeof fetch, token: () => Promise<string>, secret: Buffer = randomBytes(32)) {
   // Local storage markers can be the next (possibly hidden) filename.
-  const markers = new Map<string, { key: string; marker: string }>()
+  const markers = new Map<string, { actor: string; key: string; marker: string }>()
   // Scoped to this tenant/account. Revalidate bytes on every exchange, including local
   // storage whose timestamps alone are not a reliable validator.
   const parsed = new Map<string, ReturnType<typeof json>>()
@@ -235,14 +266,16 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
             const info = parse(path)
             if (!info || !readable(rights, info.path + (directory && info.path ? "/" : "")) || !await manifest(info.folder)) continue
           }
-          entries.push({ name, prefix: directory, size: Number(/<Content-Length>(\d+)/.exec(part)?.[1] ?? 0),
+          entries.push({ name, prefix: directory,
             modified: /<Last-Modified>([^<]+)/.exec(part)?.[1] })
         }
         const next = decodeXml(/<NextMarker>([^<]+)<\/NextMarker>/.exec(xml)?.[1] ?? "")
         if (!next) return { entries }
+        const own = [...markers].filter(([, value]) => value.actor === actor)
+        if (own.length >= 32) markers.delete(own[0]![0])
         if (markers.size >= 256) markers.delete(markers.keys().next().value!)
         const id = randomUUID()
-        markers.set(id, { key, marker: next })
+        markers.set(id, { actor, key, marker: next })
         return { entries, marker: id }
       }
       if (operation !== "get" || !safe(query.name)) return deny()
@@ -257,13 +290,13 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         const { folder, path } = info
         const record = await manifest(folder)
         if (!record) return { missing: true }
-        if (path === "metadata.json") bytes = manifestView(record, rights)
+        if (path === "metadata.json") bytes = manifestView(record, rights, secret)
         else if (path === BACKUP_RUN_RECORD_FILE) {
           const body = await read(name)
           if (!body) return { missing: true }
           const run = json(body)
           if (!record.RunId || run.RunId !== record.RunId || run.TenantId !== tenant || run.BackupFolder !== folder) invalid()
-          bytes = manifestView(run, rights)
+          bytes = manifestView(run, rights, secret)
         } else {
           const [type, file, extra] = path.split("/")
           let digest: unknown
@@ -290,9 +323,12 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
             if (!bytes) return { missing: true }
             if (sha(bytes) !== digest) return invalid()
           }
-          const scopes = workloadsForFolder(itemFolder(path))
-          redacted = !scopes.every(id => can(rights, "raw.export", [id]) || can(rights, "restore", [id]))
-          if (redacted) bytes = encode(redactMcpPayload(json(bytes)))
+          redacted = !raw(rights, itemFolder(path))
+          if (redacted) {
+            const value = json(bytes)
+            bytes = encode(path.startsWith("_index/") ? value.map((row: Record<string, unknown>) => indexEntry(row, secret)) :
+              projectSnapshot(itemFolder(path), value, secret, path.startsWith("_relations/")))
+          }
         }
       }
       if (!bytes) return { missing: true }

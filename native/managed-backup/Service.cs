@@ -322,7 +322,7 @@ sealed class ManagedBackup : ServiceBase {
                     // The initial probe already has the service startup deadline.
                     using (var timeout = new Timer(delegate { try { pipe.Disconnect(); } catch { } }, null, ready ? 2500 : Timeout.Infinite, Timeout.Infinite)) {
                         var request = Read(new BufferedStream(pipe), 65536, true);
-                        if (ready) timeout.Change(60000, Timeout.Infinite);
+                        if (ready) timeout.Change(Timeout.Infinite, Timeout.Infinite);
                         if (!ready) Phase("identify listener probe");
                         string actor = null;
                         pipe.RunAsClient(delegate { actor = Caller(); });
@@ -351,7 +351,13 @@ sealed class ManagedBackup : ServiceBase {
                             if (!stopping) Environment.Exit(1);
                             return;
                         }
-                        Write(pipe, response.Substring(prefix.Length));
+                        // Only stalled client I/O consumes this deadline. Reset it on write progress.
+                        var bytes = Utf8.GetBytes(response.Substring(prefix.Length) + "\n");
+                        for (int offset = 0; offset < bytes.Length; offset += 32768) {
+                            timeout.Change(2500, Timeout.Infinite);
+                            pipe.Write(bytes, offset, Math.Min(32768, bytes.Length - offset));
+                        }
+                        timeout.Change(2500, Timeout.Infinite);
                         pipe.WaitForPipeDrain();
                     }
                 } catch (Exception e) {

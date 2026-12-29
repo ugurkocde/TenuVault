@@ -164,7 +164,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const runTargets = run.data?.targets ?? []
   const readyTargets = runTargets.filter(target =>
     readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
-  const denied = useTenantAccess([sourceId, ...readyTargets.map(t => t.targetTenantId)]).reason("restore", ["intune", "entra"])
+  const denied = useTenantAccess([sourceId, ...readyTargets.map(t => t.targetTenantId)]).reason("restore", ["intune"])
   const restoreAccessBlocked = !!denied || readyTargets.some(({ targetTenantId }) =>
     tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.

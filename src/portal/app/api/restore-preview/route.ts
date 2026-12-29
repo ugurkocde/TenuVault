@@ -57,6 +57,14 @@ async function token(tenantId: string, appId: string, clientSecret: string, scop
  * Reads each snapshot for its name and restore blockers and, with `live`, the object in the tenant.
  */
 export async function POST(request: NextRequest) {
+  return readItems(request, false)
+}
+
+export async function readHistorySnapshots(request: NextRequest) {
+  return readItems(request, true)
+}
+
+async function readItems(request: NextRequest, history: boolean) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
   const { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live, assignments } = body as {
     tenantId?: string; appId?: string; clientSecret?: string; storageAccountName?: string; backupId?: string; paths?: unknown; live?: unknown; assignments?: boolean
@@ -72,7 +80,7 @@ export async function POST(request: NextRequest) {
   try {
     const client = appId ?? ""
     const secret = clientSecret ?? ""
-    const reviewable = paths.filter(path => !backupOnlyRestoreMessage(String(path).split("/")[1] ?? ""))
+    const reviewable = history ? [] : paths.filter(path => !backupOnlyRestoreMessage(String(path).split("/")[1] ?? ""))
     const [storageToken, graphToken] = await Promise.all([
       token(tenantId, client, secret, "https://storage.azure.com/.default"),
       // Check the app registration's permissions for these folders even without a live comparison.
@@ -92,6 +100,17 @@ export async function POST(request: NextRequest) {
     })
     const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
+    if (history) {
+      const items = await mapLimit(paths as string[], CONCURRENCY, async path => {
+        const folder = path.split("/")[1]!
+        try {
+          const response = await readBlob(path)
+          if (response.ok) return { folder, snapshot: await response.json() }
+        } catch { /* Mark the folder incomplete rather than inferring a deletion. */ }
+        return { folder, error: "The backup file could not be read." }
+      })
+      return NextResponse.json({ backupId, items })
+    }
     // A backup that records no tenant cannot change live policies; it can still be restored as a copy.
     const ownership = owned.owned ? undefined : UNTAGGED_BACKUP
     const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => token(tenantId, client, secret, "https://graph.microsoft.com/.default", true) })

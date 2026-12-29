@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { lstat } from "node:fs/promises"
 import { mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
 import { afterEach, expect, it, vi } from "vitest"
 import { AccessGate, serviceMode, apiRule, requestWorkloads } from "../src/main/managed-backup/gate"
@@ -19,7 +20,7 @@ import * as changes from "../src/portal/app/api/backup-changes/route"
 import * as preview from "../src/portal/app/api/restore-preview/route"
 import { compareObjects } from "../src/portal/app/api/detect-drifts/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
-import { REDACTED } from "../src/main/mcp/redactor"
+import { SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
 
 const tenant = randomUUID(), target = randomUUID(), account = "examplestorage"
 const folder = "backup-2026-04-04-010101", previous = "backup-2026-04-03-010101"
@@ -35,7 +36,7 @@ const status = (role: Role, workloads: readonly Workload[] = WORKLOADS) => ({
 function setup(role: Role = "viewer", workloads: readonly Workload[] = WORKLOADS) {
   const options = { enabled: true, mode: vi.fn(async (): Promise<"roles" | "none" | "operators"> => "roles"),
     read: vi.fn(async (id: string) => status(id === target ? "auditor" : role, workloads)),
-    tenants: () => [tenant], selection: () => ({ services: ["intune" as const] }), jobTenant: () => undefined, changed: vi.fn() }
+    tenants: () => [tenant], account: () => account, selection: () => ({ services: ["intune" as const] }), jobTenant: () => undefined, changed: vi.fn() }
   return { options, gate: new AccessGate(options) }
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -133,7 +134,7 @@ it("keeps operators, standalone, and disabled platforms independent of the worke
 function historyFixture() {
   const files = new Map<string, string>()
   for (const id of [folder, previous]) {
-    const snapshot = { id: "one", displayName: "Example", setting: id, password: "secret-" + id }
+    const snapshot = { id: "one", displayName: "Example", platforms: id, password: "secret-" + id }
     const text = JSON.stringify(snapshot)
     files.set(id + "/" + type + "/one.json", text)
     files.set(id + "/metadata.json", JSON.stringify({ TenantId: tenant, BackupFolder: id, Status: "Success",
@@ -199,7 +200,7 @@ it("serves real list, compare and restore preview routes through the bridge with
   const diff = await post("backup-changes", {})
   expect(diff.changes).toHaveLength(1)
   expect(JSON.stringify(diff)).not.toContain("secret-")
-  const hiddenOnly = JSON.stringify({ id: "one", displayName: "Example", setting: previous, password: "secret-new" })
+  const hiddenOnly = JSON.stringify({ id: "one", displayName: "Example", platforms: previous, password: "secret-new" })
   const manifest = JSON.parse(files.get(folder + "/metadata.json")!)
   manifest.Items[type + "/one"].sha256 = createHash("sha256").update(hiddenOnly).digest("hex")
   files.set(folder + "/metadata.json", JSON.stringify(manifest))
@@ -247,8 +248,9 @@ it("acquires a personal Azure credential only for direct writes on a shared read
 
 it("accepts a folder only when the trusted route really restricts its inventory to that folder", async () => {
   const { gate } = setup("viewer", ["intune"])
-  const input = request("list-backup-contents", { tenantId: tenant, backupId: folder, folder: type, largeFolder: type })
-  expect((await gate.guard(input))?.status).toBe(403)
+  const input = request("list-backup-contents", { tenantId: tenant, storageAccountName: account, backupId: folder, folder: type, largeFolder: type })
+  expect(await gate.guard(input)).toBeNull()
+  expect((await gate.guard(request("list-backup-contents", { tenantId: tenant, storageAccountName: "otherstorage", folder: type })))?.status).toBe(403)
   expect(await gate.guard(input, "mcp")).toBeNull()
 })
 
@@ -264,27 +266,155 @@ it.each(["Managed ", ""])("skips a missing helper only when both service directo
   vi.stubEnv("ProgramW6432", root)
   try {
     const { options } = setup()
-    const mode = vi.fn((id: string) => serviceMode(join(root, "missing.exe"), id))
+    const inspect = (path: string) => {
+      expect(path).not.toContain(root)
+      return lstat(join(root, basename(path)))
+    }
+    const mode = vi.fn((id: string) => serviceMode(join(root, "missing.exe"), id, inspect))
     const gate = new AccessGate({ ...options, mode })
     const now = Date.now()
     vi.spyOn(Date, "now").mockReturnValue(now)
     for (const rule of ["backup.run", "restore", "raw.export"] as const) await gate.check(tenant, rule)
-    expect(mode).toHaveBeenCalledOnce()
+    expect(mode).toHaveBeenCalledTimes(3)
     mkdirSync(join(root, prefix + "TenuVaultBackup-" + tenant))
     vi.mocked(Date.now).mockReturnValue(now + 10001)
     await expect(gate.check(tenant, "restore")).rejects.toThrow("Cannot verify")
   } finally { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) }
 })
 
-it("expires operator mode even on repeated exports and applies newly enabled roles", async () => {
+it.each(["none", "operators"] as const)("refreshes %s before an export when roles are enabled", async mode => {
   const { options, gate } = setup()
   const now = Date.now()
   vi.spyOn(Date, "now").mockReturnValue(now)
-  options.mode.mockResolvedValueOnce("operators")
-  await gate.check(tenant, "raw.export")
+  options.mode.mockResolvedValueOnce(mode)
   await gate.check(tenant, "raw.export")
   expect(options.mode).toHaveBeenCalledOnce()
-  vi.mocked(Date.now).mockReturnValue(now + 10001)
   await expect(gate.check(tenant, "raw.export")).rejects.toThrow("Access denied")
   expect(options.changed).toHaveBeenCalledWith(tenant)
+})
+
+it("runs list, contents, preview and selective restore for Intune only through the service", async () => {
+  const { broker, files } = historyFixture()
+  const { gate } = setup("restoreOperator", ["intune"])
+  const hidden = folder + "/" + other + "/two.json"
+  files.set(hidden, JSON.stringify({ id: "two", displayName: "Hidden" }))
+  const metadata = JSON.parse(files.get(folder + "/metadata.json")!)
+  metadata.Scope.Included.push(other)
+  metadata.Items[other + "/two"] = { file: "two.json", hash: "private", sha256: "private" }
+  files.set(folder + "/metadata.json", JSON.stringify(metadata))
+  const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
+  const host = new ApiHost({ routes: {
+    "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
+    "/api/restore-preview": preview, "/api/restore-backup": await import("../src/portal/app/api/restore-backup/route"),
+  }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
+    meta.sharedRead = true
+    meta.requiresOriginal = req.url.includes("restore")
+  } })
+  const writes: string[] = []
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req),
+    getDelegatedToken: async () => ({ accessToken: "fixture", expiresOn: null }),
+    fetch: async (input, init) => {
+      const req = new Request(input, init)
+      expect(new URL(req.url).hostname).toBe("graph.microsoft.com")
+      if (req.method === "POST") writes.push(await req.text())
+      return Response.json({ id: randomUUID(), value: [] })
+    } })
+  vi.stubGlobal("fetch", bridge)
+  const post = (route: string, extra: object = {}) => bridge(request(route, { tenantId: tenant, storageAccountName: account,
+    appId: tenant, clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", backupId: folder, ...extra }))
+  expect((await (await post("list-backups", { summary: true })).json()).backups[0].id).toBe(folder)
+  const content = (await (await post("list-backup-contents")).json()).content
+  expect(JSON.stringify(content)).not.toContain(other)
+  expect(content.groups[0].policies[0].path).toBe(path)
+  expect((await (await post("restore-preview", { paths: [path] })).json()).items[0].snapshot.password).toBe("secret-" + folder)
+  const restore = (path: string) => post("restore-backup", { restoreType: "selective", selectedPolicies: [{ path }] })
+  expect((await post("restore-preview", { paths: [hidden] })).status).toBe(403)
+  expect((await restore(hidden)).status).toBe(403)
+  const reply = await (await restore(path)).json()
+  expect(reply.success, JSON.stringify(reply)).toBe(true)
+  expect(writes).toHaveLength(1)
+})
+
+it("admits brokered readers, scoped documentation, Intune workflows and the internal safety backup only", async () => {
+  const { options } = setup("restoreOperator", ["intune"])
+  const audit = vi.fn()
+  const gate = new AccessGate({ ...options, audit })
+  const call = (path: string, body: object) => gate.guard(request(path, { tenantId: tenant, storageAccountName: account, ...body }))
+  for (const [route, action] of [["promotion", "apply"], ["sync", "plan"], ["baseline-upgrades", "change-apply"],
+    ["custom-baselines", "deploy"], ["cis-remediation", "fix"], ["reports", "generate"], ["drift-scan", "start"]]) {
+    expect(await call(route!, { action })).toBeNull()
+  }
+  for (const route of ["backup-changes", "detect-drifts"]) expect(await call(route, {})).toBeNull()
+  expect(await call("mcp/read-backup", { operation: "search" })).toBeNull()
+  expect((await call("mcp/read-backup", { operation: "snapshot", folder: other }))?.status).toBe(403)
+  await gate.ipc("documentation:preview", [{ tenantId: tenant, folders: [type] }])
+  await expect(gate.ipc("documentation:preview", [{ tenantId: tenant, folders: [other] }])).rejects.toThrow()
+  const forged = request("backup/start", { tenantId: tenant, safetyBackup: true, folders: [type] })
+  forged.headers.set("x-safety-backup", "true")
+  expect((await gate.guard(forged))?.status).toBe(403)
+  const { withSafetyBackup } = await import("../src/main/managed-backup/safety")
+  audit.mockClear()
+  expect(await call("promotion", { action: "apply" })).toBeNull()
+  await withSafetyBackup(tenant, [type], async () => {
+    expect(await call("backup/start", {})).toBeNull()
+    expect(await gate.authorizeRun(tenant, { services: ["intune", "entra"] })).toEqual({ services: ["intune"] })
+  })
+  expect(audit).toHaveBeenCalledOnce()
+  expect((await withSafetyBackup(target, [type], () => call("backup/start", {})))?.status).toBe(403)
+  expect((await withSafetyBackup(tenant, [other], () => call("backup/start", {})))?.status).toBe(403)
+  await expect(gate.authorizeRun(tenant, { services: ["intune"] })).rejects.toThrow("Backup Operator")
+})
+
+it("consults the helper before looking at directories and strips redirected environment settings", async () => {
+  if (process.platform === "win32") return
+  const root = mkdtempSync(join(tmpdir(), "tv-mode-"))
+  try {
+    vi.stubEnv("ProgramW6432", root)
+    const { writeFileSync } = await import("node:fs")
+    const helper = join(root, "mode")
+    writeFileSync(helper, '#!/bin/sh\n[ -z "$ProgramW6432" ] && echo roles || echo none\n', { mode: 0o700 })
+    expect(await serviceMode(helper, tenant)).toBe("roles")
+  } finally { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }) }
+})
+
+it("keeps malformed JSON and audit capture failures nonfatal but never skips access binding", async () => {
+  const { parseObject } = await import("../src/main/api/audit")
+  const handler = vi.fn(() => Response.json({ ok: true }))
+  const routes = { "/api/list-backups": { POST: handler } }
+  const input = new Request(INTERNAL_API_ORIGIN + "/api/list-backups", { method: "POST", body: "{" })
+  const host = new ApiHost({ routes, beforeRoute: () => { throw new Error("audit unavailable") } })
+  expect(parseObject("{")).toBeNull()
+  expect((await host.dispatch(input.clone())).status).toBe(200)
+  const blocked = new ApiHost({ routes, guard: req => setup().gate.guard(req) })
+  expect((await blocked.dispatch(input.clone())).status).toBe(403)
+  await expect(new ApiHost({ routes, bindAccess: () => { throw new Error("denied") } }).dispatch(input)).rejects.toThrow("denied")
+  expect(handler).toHaveBeenCalledOnce()
+})
+
+it("requires a complete pre-change backup under the restore grant and stops on storage failure", async () => {
+  const { requirePreChangeBackup } = await import("../src/main/features/change-sets/backup")
+  const { gate } = setup("restoreOperator", ["intune"])
+  let writable = true
+  const routes: string[] = []
+  const deps = {
+    now: () => new Date(),
+    api: async (path: string, tenantId: string, body: object) => {
+      routes.push(path)
+      const denied = await gate.guard(request(path.slice(5), { ...body, tenantId, storageAccountName: account }))
+      if (denied) return denied
+      if (path === "/api/backup/start") {
+        expect(await gate.authorizeRun(tenantId, { services: ["intune", "entra"] })).toEqual({ services: ["intune"] })
+        return Response.json({ jobId: "job" })
+      }
+      if (path === "/api/backup/status") return Response.json({ isComplete: true, isSuccessful: writable, backupFolder: folder })
+      return Response.json({ content: { metadata: { Status: "Success", Failures: 0, Scope: { Included: [type] } } } })
+    },
+  } as unknown as import("../src/main/features/deps").FeatureDeps
+  const backup = () => executionMetadata.run({ governed: true }, () => requirePreChangeBackup(deps, tenant, [type]))
+  await expect(backup()).resolves.toBe(folder)
+  expect(routes).toEqual(["/api/backup/start", "/api/backup/status", "/api/list-backup-contents"])
+  writable = false
+  await expect(backup()).rejects.toThrow("Check write access to backup storage.")
+  expect(routes.at(-1)).toBe("/api/backup/status")
+  await expect(gate.authorizeRun(tenant, { services: ["intune"] })).rejects.toThrow("Backup Operator")
 })

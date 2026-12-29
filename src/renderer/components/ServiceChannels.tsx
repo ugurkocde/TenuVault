@@ -22,9 +22,10 @@ export function ServiceChannels({ tenant, channels, licensed, onSaved }: { tenan
       headerName: String(data.get(id + "-name") ?? "") || undefined,
       headerValue: String(data.get(id + "-value") ?? "") || undefined,
     }))
-    setError(""); setBusy(true); setRows([]); setClear(false)
+    setError(""); setBusy(true)
     try {
       onSaved((await bridge.backups.saveChannels(tenant, inputs)).channels ?? [])
+      setRows([]); setClear(false)
       toast(ui("roles.channelsUpdated"), "success")
     }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }

@@ -55,7 +55,7 @@ export function useTenantAccess(tenantId?: string | readonly string[] | null) {
     if (!access || !access.governed) return undefined
     if (!access.available) return uiKnown(access.message) || ui("known.managedBackup.cannotVerifyWindowsServiceAccess")
     const scope = workloads ?? (permission === "backup.run" ? access.backupWorkloads :
-      permission === "raw.export" || permission === "history.read" ? WORKLOADS : undefined)
+      permission === "raw.export" ? WORKLOADS : undefined)
     if (can(access.rights, permission, scope)) return undefined
     const role = permission === "backup.run" ? ui("roles.backupOperator") : permission === "restore" ? ui("roles.restoreOperator")
       : permission === "audit.read" ? ui("roles.auditor") : permission === "history.read" ? ui("roles.viewer")

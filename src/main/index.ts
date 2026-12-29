@@ -1,3 +1,6 @@
+import { readHistorySnapshots } from "../portal/app/api/restore-preview/route"
+import { safetyWorkloads } from "./managed-backup/safety"
+import { executionMetadata } from "./api/execution-metadata"
 import { auditFacts, saveCloudLink } from "./api/audit-coverage"
 import { auditedSetter, auditChange, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
@@ -5,10 +8,10 @@ import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
-import { AccessGate, apiRule, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
+import { AccessGate, apiRule, intuneRoute, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
 import { rules } from "./managed-backup/rules"
 import { sharedHistory } from "./managed-backup/history"
-import { ACCESS_ERRORS, can, workloadsForSelection, type Assignment, type ManagedChannel } from "../shared/managed-access"
+import { ACCESS_ERRORS, can, WORKLOADS, type Assignment, type ManagedChannel } from "../shared/managed-access"
 import { historySession, managedRequest, ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
@@ -113,7 +116,7 @@ import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } f
 import { basename, dirname, join } from "node:path"
 import type { ApiRequest, AppPreferences, BackupRetention, ScheduleInput, SignedInAccount } from "../shared/ipc"
 import { BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
-import { captureDownloadAudit, createAuditRecorder } from "./api/audit"
+import { parseObject, captureDownloadAudit, createAuditRecorder } from "./api/audit"
 import { acknowledgeEvent, setAuditOutboxStore } from "../portal/lib/audit/outbox"
 import { backupRoutes, surfaceTokenErrors } from "./api/desktop-routes"
 import { createBridgedFetch } from "./api/fetch-bridge"
@@ -720,6 +723,7 @@ async function bootstrap(): Promise<void> {
         throw new Error(ACCESS_ERRORS.unavailable)
       }
     },
+    account: id => tenantProfile(id)?.storageAccountName,
     mode: id => serviceMode(managedExecutable, id),
     read: async id => (await managed.request(id, { action: "read" }, license.entitlementToken(id))).status,
     selection: id => moduleSettings.selection(id),
@@ -727,7 +731,7 @@ async function bootstrap(): Promise<void> {
     changed: id => mainWindow?.webContents.send("backups:accessChanged", id),
     audit: (tenant, rule, scopes, refused) => {
       if (!refused) {
-        if (rule !== "audit.read" && rule !== "history.read") operationAudit(tenant, "Windows service activity", { permission: rule })("started")
+        if (rule !== "audit.read" && rule !== "history.read") operationAudit(tenant, "Desktop operation", { permission: rule })("started")
         return
       }
       operationAudit(tenant, "Write refused", { permission: rule })("refused")
@@ -983,11 +987,11 @@ async function bootstrap(): Promise<void> {
       })
     },
     fetch: createBridgedFetch(bridgeOptions),
-    authorizeRun: (id, selection) => gate.check(id, "backup.run", workloadsForSelection(selection), true),
+    authorizeRun: (id, selection) => gate.authorizeRun(id, selection),
     governedRetention: async (id, account) => {
       const service = await gate.status(id, true)
       if (!service) return
-      if (inRecovery(id)) return 0
+      if (inRecovery(id) || safetyWorkloads(id)) return 0
       await gate.check(id, "backup.run")
       if (!isLocalAccount(account) && service.account === account) {
         return service.stagingPending !== false || service.running ? 0 : service.retentionDays ?? 0
@@ -1117,7 +1121,7 @@ async function bootstrap(): Promise<void> {
       fetch: bridgedFetch,
       dispatch: (request) => host.dispatch(request),
       tenantProfile: (tenantId) => tenantProfile(tenantId),
-      authorizeWrites: (id, folders) => gate.check(id, "restore", requestWorkloads({ folders })),
+      authorizeWrites: (id, folders) => gate.check(id, "restore", folders?.length ? requestWorkloads({ folders }) : executionMetadata.getStore()?.intuneOnly ? ["intune"] : WORKLOADS),
       restoreAccessRecentlyVerified: tenant => restoreAccessRecentlyVerified(tenant),
       graphGrant: token => capabilities.graphGrant(token),
     }),
@@ -1295,21 +1299,24 @@ async function bootstrap(): Promise<void> {
   const host: ApiHost = new ApiHost({
     bindConnections: tenants => capabilities.bindConnections(tenants),
     holdAdministrator: tenants => appSignIn!.hold(tenants),
-    beforeRoute: (request, body, metadata) => {
+    beforeRoute: captureDownloadAudit,
+    bindAccess: (request, body, metadata) => {
       const path = new URL(request.url).pathname.replace(/\/$/, "")
-      const rule = apiRule(path, body ? JSON.parse(body) ?? {} : {})
+      const input = parseObject(body) ?? {}
+      const rule = apiRule(path, input)
+      metadata.intuneOnly = intuneRoute(path, input)
       metadata.sharedRead = rule === "history.read" || rule === "history.list" || rule === "audit.read" ||
         rule === "restore" || rule === "raw.export"
       metadata.authorizeParticipants = async ids => {
-        for (const id of ids) await gate.check(id, rule)
+        for (const id of ids) await gate.check(id, rule, metadata.intuneOnly ? ["intune"] : undefined)
       }
       metadata.requiresOriginal = rule === "restore" || rule === "raw.export"
-      captureDownloadAudit(request, body, metadata)
       if (metadata.trigger === "mcp") metadata.mcpGraphGrant = token => capabilities.graphGrant(token)
     },
     saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: saveLabDownload ? "Export backup to a new file" : "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
     routes: {
       ...routes,
+      "/api/history-snapshots": { POST: readHistorySnapshots },
       "/api/mcp/read-backup": mcpBackupRoute,
       "/api/mcp/action-tools": mcpActionToolsRoute,
       "/api/list-backups": { POST: request => listBackups(request, (tenant, account, runId) => {
@@ -1325,7 +1332,7 @@ async function bootstrap(): Promise<void> {
     transform: surfaceTokenErrors,
     // Disabled CIS routes refuse before any licensing work. The plan comes next, so the
     // disclaimer is never accepted for a change the plan refuses anyway.
-    guard: async (request, metadata) => (await gate.guard(request, metadata.trigger)) ?? (await capabilities.guard(request)) ?? (await checkCis(request)) ?? (await recordPlanRefusal(failedAttempts, request, await checkPlan(request))) ?? (await checkAdministrator(request)) ?? checkDisclaimer(request),
+    guard: async (request, metadata) => (await gate.guard(request, metadata.trigger, metadata)) ?? (await capabilities.guard(request)) ?? (await checkCis(request)) ?? (await recordPlanRefusal(failedAttempts, request, await checkPlan(request))) ?? (await checkAdministrator(request)) ?? checkDisclaimer(request),
     onHandled: createAuditRecorder((request, metadata) => host.dispatch(request, metadata), (tenantId) => actingAccount(tenantId), (notice) => {
       void emitRestoreOutcome(featureDeps, notice.tenantId, {
         status: notice.status,
@@ -1959,9 +1966,9 @@ async function bootstrap(): Promise<void> {
       catch (error) { record?.("failed", { count: 0 }); throw error }
     }
   }
-  moduleSettings.setAccess = auditedSetter(moduleSettings.setAccess.bind(moduleSettings), "Change service access", oneTenant)
-  moduleSettings.set = auditedSetter(moduleSettings.set.bind(moduleSettings), "Change service access", oneTenant)
-  moduleSettings.setArea = auditedSetter(moduleSettings.setArea.bind(moduleSettings), "Change service access", oneTenant)
+  moduleSettings.setAccess = auditedSetter(moduleSettings.setAccess.bind(moduleSettings), "Change desktop access", oneTenant)
+  moduleSettings.set = auditedSetter(moduleSettings.set.bind(moduleSettings), "Change desktop access", oneTenant)
+  moduleSettings.setArea = auditedSetter(moduleSettings.setArea.bind(moduleSettings), "Change desktop access", oneTenant)
   license.releaseTenant = auditedSetter(license.releaseTenant.bind(license), "Release license", oneTenant)
   license.startTenantTrial = auditedSetter(license.startTenantTrial.bind(license), "Start tenant trial", oneTenant)
   license.setShared = auditedSetter(license.setShared.bind(license), "Change license sharing", oneTenant)
@@ -3005,7 +3012,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:effectiveAccess", (_event, tenant: string) => gate.effective(tenant))
   handleTrusted("backups:access", async (_event, tenant) => (await sharedRequest(tenant, { action: "access" })).access!)
   handleTrusted("backups:saveAccess", async (_event, tenant, expected: number, assignments: Assignment[]) => {
-    const response = await auditChange([tenant], "Change service access",
+    const response = await auditChange([tenant], "Change desktop access",
       () => sharedRequest(tenant, { action: "saveAccess", expected, assignments }))
     await gate.effective(tenant, true)
     mainWindow?.webContents.send("backups:accessChanged", tenant)
@@ -3648,7 +3655,12 @@ async function bootstrap(): Promise<void> {
     authorize: async (tenant, tool, input) => {
       const ids = namedTenants(input)
       ids.add(tenant)
-      for (const id of ids) await gate.check(id, rules.get("mcp/" + tool), tool === "start_backup" ? undefined : requestWorkloads(input as Record<string, unknown>))
+      for (const id of ids) {
+        const rule = rules.get("mcp/" + tool)
+        const scopes = rule === "history.read" && !(input as Record<string, unknown>)?.folder
+          ? await gate.historyScopes(id, tenantProfile(id)?.storageAccountName) : requestWorkloads(input as Record<string, unknown> ?? {})
+        await gate.check(id, rule, tool === "start_backup" ? undefined : scopes)
+      }
     },
   })
   let mcpSetupService: McpClientSetupService | null = null

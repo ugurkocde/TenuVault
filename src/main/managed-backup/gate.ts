@@ -1,5 +1,7 @@
+import { safetyWorkloads } from "./safety"
+import { executionMetadata, type ExecutionMetadata } from "../api/execution-metadata"
 import { lstat } from "node:fs/promises"
-import { isAbsolute, join } from "node:path"
+import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { ACCESS_ERRORS, can, assignableSid, entraSid, entraObjectId, WORKLOADS, workloadsForFolder, workloadsForSelection,
@@ -15,19 +17,21 @@ import { rules, type Rule } from "./rules"
 const unavailable = "Cannot verify Windows service access. Check the service and try again."
 const backupDenied = "A Backup Operator assignment is required for every workload in this backup."
 const run = promisify(execFile)
-export async function serviceMode(executable: string, tenant: string) {
-  // Mirror Get-ServiceDirectory in the installer, including pre-migration hosts.
-  const root = process.env.ProgramW6432 || process.env.ProgramFiles
-  if (root && isAbsolute(root)) {
+export async function serviceMode(executable: string, tenant: string, inspect: (path: string) => Promise<unknown> = lstat) {
+  try {
+    const { stdout } = await run(executable, ["mode", tenant], { windowsHide: true, timeout: 5000, maxBuffer: 256, env: {} })
+    const mode = stdout.trim()
+    if (mode === "none" || mode === "operators" || mode === "roles") return mode
+  } catch {
+    // The installer only accepts a protected Program Files installation.
+    const installed = /^([a-z]:\\Program Files)\\/i.exec(executable)?.[1]
+    const root = installed ?? join("C:\\", "Program Files")
     const absent = async (prefix: string) => {
-      try { await lstat(join(root, prefix + tenant)); return false }
+      try { await inspect(join(root, prefix + tenant)); return false }
       catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT" }
     }
     if (await absent("Managed TenuVaultBackup-") && await absent("TenuVaultBackup-")) return "none"
   }
-  const { stdout } = await run(executable, ["mode", tenant], { windowsHide: true, timeout: 5000, maxBuffer: 256 })
-  const mode = stdout.trim()
-  if (mode === "none" || mode === "operators" || mode === "roles") return mode
   throw new Error(unavailable)
 }
 
@@ -50,6 +54,7 @@ interface Options {
   tenants: () => readonly string[]
   mode: (id: string) => Promise<"roles" | "operators" | "none">
   read: (id: string) => Promise<ManagedStatus>
+  account?: (id: string) => string | undefined
   selection: (id: string) => ServiceSelection
   jobTenant: (jobId: string) => string | undefined
   changed?: (tenant: string) => void
@@ -100,6 +105,16 @@ export function namedTenants(input: unknown) {
   return ids
 }
 
+export function intuneRoute(path: string, body: Body) {
+  return ["/api/oib", "/api/settings-catalog-check", "/api/promotion", "/api/sync", "/api/baseline-upgrades",
+    "/api/custom-baselines", "/api/cis-remediation", "/api/standards"].includes(path) ||
+    path === "/api/frameworks" && /^(cis-|workspace-cis-|create$)/.test(String(body.action))
+}
+
+function readableScopes(status: ManagedStatus | undefined, account: unknown) {
+  return status?.account && status.account === account ? status.rights?.["history.read"] ?? [] : WORKLOADS
+}
+
 export function apiRule(path: string, body: Body) {
   const action = path === "/api/mcp/read-backup" ? body.operation : path === "/api/mcp/action-tools" ? body.mcpOp :
     path === "/api/restore-backup" ? body.approvalAction : body.action
@@ -120,7 +135,7 @@ export class AccessGate {
     if (!isGuid(id)) throw new Error(ACCESS_ERRORS.invalid)
     id = id.toLowerCase()
     const previous = this.cache.get(id)
-    if (previous && previous.until > Date.now() && (!fresh || !previous.access.governed)) return previous.access
+    if (!fresh && previous && previous.until > Date.now()) return previous.access
     const running = this.pending.get(id)
     if (running) {
       if (!fresh) return running
@@ -166,13 +181,33 @@ export class AccessGate {
     return latest?.status
   }
 
-  async check(id: string, rule: Rule | undefined, scopes?: readonly Workload[], refresh = false) {
+  async authorizeRun(id: string, selection: ServiceSelection) {
+    const safety = safetyWorkloads(id)
+    const status = safety && await this.status(id, true)
+    if (safety && status) {
+      this.authorize(status, id, "restore", safety, false)
+      const services = selection.services.filter(module => safety.includes(module === "intune" ? "intune" : "entra"))
+      if (!services.length) throw new Error("Enable the workload required for the pre-change backup.")
+      return { ...selection, services }
+    }
+    await this.check(id, "backup.run", workloadsForSelection(selection), true)
+  }
+
+  async historyScopes(id: string, account: unknown) {
+    return readableScopes(await this.status(id), account)
+  }
+
+  async check(id: string, rule: Rule | undefined, scopes?: readonly Workload[], refresh = false, start = false) {
     if (!this.options.enabled || rule === "personal" || rule === "delegated") return
     const status = await this.status(id, refresh || !!rule && freshRules.has(rule))
-    if (!status) return
+    if (status) this.authorize(status, id, rule, scopes, start)
+  }
+
+  private authorize(status: ManagedStatus, id: string, rule: Rule | undefined, scopes: readonly Workload[] | undefined, start: boolean) {
+    if (rule === "personal" || rule === "delegated") return
     const workloads = scopes ?? (rule === "backup.run" ? workloadsForSelection(this.options.selection(id)) : WORKLOADS)
     const allowed = !!rule && can(status.rights, rule, scoped.has(rule) ? workloads : undefined)
-    if (!allowed || rule !== "status" && rule !== "history.list") this.options.audit?.(id, rule, workloads, !allowed)
+    if (!allowed || start && rule !== "status" && rule !== "history.list") this.options.audit?.(id, rule, workloads, !allowed)
     if (!allowed) throw new Error(rule === "backup.run" ? backupDenied : ACCESS_ERRORS.denied)
   }
 
@@ -202,13 +237,14 @@ export class AccessGate {
       const requested = channel === "documentation:collect" ? second : undefined
       const scopes = Array.isArray(requested) && requested.length && requested.every(id => WORKLOADS.includes(id)) ? requested :
         channel.startsWith("appSources:") ? ["intune"] as const :
-        shared ? status?.workloads ?? WORKLOADS : channel === "documentation:preview" ? requestWorkloads(first as Body) : undefined
+        shared ? status?.workloads ?? WORKLOADS : channel === "documentation:preview" ? requestWorkloads(first as Body) :
+        channel === "documentation:configure" ? requestWorkloads(second as Body) : undefined
       await this.check(id, rule === "schedule.edit" && can(status?.rights, "config.edit") ? "config.edit" : rule, scopes,
-        channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index")
+        channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index", true)
     }
   }
 
-  async guard(request: Request, trigger?: "mcp") {
+  async guard(request: Request, trigger?: "mcp", metadata?: ExecutionMetadata) {
     if (!this.options.enabled) return null
     try {
       const path = new URL(request.url).pathname.replace(/\/$/, "")
@@ -223,16 +259,35 @@ export class AccessGate {
         for (const id of this.options.tenants()) if (isGuid(id)) ids.add(id)
       }
       for (const id of ids) {
-        const scope = path === "/api/backup/start" ? undefined :
-          path === "/api/oib" || path === "/api/settings-catalog-check" ? ["intune"] as const :
+        const safety = path === "/api/backup/start" ? safetyWorkloads(id) : undefined
+        const feature = ["/api/drift-scan", "/api/reports", "/api/hygiene"].includes(path)
+        const account = feature ? this.options.account?.(id) : body.storageAccountName
+        const filtered = feature || ["/api/list-backup-contents", "/api/backup-changes", "/api/detect-drifts",
+          "/api/restore-validate", "/api/mcp/read-backup"].includes(path)
+        const permission = safety && rule === "backup.run" ? "restore" : rule
+        const refresh = /export|download|-(pdf|csv|json)$/.test(path + "/" + String(body.action ?? ""))
+        const status = await this.status(id, refresh || !!permission && freshRules.has(permission))
+        if (!status) continue
+        const history = filtered ? readableScopes(status, account) : WORKLOADS
+        if (metadata) {
+          metadata.governed = true
+          if (isGuid(body.tenantId) && id === body.tenantId.toLowerCase()) metadata.historyView = JSON.stringify([status.account, ...WORKLOADS.map(workload =>
+            !can(status.rights, "history.read", [workload]) ? "omit" :
+              can(status.rights, "restore", [workload]) || can(status.rights, "raw.export", [workload]) ? "full" : "redacted")])
+        }
+        const scope = path === "/api/backup/start" ? safety :
+          intuneRoute(path, body) ? ["intune"] as const :
           path === "/api/restore-backup" && body.restoreType !== "selective" ? WORKLOADS :
-          trigger === "mcp" && ["/api/list-backup-contents", "/api/backup-changes"].includes(path) ? requestWorkloads({ folder: body.folder }) :
-          path === "/api/list-backup-contents" && isBackupName(body.backupId) && isLargeBackup(body.backupId) ?
+          trigger === "mcp" && body.folder && ["/api/list-backup-contents", "/api/backup-changes"].includes(path) ? requestWorkloads({ folder: body.folder }) :
+          path === "/api/mcp/read-backup" && !body.folder && ["search", "diff", "previous"].includes(String(body.operation)) ? history :
+          path === "/api/list-backup-contents" && isBackupName(body.backupId) && isLargeBackup(body.backupId) && body.largeFolder ?
             requestWorkloads({ folder: body.largeFolder }) :
-          ["/api/restore-preview", "/api/restore-configuration", "/api/restore-backup", "/api/restore-directory",
+          path === "/api/restore-validate" && history.length === 1 ? history :
+          ["/api/history-snapshots", "/api/restore-preview", "/api/restore-configuration", "/api/restore-backup", "/api/restore-directory",
             "/api/revert-policy", "/api/large-backup-page", "/api/mcp/read-backup", "/api/mcp/action-tools"].includes(path)
-            ? requestWorkloads(body) : WORKLOADS
-        await this.check(id, isGuid(body.tenantId) || job || global ? rule : undefined, scope, /export|download|-(pdf|csv|json)$/.test(path + "/" + String(body.action ?? "")))
+            ? requestWorkloads(body) : history
+        this.authorize(status, id, isGuid(body.tenantId) || job || global ? permission : undefined, scope,
+          !safety && !executionMetadata.getStore())
       }
       return null
     } catch (error) {

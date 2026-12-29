@@ -1,4 +1,5 @@
 // @ts-check
+import { existsSync } from 'node:fs';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
@@ -7,6 +8,25 @@ import { rehypeHeadingIds } from '@astrojs/markdown-remark';
 import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
 import rehypeWalkthroughs from './src/plugins/rehype-walkthroughs.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
+
+// Keep the Windows guide publishable before its optional captures arrive.
+function remarkSharedAdministration() {
+	return (tree) => {
+		for (const [index, node] of tree.children.entries()) {
+			if (node.type !== 'html') continue;
+			const marker = node.value.trim();
+			if (marker === '<!-- nightly-roles -->') {
+				tree.children[index] = { type: 'paragraph', children: [{ type: 'text', value: 'Windows service roles are in nightly builds for the release after 0.7.0.' }] };
+			}
+			const shot = /^<!-- shared-shot ([a-z]+): (.+) -->$/.exec(marker);
+			if (!shot) continue;
+			const url = `/images/shared-administration/${shot[1]}-light.png`;
+			if (existsSync(new URL('./public' + url, import.meta.url))) {
+				tree.children[index] = { type: 'paragraph', children: [{ type: 'image', url, alt: shot[2] }] };
+			}
+		}
+	};
+}
 
 // Remove remarkNightly from remarkPlugins when 0.7.0 is stable. The markers then render as comments.
 function remarkNightly() {
@@ -27,7 +47,7 @@ export default defineConfig({
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/', '/app-backup': '/apps/app-backup/' },
 	markdown: {
-		remarkPlugins: [remarkFaq, remarkNightly],
+		remarkPlugins: [remarkFaq, remarkNightly, remarkSharedAdministration],
 		// Heading ids first, so section walkthroughs can find their heading.
 		rehypePlugins: [rehypeHeadingIds, rehypeTableWrap, rehypeWalkthroughs],
 	},

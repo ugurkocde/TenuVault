@@ -3099,7 +3099,6 @@
       "applicationServicePrincipal": "Entidad de servicio de la aplicación",
       "approvalRequestWithdrawn": "Solicitud de aprobación retirada",
       "askItToCheckThis": "Pida al departamento de TI que compruebe los certificados de confianza y la inspección HTTPS de este dispositivo para {{1}}.",
-      "auditEventsAreRecordedBy": "El proceso principal registra los eventos de auditoría.",
       "auditStorageIsUnavailable": "El almacenamiento de auditoría no está disponible",
       "auditWriteFailed": "Error al escribir la auditoría ({{1}})",
       "backupStarted": "Copia de seguridad iniciada",
@@ -3155,7 +3154,8 @@
       "azureAutomationAudit": "Azure Automation",
       "desktopQueue": "Cola de escritorio",
       "desktopQueueLabel": "Cola de escritorio: ",
-      "deviceQueue": "Cola del dispositivo"
+      "deviceQueue": "Cola del dispositivo",
+      "thisRouteIsReservedFor": "Esta ruta está reservada para el proceso principal."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "¿Copiar las copias cifradas del servicio y las entradas de auditoría de {{1}} en este perfil?",
@@ -4728,7 +4728,9 @@
       "withdrawRefused": "Retirada denegada",
       "writeOutcomeUnknownCheckBefore": "Resultado de la escritura desconocido: {{message1}}. Compruebe {{2}} antes de reintentarlo.",
       "yourAccountCannotReadBackups": "Su cuenta no puede leer las copias de seguridad de la cuenta de almacenamiento {{1}}. Pida a un administrador de Azure el rol \"Storage Blob Data Contributor\" en ella. Las nuevas asignaciones de roles pueden tardar unos minutos en aplicarse.",
-      "redactedValuesWereNotCompared": "No se compararon los valores ocultos."
+      "redactedValuesWereNotCompared": "No se compararon los valores ocultos.",
+      "desktopSubmissionReceivedUtc": "Envío de escritorio recibido (UTC)",
+      "verifiedWindowsSid": "SID de Windows verificado"
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Este tipo no se leyó por completo."
@@ -5052,7 +5054,9 @@
       "writtenAndVerifiedByRead": "Escrito y verificado mediante una lectura posterior.",
       "writtenButTheObjectCould": "Escrito, pero no se pudo encontrar el objeto en la lectura posterior.",
       "writtenButTheReadBack": "Escrito, pero la lectura posterior difiere de la configuración propuesta.",
-      "writtenButTheReadBackWas": "Escrito, pero la lectura posterior se denegó o dio error ({{message1}}). El resultado no está verificado."
+      "writtenButTheReadBackWas": "Escrito, pero la lectura posterior se denegó o dio error ({{message1}}). El resultado no está verificado.",
+      "checkWriteAccessToBackup": "Compruebe el acceso de escritura al almacenamiento de copias de seguridad.",
+      "theWindowsServiceRequiresA": "El servicio de Windows requiere una copia de seguridad antes del cambio."
     },
     "cisRemediation": {
       "aSelectedBenchmarkPolicyDoes": "Una directiva de benchmark seleccionada no existe en el paquete de benchmark.",
@@ -7513,7 +7517,8 @@
       "cannotVerifyWindowsServiceAccess": "No se puede verificar el acceso al servicio de Windows. Compruebe el servicio e inténtelo de nuevo.",
       "checkSecondaryCopiesInThe": "Compruebe las copias secundarias en el servicio de copia de seguridad de Windows.",
       "secondaryCopyFailed": "Error en la copia secundaria",
-      "windowsServiceActivity": "Actividad del servicio de Windows"
+      "windowsServiceActivity": "Actividad del servicio de Windows",
+      "enableTheWorkloadRequiredFor": "Habilite la carga de trabajo necesaria para la copia de seguridad previa al cambio."
     },
     "mcp": {
       "aRestoreRequiresInApp": "Una restauración requiere aprobación en la aplicación.",
@@ -14748,6 +14753,8 @@
     "verified": "Cuenta de Windows verificada",
     "all": "Todos los roles pueden comprobar el estado del servicio y listar copias.",
     "accessUpdated": "Acceso guardado.",
-    "channelsUpdated": "Canales de notificación guardados."
+    "channelsUpdated": "Canales de notificación guardados.",
+    "desktopReceipt": "Envío de escritorio desde la cuenta de Windows {{sid}}, recibido el {{time}}",
+    "policyUnreadable": "El servicio no puede leer la directiva guardada. Pida a un administrador que vuelva a guardarla."
   }
 }

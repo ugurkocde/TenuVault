@@ -9,7 +9,7 @@ import { createDevToolsConnector } from "./devtools-client.mjs"
 const require = createRequire(import.meta.url)
 const electronPath = require("electron")
 const desktopDir = resolve(import.meta.dirname, "..")
-const shotsDir = resolve(process.argv[2] ?? "/tmp/tenuvault-shared-admin-shots")
+const shotsDir = resolve(process.argv[2] ?? join(tmpdir(), "tenuvault-shared-admin-shots"))
 const { buildSync } = require("esbuild")
 const bundle = buildSync({ entryPoints: [join(desktopDir, "src/shared/managed-access.ts")], bundle: true, platform: "node", format: "esm", write: false })
 const { effectiveRights } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"))
@@ -21,7 +21,7 @@ const TENANTS = [
   { id: 1, name: "Contoso Ltd", guid: "8c6f2b1e-4d3a-4f7b-9e21-6a5d0c3b7f14", domain: "contoso.onmicrosoft.com", local: true },
 ]
 const MOCK = {
-  tenants: TENANTS.map(t => ({ id: t.id, name: t.name, domain: t.domain, status: "healthy", tags: [], configCount: 0, users: 0, devices: 0, policies: { compliance: 0, configuration: 0, apps: 0 }, credentials: { tenantId: t.guid, appId: CLIENT_ID, clientSecret: "tenuvault-desktop-delegated-auth" }, resources: { subscriptionId: t.local ? "local" : CLIENT_ID, resourceGroupName: t.local ? "local" : "rg-backups", storageAccountName: t.local ? `tvlocal-${t.guid}` : "stfabrikamintune", automationAccountName: "" } })),
+  tenants: TENANTS.map(t => ({ id: t.id, name: t.name, domain: t.domain, status: "healthy", tags: [], configCount: 0, users: 0, devices: 0, policies: { compliance: 0, configuration: 0, apps: 0 }, credentials: { tenantId: t.guid, appId: CLIENT_ID, clientSecret: "tenuvault-desktop-delegated-auth" }, resources: { subscriptionId: t.local ? "local" : CLIENT_ID, resourceGroupName: t.local ? "local" : "rg-backups", storageAccountName: t.local ? `tvlocal-${t.guid}` : "stcontosointune", automationAccountName: "" } })),
   accounts: TENANTS.map(t => ({ tenantId: t.guid, clientId: CLIENT_ID, username: `admin@${t.domain}`, name: t.name })),
   license: { hasKey: true, keyState: "active", keyHint: "****TEST", persisted: true, offline: false, message: null, plan: "pro", tenantLimit: 2, communityTenantId: null, tenants: TENANTS.map(t => ({ tenantId: t.guid, signedIn: true, activated: true, entitled: true, source: "key", plan: "pro", expiresAt: new Date(NOW + DAY).toISOString() })) },
   schedules: TENANTS.map(t => ({ tenantId: t.guid, enabled: true, frequency: "daily", time: "02:00", since: new Date(NOW - DAY).toISOString(), attempts: 0, nextRunAt: "2026-11-16T01:00:00Z" })),
@@ -52,7 +52,7 @@ const MAIN_OVERRIDES = `(() => {
 })()`
 
 const port = 9300 + Math.floor(Math.random() * 400)
-const inspectPort = port + 400
+const inspectPort = port + 1000
 const profile = mkdtempSync(join(tmpdir(), "tenuvault-services-"))
 mkdirSync(shotsDir, { recursive: true })
 
@@ -61,7 +61,8 @@ if (process.platform === "darwin") args.push("--use-mock-keychain")
 if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
-const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
+if (process.platform === "win32") args.push("--disable-gpu", "--lang=en-US")
+const app = spawn(electronPath, args, { cwd: desktopDir, stdio: ["ignore", "pipe", "pipe"], env })
 let appLog = ""
 app.stdout.on("data", (d) => (appLog += d))
 app.stderr.on("data", (d) => (appLog += d))
@@ -94,7 +95,10 @@ try {
       return M.status
     })
     handle("backups:runManaged", () => ({ ...M.status, running: true }))
-    handle("backups:saveChannels", (_, channels) => ({ ...M.status, channels: channels.map(c => ({ kind: c.kind, host: new URL(c.url).host, hasSecret: !!c.headerValue })) }))
+    handle("backups:saveChannels", (_, channels) => {
+      if (M.rejectSave) { M.rejectSave = false; throw new Error("Channel save failed") }
+      return { ...M.status, channels: channels.map(c => ({ kind: c.kind, host: new URL(c.url).host, hasSecret: !!c.headerValue })) }
+    })
     handle("backups:effectiveAccess", () => ({ governed: M.status.mode === "roles", available: true, mode: M.status.mode, rights: M.status.rights }))
     handle("backups:access", () => M.snapshot)
     handle("backups:resolvePrincipal", (_, value) => M.names[value] ?? M.add)
@@ -121,9 +125,24 @@ try {
   await evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify(MOCK.tenants))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")])`)
   const shot = async (state, theme) => {
     await evaluate(`document.activeElement?.blur?.()`)
+    await evaluate("document.fonts.ready.then(() => true)")
     await sleep(150)
+    // Keep the entire fieldset in view without the sidebar or unrelated controls below it.
+    const clip = await evaluate(`(() => {
+      const box = document.querySelector("[data-shared]").getBoundingClientRect()
+      return { x: Math.floor(box.left) - 16, y: Math.floor(box.top) - 16,
+        width: Math.ceil(box.width) + 32, height: Math.ceil(box.height) + 32 }
+    })()`)
+    if (clip.y < 0 || clip.y + clip.height > 1120) throw new Error("Shared controls outside capture area")
+    // CDP clip changes the emulated viewport on some platforms. Crop the full frame instead.
     const { data } = await send("Page.captureScreenshot", { format: "png" })
-    writeFileSync(join(shotsDir, `${state}-${theme}.png`), Buffer.from(data, "base64"))
+    const cropped = await main.evaluate(`(() => {
+      const { nativeImage } = process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")("electron")
+      return nativeImage.createFromBuffer(Buffer.from("${data}", "base64")).crop(${JSON.stringify(clip)}).toPNG().toString("base64")
+    })()`)
+    const png = Buffer.from(cropped, "base64")
+    if (png.length < 10000) throw new Error("Empty shared administration capture")
+    writeFileSync(join(shotsDir, `${state}-${theme}.png`), png)
     console.log(`shot ${state}-${theme}.png`)
   }
   const click = async text => {
@@ -144,7 +163,7 @@ try {
     detail: i ? { revision: 2 } : { added: [assignments[1]], removed: [assignments[3]] },
   })) }
   const scroll = async selector => {
-    await evaluate(`document.querySelector('${selector}').scrollIntoView({block:'start'})`)
+    await evaluate(`document.querySelector('${selector}').scrollIntoView({block:'center'})`)
     await sleep(350)
   }
   for (const theme of ["light", "dark"]) for (const state of ["administrator", "add", "stale", "viewer", "schedule", "activity", "operators"]) {
@@ -152,10 +171,10 @@ try {
     const rights = effectiveRights(assignments, [sid(1100 + index)])
     const status = { mode: state === "operators" ? "operators" : "roles", caller: sid(1104), callerName: names[sid(1104)].name, rights,
       workloads: ["intune", "entra"], account: "tvlocal-contoso", expires: "2027-10-19T00:00:00Z", revision: 3,
-      lastTick: time, serviceVersion: "0.8.0", desktopVersion: "0.8.0", protocolVersion: 2, schemaVersion: 3,
+      lastTick: time, serviceVersion: "0.8.0", desktopVersion: "0.8.0", protocolVersion: 2, schemaVersion: state === "operators" ? 2 : 3,
       policy: index < 2 ? { schedule: { ...MOCK.schedules[0], timeZone: "Europe/Berlin" }, retentionDays: 30, scope: { excluded: [] }, secondaryId: null } : undefined }
     await main.evaluate(`Object.assign(globalThis.__marketingMock, ${JSON.stringify({ status, snapshot, activity, names, add: names[sid(1104)] })})`)
-    await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 700, deviceScaleFactor: 1, mobile: false })
+    await send("Emulation.setDeviceMetricsOverride", { width: 1220, height: 1120, deviceScaleFactor: 1, mobile: false })
     await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = "#/portal/settings?section=storage"; location.reload()`)
     await click("Connect to this computer’s service")
     await waitFor('document.body.innerText.includes("Reload shared settings")')
@@ -169,18 +188,21 @@ try {
           input.dispatchEvent(new Event("input", { bubbles: true })) })()`)
         await click("Check account")
         await waitFor('document.body.innerText.includes("Sensitive permissions")')
-        await evaluate(`[...document.querySelectorAll('[data-shared] input[type=checkbox]')].at(-1).click()`)
         if (state === "stale") {
+          await evaluate(`[...document.querySelectorAll('[data-shared] input[type=checkbox]')].at(-1).click()`)
           await click("Review")
           await click("Confirm")
           await waitFor('document.body.innerText.includes("A colleague")')
         }
       }
     }
-    if (state === "activity") await click("Activity")
+    if (state === "activity") {
+      await click("Activity")
+      await waitFor('document.querySelector("[data-shared]").innerText.includes("Alex Stone")')
+    }
     if (state === "schedule") await click("Schedule")
     await evaluate(`document.documentElement.classList.toggle("dark", ${theme === "dark"})`)
-    await scroll(state === "operators" ? "[data-shared]" : "[data-shared] button[aria-pressed]")
+    await scroll("[data-shared]")
     if (await evaluate(`document.documentElement.classList.contains("dark") !== ${theme === "dark"} || document.querySelector("[data-shared]").scrollWidth > document.querySelector("[data-shared]").clientWidth`)) throw new Error("Unexpected theme or overflow")
     await shot(state, theme)
     if (state === "schedule") {
@@ -190,6 +212,12 @@ try {
       const uploaded = await main.evaluate("globalThis.__marketingMock.policy")
       if (!uploaded || uploaded.schedule.enabled || uploaded.retentionDays !== 30) throw new Error("Schedule save failed")
       await click("Status")
+      await main.evaluate("globalThis.__marketingMock.status.policyUnreadable = true")
+      await click("Reload shared settings")
+      await waitFor('document.querySelector("[data-shared]").innerText.includes("cannot read the saved policy")')
+      if (!await evaluate('[...document.querySelectorAll("[data-shared] button")].find(b => b.textContent.trim() === "Run now")?.disabled')) throw new Error("Unreadable policy allowed a run")
+      await main.evaluate("globalThis.__marketingMock.status.policyUnreadable = false")
+      await click("Reload shared settings")
       await click("Run now")
       await waitFor('document.querySelector("[data-shared]").innerText.includes("Running")')
     }
@@ -197,8 +225,13 @@ try {
       await click("Notifications")
       await click("Add channel")
       await evaluate(`document.querySelector('[data-shared] input[type=password]').value = "https://alerts.example.org/channel"`)
+      await main.evaluate("globalThis.__marketingMock.rejectSave = true")
+      await click("Replace all channels")
+      await waitFor('!!document.querySelector("[data-shared] form [role=alert]")')
+      if (!await evaluate('document.querySelector("[data-shared] input[type=password]")?.value === "https://alerts.example.org/channel"')) throw new Error("Channel draft lost after a failed save")
       await click("Replace all channels")
       await waitFor('document.body.innerText.includes("alerts.example.org")')
+      if (await evaluate('!!document.querySelector("[data-shared] input[type=password]")')) throw new Error("Channel draft retained after success")
       await click("Clear all channels")
       await click("Confirm · Clear all channels")
       await waitFor('!document.body.innerText.includes("alerts.example.org")')

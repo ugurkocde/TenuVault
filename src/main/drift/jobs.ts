@@ -1,3 +1,4 @@
+import { executionMetadata } from "../api/execution-metadata"
 import { randomUUID } from "node:crypto"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { RouteModule } from "../api/host"
@@ -33,6 +34,7 @@ export interface DriftJobSummary {
 
 /** The last comparison of a tenant, as saved on this device. */
 export interface SavedDriftResult extends DriftResult {
+  historyView?: string
   schemaVersion: 1
   tenantId: string
   jobId: string
@@ -156,7 +158,7 @@ export class DriftJobs {
   result(tenantId: string): SavedDriftResult | null {
     const tenant = tenantId.toLowerCase()
     const storage = this.deps.tenant(tenant)?.storageAccountName.toLowerCase()
-    const current = (value: SavedDriftResult | null | undefined) => (value && value.storageAccountName?.toLowerCase() === storage ? value : null)
+    const current = (value: SavedDriftResult | null | undefined) => (value && value.historyView === executionMetadata.getStore()?.historyView && value.storageAccountName?.toLowerCase() === storage ? value : null)
     const memory = current(this.unsaved.get(tenant))
     // An oversized result kept only in memory for another storage account must not
     // hide the saved result of the account the tenant uses now.
@@ -209,7 +211,7 @@ export class DriftJobs {
         Object.assign(job, { status: "failed", detail: "Drift scan failed", error: data.error ?? `Drift scan failed (${response.status}).`, code: data.code, finishedAt: new Date().toISOString() })
         return
       }
-      const saved: SavedDriftResult = { ...(data as DriftResult), schemaVersion: 1, tenantId: job.tenantId, jobId: job.jobId, storageAccountName: this.storage.get(job.jobId)! }
+      const saved: SavedDriftResult = { historyView: executionMetadata.getStore()?.historyView, ...(data as DriftResult), schemaVersion: 1, tenantId: job.tenantId, jobId: job.jobId, storageAccountName: this.storage.get(job.jobId)! }
       const json = JSON.stringify(saved)
       if (json.length > MAX_SAVED_LENGTH) this.unsaved.set(job.tenantId, saved)
       else {

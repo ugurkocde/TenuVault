@@ -24,7 +24,7 @@ const tone = (status: Promotion["status"]) => (status === "blocked" ? "danger" :
 export default function PromotionTab({ tenant, allowed }: FeatureTabProps) {
   const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
-  const denied = useTenantAccess(tenantId).reason("restore", ["intune", "entra"])
+  const denied = useTenantAccess(tenantId).reason("restore", ["intune"])
   const sources = useTenants().filter((entry) => entry.credentials?.tenantId && entry.credentials.tenantId !== tenantId)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [sourceChanges, setSourceChanges] = useState<string[]>([])

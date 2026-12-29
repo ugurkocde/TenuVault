@@ -29,7 +29,8 @@ export interface ApiHostOptions {
   /** Keeps the admin's sign-in of these tenants while a request that changes them runs; returns the release. */
   holdAdministrator?: (tenantIds: readonly string[]) => () => void
   bindConnections?: (tenantIds: readonly string[]) => ExecutionMetadata["connections"]
-  /** Captures who started a request before its route runs, for audits recorded after a long save. */
+  /** Authorization metadata is mandatory. Audit capture is best effort. */
+  bindAccess?: (request: Request, body: string, metadata: ExecutionMetadata) => void
   beforeRoute?: (request: Request, body: string, metadata: ExecutionMetadata) => void
   /** Adjusts responses before they reach the caller. */
   transform?: (response: Response) => Promise<Response>
@@ -123,7 +124,9 @@ export class ApiHost {
       // Internal callers can withdraw approval while the asynchronous request guards run.
       recheck?.()
       // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
-      this.options.beforeRoute?.(request, body, metadata)
+      this.options.bindAccess?.(request, body, metadata)
+      try { this.options.beforeRoute?.(request, body, metadata) }
+      catch { console.warn("[audit] Download capture failed") }
       // The archive stream keeps reading storage during the native save. Hold the route's tenant
       // context and local folder guard until the save settles.
       const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
@@ -183,8 +186,8 @@ export class ApiHost {
       }
     }
     const target = new URL(input.path, INTERNAL_API_ORIGIN)
-    if (target.pathname.replace(/\/$/, "") === "/api/audit/log") {
-      return { status: 403, statusText: "Forbidden", headers: {}, body: new TextEncoder().encode("Audit events are recorded by the main process.") }
+    if (["/api/audit/log", "/api/history-snapshots"].includes(target.pathname.replace(/\/$/, ""))) {
+      return { status: 403, statusText: "Forbidden", headers: {}, body: new TextEncoder().encode("This route is reserved for the main process.") }
     }
     const request = new Request(INTERNAL_API_ORIGIN + input.path, {
       method: input.method,

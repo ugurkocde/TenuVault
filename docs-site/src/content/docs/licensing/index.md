@@ -18,6 +18,10 @@ TenuVault has three plans: Community, which is free, and the paid Pro and Enterp
 
 Community stores backups locally and requires no TenuVault account or license key. Pro adds daily backups to your own Azure storage and in-place restore. Enterprise includes Pro and lets you manage customer tenants, run bulk actions and maintain golden standards across tenants. Enterprise covers unlimited managed devices. The five-installation limit counts computers running TenuVault for each tenant.
 
+<!-- nightly-roles -->
+
+[Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role) stay in force after Pro or Enterprise expires. Existing permissions still govern history, status, activity and access removal. Renew to grant access, change shared settings or run service backups.
+
 ## Existing Pro and MSP subscriptions
 
 Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older versions still show **MSP**.

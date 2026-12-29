@@ -55,9 +55,9 @@ The worker authorizes each request before it acts. An unknown action is refused.
 - **Lockout protection.** An access edit is refused unless the caller remains an Administrator afterwards through their own token. An assignment that needs a SID the service cannot validate is refused.
 - **Entitlement.** Roles need Pro or MSP to be edited, run or scheduled. When the entitlement ends, enforcement stays on. Reading status, the audit and existing history and removing access keep working. Expiry never returns the service to `operators`.
 - **Status is filtered.** A caller receives only the fields their permissions cover, plus their own effective rights.
-- **Activity.** Each change and each refusal records the time, actor SID, action, result and a short structured detail. Access changes list the principals, roles, workloads and sensitive permissions added or removed. Repeated refusals of the same action by the same actor are combined. No record holds a token, key, webhook address or saved setting. Activity is paged and also goes to the tenant audit log with source `windows-service`.
-- **Shared notifications.** The service owns alerts about its own runs: failed, partial and successful backups, failing copies and an expiring certificate. A channel is a webhook or a Teams workflow. Its address and header secret stay in the encrypted service state and are write-only. Status shows the host and whether a secret is set. Personal alerts and change watching stay in each profile.
-- **Run now** uses the shared policy and the same claim as the schedule, so there is never more than one run.
+- **Activity.** Each change and each refusal records the time, actor SID, action, result and a short structured detail. Access changes list the principals, roles, workloads and sensitive permissions added or removed. Refusals, failures and desktop events are grouped by actor, action, result and minute. Their latest 1,000 rows cannot evict successful service actions. No record holds a token, key, webhook address or saved setting. Activity is paged and also goes to the tenant audit log with source `windows-service`.
+- **Shared notifications.** The service owns alerts about its own runs: failed, partial and successful backups, failing copies and an expiring certificate. A channel is a webhook or a Teams workflow. Its address and header secret stay in the encrypted service state and are write-only. Status shows the host and whether a secret is set. Each delivery attempt resolves the destination, rejects any non-public address and pins HTTPS to a checked address without redirects or a proxy. Networks requiring an outbound proxy cannot use shared channels. Personal alerts and change watching keep their existing profile settings.
+- **Run now** uses the shared policy and the same claim as the schedule, so there is never more than one run. An unreadable policy blocks both claims until a caller with `config.edit` repairs it.
 
 ### Shared history
 
@@ -67,8 +67,8 @@ The service reads backups for authorized users. In `roles` mode a restricted use
 - `metadata.json` and run records need `history.list`, items need `history.read` for the workload of their folder, and the audit container needs `audit.read`. An unknown folder needs both workloads. Traversal, encoded separators and other containers are refused. Listings omit what the caller cannot read, and manifests omit item inventories of other workloads.
 - The service verifies a backup file against its manifest before returning it. Without `raw.export` or `restore` for that workload, secret values are replaced and the response is marked as redacted. A comparison shows such a value as not compared, never as changed. A redacted file can never be a restore source.
 - Restore Operators receive real values, since a restore needs them.
-- Responses are paged. The helper keeps a session process but opens the pipe for each request, so one reader cannot block the others.
-- A desktop can submit audit events of its own actions. The service validates them against a fixed shape and stamps the verified Windows SID.
+- For redacted files the service limits public fields by folder, hides opaque settings and replaces original fingerprints with stable tenant-specific HMACs. Listings omit byte lengths and the transfer digest covers the returned bytes. Responses are paged. A stalled client gets a separate 2.5-second deadline for each write and drain, independent of worker processing. The helper keeps a session process but opens the pipe for each request, so one reader cannot block the others.
+- A desktop can submit audit events of its own actions. The service forces desktop attribution, rejects reserved actors and service actions, and stamps the verified Windows SID and receipt time. The desktop timestamp may date back to 2000 for offline delivery and may lead the service clock by at most five minutes.
 
 ## Desktop enforcement
 
@@ -78,14 +78,16 @@ In `roles` mode the main process checks each request for that tenant before it s
 - A request that names several tenants must be allowed for each governed tenant.
 - Rights come from the service and are cached for at most 15 seconds. Restores, exports and access edits always ask again. If the service is unavailable, governed actions stop with a clear message. **Disconnect does not lift enforcement.**
 - Existing Microsoft permission checks, restore safeguards, license gates and tenant isolation run as before. A role only ever removes rights.
-- Backup reads for the service's account go through the service. Personal local backups of the profile stay available beside shared history. The shared retention value applies to the service's account, and no cleanup runs while it is unknown.
+- Backup reads for the service's account go through the service. One readable workload is sufficient for brokered history. The service omits other folders from inventory and comparison coverage. Personal local backups of the profile stay available beside shared history with the same workload filtering. A different Azure account still needs both workloads for whole-backup reads because it bypasses the broker. The shared retention value applies to the service's account, and no cleanup runs while it is unknown.
 - `operators` and `none` keep the 0.7.0 behavior. macOS, lab builds and standalone profiles never call the service.
+
+The main process binds a change set’s mandatory safety backup to the authorized tenant and workloads. It checks restore rights again at engine start, limits the selected services and disables retention cleanup for that backup. A storage write failure stops the change. Neither the renderer nor manual backup requests can grant this permission.
 
 ## Setup, upgrade and recovery
 
 | Command (elevated, plus `-TenantId`) | Effect |
 | --- | --- |
-| `-EnableRoles -AdministratorGroup <group>` with install options | New installation in `roles` mode |
+| `-EnableRoles -AdministratorGroup <group>` with install options | New installation in `roles` mode. Reinstallation over saved roles adds the named Administrator group as an audited reset and retains existing assignments |
 | `-EnableRoles -AdministratorGroup <group>` on an existing service | Shows the change, asks for confirmation, then switches |
 | add `-KeepOperatorAccess` | Also gives the previous operator group all five roles, both workloads and both sensitive permissions, which equals its 0.7.0 rights |
 | `-ResetAccess -AdministratorGroup <group>` | Break glass: adds the group as Administrator, keeps other assignments and records the reset |

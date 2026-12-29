@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../api/execution-metadata"
 import { comparisonReadDetails } from "../../../shared/intune/backup-read-coverage"
 import type { RouteModule } from "../../api/host"
 import { allows } from "../../../shared/plans"
@@ -70,6 +71,7 @@ export interface SendResult {
 }
 
 export interface ReportRecord {
+  historyView?: string
   title: string
   status: "ready"
   summary: string
@@ -122,7 +124,7 @@ function reportOf(deps: FeatureDeps, tenantId: string, body: Body): Stored<Repor
   const id = body.reportId
   if (typeof id !== "string" || id.length > 100) throw new FeatureError("reportId is required")
   const record = deps.records.get<ReportRecord>(DOMAINS.changeReports, tenantId, id)
-  if (!record) throw new FeatureError("This report is no longer stored on this computer.", 404)
+  if (!record || record.historyView !== executionMetadata.getStore()?.historyView) throw new FeatureError("This report is no longer stored on this computer.", 404)
   return record
 }
 
@@ -166,7 +168,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       licensed: allows(plan, "changeReports"),
       runtimeNote: RUNTIME_NOTE,
       settings: publicSettings(currentSettings(deps, tenantId)),
-      reports: reportsOf(deps, tenantId).map(listed),
+      reports: reportsOf(deps, tenantId).filter(row => row.historyView === executionMetadata.getStore()?.historyView).map(listed),
     }),
 
     "get-report": ({ tenantId, body, deps }) => {
@@ -291,6 +293,7 @@ async function composeReport(
 function storeReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, input: { trigger: ChangeReport["trigger"]; actor: string | null }): Stored<ReportRecord> {
   const tenant = tenantId.toLowerCase()
   const created = deps.records.create<ReportRecord>(DOMAINS.changeReports, tenant, {
+    historyView: executionMetadata.getStore()?.historyView,
     title: inEnglish(() => reportTitle(report)),
     status: "ready",
     summary: inEnglish(() => summaryLine(report)),

@@ -422,11 +422,13 @@ function Assert-DatabaseMode([string]$Root, [bool]$Roles) {
         if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,16) -cne "SQLite format 3`0") {
             throw 'Cannot determine the saved service database version.'
         }
+        $savedRoles = ($header[60] -or $header[61] -or $header[62] -or $header[63] -ge 3)
         if (!$Roles -and ($header[60] -or $header[61] -or $header[62] -or $header[63] -ge 3 -or
             (Test-Path -LiteralPath "$file-wal") -or (Test-Path -LiteralPath "$file-journal"))) {
             throw 'Saved access data requires -EnableRoles and -AdministratorGroup.'
         }
     } finally { $stream.Dispose() }
+    return $savedRoles
 }
 function Set-ServiceImage([string]$Image) {
     $result = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Service -Filter "Name='$name'") -MethodName Change -Arguments @{PathName=$Image}
@@ -543,11 +545,12 @@ function Install-OrRemoveService {
     foreach ($principal in @($admin, [Security.Principal.SecurityIdentifier]'S-1-5-18')) {
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
     }
+    $savedRoles = $false
     if (Test-Path $root) {
         $directory = Get-Item -LiteralPath $root -Force
         if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
-        Assert-DatabaseMode $root ([bool]$EnableRoles)
+        $savedRoles = Assert-DatabaseMode $root ([bool]$EnableRoles)
         Set-Acl -LiteralPath $root -AclObject $acl
         Reset-ServiceContents $root $admin
     } else {
@@ -590,7 +593,7 @@ function Install-OrRemoveService {
         if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
         $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
-        if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' $false }
+        if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' ([bool]$savedRoles) }
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
         Start-CheckedService
         Register-UpdateTask
@@ -599,6 +602,7 @@ function Install-OrRemoveService {
         Remove-ServiceFiles
         throw
     }
+    if ($savedRoles) { Write-Output "Recorded an access reset adding $AdministratorGroup as Administrator. Existing assignments were retained." }
     Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
 }
 
@@ -606,6 +610,7 @@ if ($EnableRoles -or $ResetAccess) {
     $change = if ($ResetAccess) { "Add $AdministratorGroup as Administrator and retain existing assignments" }
         elseif ($KeepOperatorAccess) { "Enable roles with $AdministratorGroup as Administrator and retain all operator permissions through the service" }
         else { "Enable roles with $AdministratorGroup as Administrator and remove previous operator access" }
+    if ($EnableRoles) { $change += ". Reinstalling over saved roles records an access reset and retains existing assignments" }
     if (!$PSCmdlet.ShouldProcess("TenuVaultBackup-$TenantId",$change)) { return }
 } elseif ($WhatIfPreference) { return }
 if (!$Remove) { Assert-InstallPath }

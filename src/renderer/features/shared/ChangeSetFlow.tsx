@@ -52,7 +52,7 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  */
 export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
-  const denied = useTenantAccess(changeSet.tenantId).reason("restore", ["intune", "entra"])
+  const denied = useTenantAccess(changeSet.tenantId).reason("restore", ["intune"])
   const actions: typeof supplied = denied ? null : supplied
   const cis = changeSet.origin?.workflow === "cis-remediation"
   const [acknowledged, setAcknowledged] = useState<string>()

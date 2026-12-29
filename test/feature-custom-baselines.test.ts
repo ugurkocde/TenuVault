@@ -77,7 +77,7 @@ function setup(plans: Record<string, Plan> = { [TENANT_A]: "pro", [TENANT_B]: "p
       const items = backupItems.get(String(body?.backupId)) ?? []
       return Response.json({ content: { metadata: { Status: "Success", Failures: 0, SkippedTypes: skipped }, groups: [{ folder: "ConfigurationPolicies", policies: items.map((_, index) => ({ path: `${String(body?.backupId)}/ConfigurationPolicies/p${index}.json` })) }] } })
     }
-    if (path === "/api/restore-preview") {
+    if (path === "/api/history-snapshots") {
       const items = backupItems.get(String(body?.backupId)) ?? []
       const paths = (body?.paths as string[]) ?? []
       return Response.json({ items: paths.map((entry) => ({ folder: "ConfigurationPolicies", snapshot: items[Number(/p(\d+)\.json$/.exec(entry)![1])] })) })

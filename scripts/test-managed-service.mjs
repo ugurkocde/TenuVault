@@ -1,7 +1,10 @@
 // Elevated Windows integration test. Use a disposable package and restore any previous build output.
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto"
-import { execFileSync } from "node:child_process"
+import { spawn, execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+import { once } from "node:events"
+import { createInterface } from "node:readline"
+import { buildSync } from "esbuild"
 import { join } from "node:path"
 
 if (process.platform !== "win32") throw new Error("Run in an elevated Windows terminal")
@@ -14,9 +17,13 @@ if (existsSync(out)) renameSync(out, previous)
 try {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
   const tenantId = randomUUID()
-  const payload = Buffer.from(JSON.stringify({ v: 2, tenantId, plan: "pro", iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600,
-    status: "granted", installId: "isolated-test", act: "fixture" })).toString("base64url")
-  const token = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url")
+  function grant(seconds) {
+    const iat = Math.floor(Date.now() / 1000)
+    const payload = Buffer.from(JSON.stringify({ v: 2, tenantId, plan: "pro", iat, exp: iat + seconds,
+      status: "granted", installId: "isolated-test", act: "fixture" })).toString("base64url")
+    return payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url")
+  }
+  const token = grant(3600)
   const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
   const olderVersion = version.split(/[+-]/)[0] + "-nightly.1"
   const policy = { scope: { excluded: [] }, schedule: { tenantId, enabled: false, time: "01:00", timeZone: "UTC", frequency: "daily" },
@@ -26,6 +33,9 @@ try {
   const env = { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false",
     TENUVAULT_LICENSE_PUBLIC_KEY: publicKey.export({ type: "spki", format: "pem" }).toString() }
   const run = (...args) => execFileSync(process.execPath, args, { cwd: root, stdio: "inherit", env })
+  // Check desktop-only boundaries using isolated storage and DNS before packaging.
+  run("node_modules/vitest/vitest.mjs", "run", "test/managed-gate.test.ts", "test/managed-webhook.test.ts",
+    "-t", "pre-change backup|pins each service delivery")
   run("node_modules/electron-vite/bin/electron-vite.js", "build")
   const pack = (output, ...options) => run("node_modules/electron-builder/cli.js", "--config", "electron-builder.config.cjs", "--win", "--x64",
     "--dir", "--publish", "never", "-c.directories.output=" + output, ...options)
@@ -37,7 +47,20 @@ try {
   run("scripts/check-fuses.cjs", join(dir, "older", "win-unpacked", "TenuVault.exe"))
   const script = join(dir, "managed-service-smoke.ps1")
   copyFileSync(join(import.meta.dirname, "managed-service-smoke.ps1"), script)
-  execFileSync(process.argv.includes("--pwsh") ? "pwsh.exe" : "powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-FixtureRuntime", process.execPath], { stdio: "inherit" })
+  copyFileSync(join(import.meta.dirname, "managed-service-roles.ps1"), join(dir, "managed-service-roles.ps1"))
+  buildSync({ entryPoints: [join(import.meta.dirname, "managed-service-seed.mjs")], bundle: true, platform: "node",
+    format: "esm", outfile: join(dir, "seed.mjs") })
+  const smoke = spawn(process.argv.includes("--pwsh") ? "pwsh.exe" : "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-FixtureRuntime", process.execPath],
+    { cwd: root, stdio: ["pipe", "pipe", "inherit"] })
+  // Issue a newer short grant only when the worker is ready. Packaging and updates take variable time.
+  const output = createInterface({ input: smoke.stdout })
+  output.on("line", line => {
+    if (line === "REQUEST_SHORT_GRANT") smoke.stdin.end(grant(8) + "\n")
+    else console.log(line)
+  })
+  const [code] = await once(smoke, "close")
+  if (code !== 0) throw new Error("Windows service smoke failed: " + code)
 } finally {
   rmSync(out, { recursive: true, force: true })
   if (existsSync(previous)) renameSync(previous, out)

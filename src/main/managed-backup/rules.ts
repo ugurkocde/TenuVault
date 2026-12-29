@@ -74,7 +74,7 @@ add("status", "cloud-backup-status fetch-tenant-details list-azure-resources ten
 add("config.edit", "tenant-metadata/delete tenant-metadata/save audit/cleanup", "/api/")
 add("backup.run", "backup/start", "/api/")
 add("history.list", "list-backups", "/api/")
-add("history.read", "list-backup-contents backup-changes detect-drifts large-backup-page revert-metadata settings-catalog-check", "/api/")
+add("history.read", "history-snapshots list-backup-contents backup-changes detect-drifts large-backup-page revert-metadata settings-catalog-check", "/api/")
 add("raw.export", "download-backup", "/api/")
 add("restore", "restore-backup restore-preview restore-validate identity-recovery", "/api/")
 add("audit.read", "audit/logs audit/stats audit/export", "/api/")

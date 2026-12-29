@@ -197,7 +197,7 @@ export interface CopyIntent {
 }
 
 export interface BackupEngineDeps {
-  authorizeRun?: (tenant: string, selection: ServiceSelection) => Promise<void>
+  authorizeRun?: (tenant: string, selection: ServiceSelection) => Promise<void | ServiceSelection>
   governedRetention?: (tenant: string, account: string) => Promise<number | undefined>
   /** The main-process fetch (bridged, so local storage accounts are served from disk). */
   fetch: typeof fetch
@@ -605,8 +605,8 @@ export class BackupEngine {
         await sleep(1000 - wall.getUTCMilliseconds(), controller.signal)
       }
       job.startTime = this.now().toISOString()
-      const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
-      await this.deps.authorizeRun?.(request.tenantId, selection)
+      const configured = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
+      const selection = await this.deps.authorizeRun?.(request.tenantId, configured) ?? configured
       const off = new Set(disabledFolders(selection))
       const large = includedTypes(normalizeScope(request.scope ?? EVERYTHING)).some(type => type.volume === "large" && !off.has(type.folder))
       const duration = large ? LARGE_JOB_MS : JOB_DEADLINE_MS

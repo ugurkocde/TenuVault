@@ -457,7 +457,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const { status: licenseStatus } = useLicense()
   const tenants = useTenants()
   const hasPortfolio = plan === "msp" || tenants.some(tenant => tenant.credentials?.tenantId && tenantPlan(tenantLicense(licenseStatus, tenant.credentials.tenantId)) === "msp")
-  const denied = useTenantAccess(credentials?.tenantId).reason("restore", ["intune", "entra"])
+  const denied = useTenantAccess(credentials?.tenantId).reason("restore", ["intune"])
   const canRemediate = !denied && allowsCisRemediation(plan, tenantLicense(licenseStatus, credentials?.tenantId)?.cisRemediation)
   // The plan the page explains, shared with the sidebar entry: the signed-in tenant's own plan, or the
   // machine plan when no signed-in tenant is selected; undefined while it is not known yet.

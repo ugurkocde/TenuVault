@@ -96,6 +96,7 @@ export interface ManagedStatus {
   lastUpdate?: { time: string; version: string; result: "updated" | "failed" }
   account: string
   connection?: SharedConnection
+  policyUnreadable?: boolean
   policy?: SharedDraft
   revision: number
   actor?: string

@@ -7,7 +7,11 @@ description: Every control on the Settings page, what it does and when to use it
 
 Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or Enterprise, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
 
-Settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit trail access](/audit-log/). Each computer keeps its own settings.
+Personal settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit trail access](/audit-log/). Each computer keeps its own settings.
+
+<!-- nightly-roles -->
+
+Under **Storage and recovery > Shared administration**, [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role) determine which tabs appear. **Access** manages assignments. **Notifications** replaces the service channel list and leaves personal alerts alone. Settings files omit assignments, webhook addresses and service keys.
 
 ## Appearance
 

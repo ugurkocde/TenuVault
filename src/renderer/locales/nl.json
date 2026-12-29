@@ -3099,7 +3099,6 @@
       "applicationServicePrincipal": "Service-principal van toepassing",
       "approvalRequestWithdrawn": "Goedkeuringsaanvraag ingetrokken",
       "askItToCheckThis": "Vraag IT om de vertrouwde certificaten en HTTPS-inspectie van dit apparaat te controleren voor {{1}}.",
-      "auditEventsAreRecordedBy": "Auditgebeurtenissen worden vastgelegd door het hoofdproces.",
       "auditStorageIsUnavailable": "Auditopslag is niet beschikbaar",
       "auditWriteFailed": "Schrijven naar auditlogboek mislukt ({{1}})",
       "backupStarted": "Back-up gestart",
@@ -3155,7 +3154,8 @@
       "azureAutomationAudit": "Azure Automation",
       "desktopQueue": "Desktopwachtrij",
       "desktopQueueLabel": "Desktopwachtrij: ",
-      "deviceQueue": "Apparaatwachtrij"
+      "deviceQueue": "Apparaatwachtrij",
+      "thisRouteIsReservedFor": "Deze route is gereserveerd voor het hoofdproces."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Versleutelde serviceback-ups en auditvermeldingen voor {{1}} naar dit profiel kopiëren?",
@@ -4728,7 +4728,9 @@
       "withdrawRefused": "Intrekken geweigerd",
       "writeOutcomeUnknownCheckBefore": "Resultaat van schrijfbewerking onbekend: {{message1}}. Controleer {{2}} voordat u het opnieuw probeert.",
       "yourAccountCannotReadBackups": "Uw account kan geen back-ups lezen in opslagaccount {{1}}. Vraag een Azure-beheerder om de rol \"Storage Blob Data Contributor\" voor dit account. Het kan enkele minuten duren voordat nieuwe roltoewijzingen van kracht zijn.",
-      "redactedValuesWereNotCompared": "Verborgen waarden zijn niet vergeleken."
+      "redactedValuesWereNotCompared": "Verborgen waarden zijn niet vergeleken.",
+      "desktopSubmissionReceivedUtc": "Desktopmelding ontvangen (UTC)",
+      "verifiedWindowsSid": "Geverifieerde Windows-SID"
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Dit type is niet volledig gelezen."
@@ -5052,7 +5054,9 @@
       "writtenAndVerifiedByRead": "Geschreven en geverifieerd door terug te lezen.",
       "writtenButTheObjectCould": "Geschreven, maar het object kon bij het teruglezen niet worden gevonden.",
       "writtenButTheReadBack": "Geschreven, maar de teruggelezen configuratie wijkt af van de voorgestelde configuratie.",
-      "writtenButTheReadBackWas": "Geschreven, maar het teruglezen is geweigerd of mislukt ({{message1}}). Het resultaat is niet geverifieerd."
+      "writtenButTheReadBackWas": "Geschreven, maar het teruglezen is geweigerd of mislukt ({{message1}}). Het resultaat is niet geverifieerd.",
+      "checkWriteAccessToBackup": "Controleer de schrijftoegang tot de back-upopslag.",
+      "theWindowsServiceRequiresA": "De Windows-service vereist een back-up vóór de wijziging."
     },
     "cisRemediation": {
       "aSelectedBenchmarkPolicyDoes": "Een geselecteerd benchmarkbeleid bestaat niet in het benchmarkpakket.",
@@ -7513,7 +7517,8 @@
       "cannotVerifyWindowsServiceAccess": "Toegang tot de Windows-service kan niet worden geverifieerd. Controleer de service en probeer het opnieuw.",
       "checkSecondaryCopiesInThe": "Controleer de secundaire kopieën in de Windows-back-upservice.",
       "secondaryCopyFailed": "Secundaire kopie mislukt",
-      "windowsServiceActivity": "Activiteit van Windows-service"
+      "windowsServiceActivity": "Activiteit van Windows-service",
+      "enableTheWorkloadRequiredFor": "Schakel de vereiste workload in voor de back-up vóór de wijziging."
     },
     "mcp": {
       "aRestoreRequiresInApp": "Voor herstel is goedkeuring in de app vereist.",
@@ -14748,6 +14753,8 @@
     "verified": "Geverifieerd Windows-account",
     "all": "Alle rollen kunnen de servicestatus en de lijst met back-ups bekijken.",
     "accessUpdated": "Toegang opgeslagen.",
-    "channelsUpdated": "Meldingskanalen opgeslagen."
+    "channelsUpdated": "Meldingskanalen opgeslagen.",
+    "desktopReceipt": "Desktopmelding van Windows-account {{sid}}, ontvangen op {{time}}",
+    "policyUnreadable": "De service kan het opgeslagen beleid niet lezen. Vraag een beheerder het opnieuw op te slaan."
   }
 }

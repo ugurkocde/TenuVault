@@ -15,7 +15,7 @@ import { serviceNotifications } from "../src/main/managed-backup/notifications"
 import { handleLocalBlobRequest } from "../src/main/storage/blob-emulator"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { AuditEventType, AuditSeverity, AuditResult } from "../src/portal/lib/audit/types"
-import { REDACTED } from "../src/main/mcp/redactor"
+import { SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
 
 const tenant = randomUUID(), actor = "S-1-5-21-1-2-3-1004", admin = "S-1-5-32-544"
 const viewer = entraSid(randomUUID()), operator = entraSid(randomUUID()), auditor = entraSid(randomUUID())
@@ -231,7 +231,9 @@ it("brokers encrypted local backups with tenant, container, inventory, secret an
     await put("metadata.json", JSON.stringify(meta))
     await put(path, body)
     await put(other, body)
-    expect(unpack(await read("metadata.json")).Items).toEqual({ "DeviceConfigurations/one": { file: "one.json", sha256 } })
+    const items = unpack(await read("metadata.json")).Items
+    expect(items).toEqual({ "DeviceConfigurations/one": { file: "one.json", sha256: expect.stringMatching(/^[a-f0-9]{64}$/) } })
+    expect(JSON.stringify(items)).not.toContain(sha256)
     const redacted = await read(path)
     expect(redacted).toMatchObject({ redacted: true })
     expect(unpack(redacted)).toEqual({ displayName: "one", password: REDACTED })
@@ -252,11 +254,11 @@ it("brokers encrypted local backups with tenant, container, inventory, secret an
 it("signs shared webhook events, rejects private destinations and bounds failed delivery", async () => {
   const data = new Map<string, string>()
   const channel = { kind: "webhook" as const, url: "https://example.org/hook", signRequests: true, headerValue: "signing-value" }
+  const send = vi.fn(async (_url: string, _request: { headers: Record<string, string>; body: string }) => 400)
   const alerts = serviceNotifications({ get: key => data.get(key) ?? null, set: (k, v) => data.set(k, v), delete: k => data.delete(k) },
-    tenant, "1.2.3", new AbortController().signal)
+    tenant, "1.2.3", new AbortController().signal, send)
   expect(() => alerts.save([{ ...channel, url: "https://127.0.0.1" }])).toThrow()
   alerts.save([channel])
-  const send = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 400 }))
   try {
     alerts.backup("Completed", new Date().toISOString(), "backup-2026-12-15-010000")
     expect(send).toHaveBeenCalledOnce()
@@ -276,11 +278,17 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
     const entry = {
       id: randomUUID(), timestamp: new Date().toISOString(), eventType: AuditEventType.RESTORE_COMPLETED,
       result: AuditResult.SUCCESS, severity: AuditSeverity.INFO, action: "private input", windowsSid: admin,
+      job: { operationId: tenant, runId: tenant, stage: "terminal" as const, status: "completed" as const,
+        producer: "cloud-runbook" as const, producerPrincipalId: tenant, registrationId: tenant, counts: {} },
       user: { tenantId: tenant, id: tenant, email: "example@example.org", name: "Example" },
       resource: { type: "backup" as const, id: tenant, name: "private input" },
       context: { ipAddress: "private input", userAgent: "private input" },
     }
     const submit = (value: typeof entry) => worker.dispatch(viewer, { request: { action: "audit", entry: value } })
+    for (const action of ["Windows service activity", "Change service access"]) await expect(submit({ ...entry, action })).rejects.toMatchObject({ code: "invalid" })
+    await expect(submit({ ...entry, user: { ...entry.user, name: "Backup Reader service principal" } })).rejects.toMatchObject({ code: "invalid" })
+    await expect(submit({ ...entry, timestamp: "2099-01-01T00:00:00.000Z" })).rejects.toMatchObject({ code: "invalid" })
+    entry.timestamp = "2024-01-01T00:00:00.000Z"
     await submit(entry)
     await submit(entry)
     await expect(submit({ ...entry, user: { ...entry.user, tenantId: randomUUID() } })).rejects.toMatchObject({ code: "invalid" })
@@ -299,7 +307,10 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
     }
     const desktop = entries.filter(row => row.id === entry.id)
     expect(desktop).toHaveLength(1)
-    expect(desktop[0]).toMatchObject({ windowsSid: viewer, user: { tenantId: tenant, email: entry.user.email } })
+    expect(desktop[0]).toMatchObject({ windowsSid: viewer, timestamp: entry.timestamp, desktopReceivedAt: expect.any(String), details: { source: "desktop" }, user: { tenantId: tenant, email: entry.user.email } })
+    expect(desktop[0].job.producer).toBe("desktop")
+    expect(desktop[0].job.producerPrincipalId).toBeUndefined()
+    expect(desktop[0].job.registrationId).toBeUndefined()
     expect(JSON.stringify(desktop)).not.toContain("private input")
     expect(entries.find(row => row.details?.serviceAction === "desktop.report")).toMatchObject({
       user: { id: viewer, tenantId: tenant }, details: { source: "windows-service", workloads: ["intune"] },
@@ -312,7 +323,7 @@ it("verifies large inventory and snapshot hashes, binds continuation chunks and 
   const container = "intune-backups-large", folder = "backup-large-2026-12-15-010000"
   const account = "examplestorage"
   const type = "DeviceConfigurations", index = "_index/" + type + "/000000.json"
-  const payload = JSON.stringify({ id: "one", value: "x".repeat(220000) })
+  const payload = JSON.stringify({ id: "one", members: Array.from({ length: 24000 }, () => ({ id: "one" })) })
   const sha = (text: string) => createHash("sha256").update(text).digest("hex")
   const rows = JSON.stringify([{ id: "one", file: "one.json", hash: "A".repeat(22), sha256: sha(payload) }])
   const meta = { TenantId: tenant, BackupFolder: folder, LargeIndexHashes: { [index]: sha(rows) },
@@ -376,9 +387,9 @@ it("resumes outstanding notifications across restarts without resetting delivery
   const data = new Map<string, string>()
   const store = { get: (key: string) => data.get(key) ?? null, set: (k: string, v: string) => data.set(k, v), delete: (k: string) => data.delete(k) }
   const initial = new AbortController()
-  const send = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }))
+  const send = vi.fn(async () => 503)
   try {
-    const alerts = serviceNotifications(store, tenant, "1.2.3", initial.signal)
+    const alerts = serviceNotifications(store, tenant, "1.2.3", initial.signal, send)
     alerts.save([{ kind: "webhook", url: "https://example.org/hook" }])
     alerts.backup("Completed", new Date().toISOString(), "backup-2026-12-15-010000")
     initial.abort()
@@ -386,9 +397,56 @@ it("resumes outstanding notifications across restarts without resetting delivery
     const key = "notifications.pending"
     expect(JSON.parse(data.get(key)!)[0].attempts).toBe(1)
     const resumed = new AbortController()
-    serviceNotifications(store, tenant, "1.2.3", resumed.signal)
+    serviceNotifications(store, tenant, "1.2.3", resumed.signal, send)
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2), { timeout: 3500 })
     resumed.abort()
     expect(JSON.parse(data.get(key)!)[0].attempts).toBe(2)
   } finally { send.mockRestore() }
+})
+
+it("blocks claims and schedule-only saves until an administrator repairs an unreadable policy", async () => {
+  const f = fixture(), worker = f.start()
+  const send = (request: ManagedAction, group = admin) => worker.dispatch(actor, { request, token }, undefined, [group])
+  const db = new DatabaseSync(join(f.root, "managed.sqlite"))
+  try {
+    await send({ action: "saveAccess", expected: 1, assignments: [base, { sid: operator, role: "backupOperator", workloads: WORKLOADS }] })
+    await send({ action: "save", expected: 0, policy })
+    db.exec("UPDATE policy_history SET policy='broken'")
+    const saved = (await send({ action: "read" })).status
+    expect(saved.policyUnreadable).toBe(true)
+    const repair = { action: "save" as const, expected: 1, policy: saved.policy! }
+    await expect(send(repair, operator)).rejects.toMatchObject({ code: "denied" })
+    await expect(send({ action: "run" }, operator)).rejects.toMatchObject({ code: "policyUnreadable" })
+    const policies = new SharedPolicies(db, { authorize: () => actor, enrolled: () => true, plan: () => "pro" })
+    for (const manual of [true, false]) expect(policies.claim(tenant, new Date(), manual)).toBeNull()
+    expect((await send(repair)).status.policyUnreadable).toBeFalsy()
+  } finally { db.close(); await worker.stop(); f.clean() }
+})
+
+it("groups desktop and failed activity separately from privileged successes", async () => {
+  const { ServiceAccess } = await import("../src/main/managed-backup/access")
+  const db = new DatabaseSync(":memory:")
+  try {
+    const access = new ServiceAccess(db, { administrator: admin, actor }, () => {})
+    access.record(admin, "recovery", "succeeded")
+    for (let i = 0; i < 2; i++) {
+      access.record(actor, "desktop.backup", "succeeded")
+      access.record(actor, "broker", "failed")
+    }
+    expect(access.page().entries.slice(0, 2).map(row => row.count)).toEqual([2, 2])
+    db.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001) INSERT INTO activity(time,actor,action,result,detail) SELECT 'old',i,'broker','failed','{}' FROM n")
+    access.record(viewer, "desktop.report", "succeeded")
+    expect(db.prepare("SELECT count(*) n FROM activity WHERE action='recovery'").get()?.n).toBe(1)
+    expect(db.prepare("SELECT count(*) n FROM activity").get()?.n).toBe(1002)
+  } finally { db.close() }
+})
+
+it("keeps other callers' list cursors when one reader fills its allowance", async () => {
+  const broker = historyBroker(tenant, "example", async () => new Response("<EnumerationResults><NextMarker>next</NextMarker></EnumerationResults>"), async () => "")
+  const list = (sid: string, marker?: string) => broker({ container: BACKUP_CONTAINER, operation: "list", marker }, effectiveRights(assignments, [viewer]), sid)
+  const first = await list(actor), own = await list(viewer)
+  if (!("marker" in first) || !("marker" in own)) throw new Error("Missing cursor")
+  for (let i = 0; i < 260; i++) await list(viewer)
+  await expect(list(viewer, own.marker)).rejects.toThrow()
+  await expect(list(actor, first.marker)).resolves.toHaveProperty("marker")
 })

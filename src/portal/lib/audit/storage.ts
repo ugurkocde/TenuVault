@@ -230,7 +230,8 @@ export class AuditStorageService {
       metadata: { createdAt: root.timestamp, lastModified: root.timestamp, entryCount: 1 } }
     await this.putImmutable(name, file,
       existing => Array.isArray(existing?.entries) && existing.entries.length === 1
-        && JSON.stringify(projectEntry(existing.entries[0])) === JSON.stringify(root),
+        && JSON.stringify(projectEntry(existing.entries[0])) === JSON.stringify(root.desktopReceivedAt && existing.entries[0]?.desktopReceivedAt
+          ? { ...root, desktopReceivedAt: existing.entries[0].desktopReceivedAt } : root),
       { 'x-ms-meta-audit_timestamp': root.timestamp, 'x-ms-meta-audit_entries': '1' })
   }
 

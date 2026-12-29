@@ -81,6 +81,7 @@ export class SharedPolicies {
   private latest(tenant: string) {
     const row = this.db.prepare("SELECT * FROM policy_history WHERE tenant=? ORDER BY revision DESC LIMIT 1").get(tenant)
     if (!row) return null
+    let unreadable = false
     let policy: SharedPolicy
     try {
       const stored: SharedPolicy = JSON.parse(String(row.policy))
@@ -93,6 +94,7 @@ export class SharedPolicies {
       }
       policy = this.validate(tenant, stored, false)
     } catch {
+      unreadable = true
       // Preserve the revision for repair. Never broaden a now-empty scope on a live schedule.
       policy = { schedule: { tenantId: tenant, enabled: false, frequency: "daily", time: "02:00", timeZone: "UTC" },
         scope: { excluded: [] }, secondaryId: null, retentionDays: 0 }
@@ -102,7 +104,7 @@ export class SharedPolicies {
       try { secondaryUnavailable = !this.authority.enrolled(tenant, policy.secondaryId) }
       catch { secondaryUnavailable = true }
     }
-    return { revision: Number(row.revision), since: Number(row.since), actor: String(row.actor), policy, secondaryUnavailable }
+    return { revision: Number(row.revision), since: Number(row.since), actor: String(row.actor), policy, secondaryUnavailable, unreadable }
   }
 
   save(id: string, expected: number, input: SharedPolicy) {
@@ -134,7 +136,7 @@ export class SharedPolicies {
     this.authority.authorize(tenant, "claim")
     const current = this.latest(tenant)
     const plan = this.authority.plan(tenant)
-    if (!plan || plan === "community" || !current) return null
+    if (!plan || plan === "community" || !current || current.unreadable) return null
     // A manual retry belongs to the revision that was authorized, even with a paused schedule.
     const retry = !manual && this.db.prepare(`SELECT slot FROM schedule_claims WHERE tenant=? AND slot LIKE 'manual-%'
       AND (revision=? OR pending_commit IS NOT NULL) AND next_try<=? AND (attempts<? OR pending_commit IS NOT NULL)

@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto"
-import { ACCESS_ERRORS, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
+import { decodeXml } from "~/lib/storage/list"
+import { manifestView, readable } from "./broker"
+import { can, WORKLOADS, ACCESS_ERRORS, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
 import { BACKUP_CONTAINER, MAX_BACKUP_ARCHIVE_BYTES, localStorageAccountName } from "../../shared/constants"
-import { LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
+import { logicalBackupName, LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
 import { currentRouteAccount, currentRouteTenant } from "../storage/blob-emulator"
 import { executionMetadata } from "../api/execution-metadata"
 import type { AccessGate } from "./gate"
@@ -115,6 +117,9 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
         reader = new HistoryReader(session(tenant))
         readers.set(tenant, reader)
       }
+      const rights = own && (await gate.status(tenant))?.rights
+      const filter = rights && container !== "audit-logs" && !can(rights, "history.read", WORKLOADS)
+      const relative = (name: string) => logicalBackupName(name).split("/").slice(1).join("/")
       const query = url.searchParams
       if (!parts.length && query.get("comp") === "list") {
         const marker = query.get("marker") ?? ""
@@ -122,7 +127,11 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
           const response = await own(request)
           if (response.status !== 404) {
             if (!response.ok) return response
-            const text = await response.text()
+            let text = await response.text()
+            if (filter) text = text.replace(/<(BlobPrefix|Blob)>([\s\S]*?)<\/\1>/g, (row, _tag, contents) => {
+              const name = decodeXml(/<Name>([^<]+)<\/Name>/.exec(contents)?.[1] ?? "")
+              return name && readable(rights, relative(name)) ? row : ""
+            })
             return new Response(text.replace(/<NextMarker\s*\/>|<NextMarker><\/NextMarker>/, "<NextMarker>service:</NextMarker>"),
               { headers: { "content-type": "application/xml" } })
           }
@@ -133,7 +142,15 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
       if (!parts.length) return own?.(request) ?? missing()
       if (parts.some(segment => /%2f|%5c/i.test(segment))) throw invalid()
       if (own) {
+        const path = relative(parts.map(decodeURIComponent).join("/"))
+        if (filter && !readable(rights, path)) throw invalid()
         const personal = await own(request)
+        if (filter && personal.ok && request.method === "GET" && ["metadata.json", "run-status.json"].includes(path)) {
+          // A personal file has no service signature. Preserve its original fingerprints
+          // so the normal local integrity checks still run.
+          const bytes = manifestView(await personal.json(), { ...rights, "raw.export": [...WORKLOADS] }, Buffer.alloc(0))
+          return new Response(new Uint8Array(bytes), { headers: { "content-type": "application/json" } })
+        }
         if (personal.status !== 404) return personal
         // A missing item in a personal backup must not be filled from a different
         // service run that happened to start in the same second.

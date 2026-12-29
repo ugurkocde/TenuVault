@@ -4,6 +4,9 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  intuneOnly?: boolean
+  governed?: boolean
+  historyView?: string
   requiresOriginal?: boolean
   sharedRead?: boolean
   storageCredential?: { origin: string; tenant: string; get: () => Promise<Response> }

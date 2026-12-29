@@ -116,9 +116,16 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     callbacks,
     async desktop(input: AuditLogEntry, windowsSid: string) {
       if (!validEntry(input) || input.user.tenantId !== tenant || Buffer.byteLength(JSON.stringify(input)) > 60000 ||
-        !/^[a-zA-Z0-9-]{1,128}$/.test(input.id) || new Date(input.timestamp).toISOString() !== input.timestamp ||
-        input.details?.source === "windows-service") throw new ServiceError("invalid")
-      const entry = projectEntry({ ...input, windowsSid })
+        !/^[a-zA-Z0-9-]{1,128}$/.test(input.id) || !Number.isFinite(Date.parse(input.timestamp)) ||
+        new Date(input.timestamp).toISOString() !== input.timestamp || Date.parse(input.timestamp) < Date.UTC(2000, 0) ||
+        Date.parse(input.timestamp) > Date.now() + 300000 || input.details?.source === "windows-service" ||
+        input.details?.serviceAction !== undefined || ["Change service access", "Windows service activity"].includes(input.action) ||
+        [input.user.name, input.user.id, input.user.email].some(value =>
+          /^(service|system|windows service|backup reader|backup reader service principal|cloud managed identity|tenuvault cloud backup|system@tenuvault.com|S-1-[0-9-]+)$/i.test(String(value).trim()))) throw new ServiceError("invalid")
+      const entry = projectEntry({ ...input, windowsSid, desktopReceivedAt: new Date().toISOString(),
+        details: { ...input.details, source: "desktop" },
+        job: input.job && { ...input.job, producer: "desktop", producerPrincipalId: undefined, deliveredByPrincipalId: undefined,
+          registrationId: undefined } })
       // Immutable PUT verifies duplicate event IDs. The desktop retains its encrypted
       // outbox entry until the service confirms delivery.
       const storage = new AuditStorageService({ storageAccountName: account, fetch, provisionContainer: local,

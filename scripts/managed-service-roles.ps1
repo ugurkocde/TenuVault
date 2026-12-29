@@ -1,0 +1,337 @@
+# Dot-sourced by managed-service-smoke.ps1 on a disposable Windows runner.
+function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
+    $info = [Diagnostics.ProcessStartInfo]::new("$bin\TenuVault.Service.exe", "client $id")
+    if ($FileCheck) {
+        $info.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $info.Arguments = "-NoProfile -NonInteractive -Command `"try { [void][IO.Directory]::GetFiles('$data\Backups'); exit 1 } catch [UnauthorizedAccessException] { exit 0 } catch { exit 2 }`""
+    }
+    $info.WorkingDirectory = $bin
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.LoadUserProfile = $true
+    $info.UserName = $User.Name
+    $info.Domain = $env:COMPUTERNAME
+    $info.Password = $User.Password
+    $info.RedirectStandardInput = $info.RedirectStandardOutput = $true
+    $child = [Diagnostics.Process]::Start($info)
+    if (!$FileCheck) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes((@{request=$Request} | ConvertTo-Json -Compress -Depth 12) + "`n")
+        $child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+    }
+    $child.StandardInput.Close()
+    return $child
+}
+function Receive-ProfileClient($Child, [int]$Expected=0) {
+    try {
+        $read = $Child.StandardOutput.ReadToEndAsync()
+        if (!$Child.WaitForExit(30000)) { $Child.Kill(); throw 'Profile client timed out' }
+        if ($Child.ExitCode -ne $Expected) { throw "Unexpected profile exit code $($Child.ExitCode)" }
+        if ($read.Result) { $read.Result | ConvertFrom-Json }
+    } finally { $Child.Dispose() }
+}
+function Assert-Refused($User, $Request, $Code='denied') {
+    $reply = Receive-ProfileClient (Start-ProfileClient $User $Request)
+    if ($reply.code -ne $Code -or $reply.file -or $reply.page -or $reply.access -or $reply.activity) {
+        throw "Expected $Code for $($Request.action), got $($reply.code)"
+    }
+}
+
+function Test-SharedHistory {
+    $key = (Receive-ProfileClient (Start-ProfileClient $admin @{action='recovery'})).file
+    if (!$key -or $key -cne $export.file) { throw 'Administrator could not retrieve the original service key' }
+    $custody = Receive-ProfileClient (Start-ProfileClient $custodian @{action='recovery'})
+    if ($custody.file -cne $key -or $custody.status.rights.'raw.export' -or $custody.status.rights.'access.manage') {
+        throw 'Explicit key export was not isolated from raw export and administration'
+    }
+    $digest = $key | & $FixtureRuntime "$PSScriptRoot\seed.mjs" "$data\Backups" $id
+    if ($LASTEXITCODE -or $digest -notmatch '^[a-f0-9]{64}$') { throw 'Failed to seed encrypted history' }
+    Receive-ProfileClient (Start-ProfileClient $viewer $read -FileCheck)
+    $folder = 'backup-2026-12-16-010000'
+    $item = @{action='broker';query=@{operation='get';container='intune-backups';name="$folder/DeviceConfigurations/one.json"}}
+    foreach ($user in @($viewer,$restore,$raw)) {
+        $reply = Receive-ProfileClient (Start-ProfileClient $user $item)
+        $page = $reply.page
+        if (!$page.data) { throw "History read failed: $($reply.code)" }
+        $bytes = [Convert]::FromBase64String($page.data)
+        $body = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','') } finally { $sha.Dispose() }
+        if ($actual -ne $page.digest) { throw 'Page digest does not match the data' }
+        if ($body.displayName -ne 'Contoso Wi-Fi') { throw 'Wrong shared item' }
+        if ($user.Sid -eq $viewer.Sid) {
+            if ($body.installCommandLine -ne '[redacted by Windows service]' -or $body.encodedSettingXml -ne '[redacted by Windows service]' -or
+                $body.settings[0].appConfigKeyValue -ne '[redacted by Windows service]') { throw 'Opaque setting exposed' }
+            if (!$page.redacted -or $actual -eq $digest -or $body.password -ne '[redacted by Windows service]') { throw 'Viewer received a secret' }
+        } elseif ($page.redacted -or $actual -ne $digest) { throw 'Expected original bytes for authorized reader' }
+        if ([bool]$reply.status.rights.'raw.export' -ne ($user.Sid -eq $raw.Sid) -or
+            [bool]$reply.status.rights.restore -ne ($user.Sid -eq $restore.Sid)) { throw 'Raw and restore grants were combined' }
+    }
+    foreach ($user in @($operator,$admin,$auditor,$custodian)) { Assert-Refused $user $item }
+    $item.query.name = "$folder/metadata.json"
+    foreach ($user in @($viewer,$restore)) {
+        $page = (Receive-ProfileClient (Start-ProfileClient $user $item)).page
+        $text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($page.data))
+        if ($text.Contains('ConditionalAccessPolicies') -or !$text.Contains('DeviceConfigurations/one')) { throw 'Incorrect single-workload inventory' }
+        if (($user.Sid -eq $viewer.Sid) -eq $text.Contains($digest)) { throw 'Incorrect manifest fingerprint visibility' }
+    }
+    $item.query.name = "$folder/ConditionalAccessPolicies/other.json"
+    foreach ($user in @($viewer,$raw,$restore)) { Assert-Refused $user $item }
+    foreach ($user in @($viewer,$operator,$restore,$auditor,$raw)) {
+        foreach ($action in @('recovery','saved','access')) { Assert-Refused $user @{action=$action} }
+    }
+}
+
+function Test-SharedSettings {
+    $notification = @{action='notifications';channels=@(@{kind='webhook';url='https://contoso.example/private-contoso-hook'
+        headerName='X-Auth';headerValue='contoso-private-header'})}
+    $saved = Receive-ProfileClient (Start-ProfileClient $admin $notification)
+    if ($saved.status.channels[0].host -ne 'contoso.example' -or !$saved.status.channels[0].hasSecret) { throw 'Channel save failed' }
+    Assert-Refused $operator $notification
+    Assert-Refused $admin @{action='notifications';channels=@(@{kind='webhook';url='https://169.254.169.254/hook'})} 'channel'
+    $entry = @{id=[Guid]::NewGuid().ToString();timestamp='2025-01-02T03:04:05.000Z';eventType='RESTORE_COMPLETED'
+        result='SUCCESS';severity='INFO';action='Windows service activity';windowsSid=$admin.Sid
+        user=@{id=$id;tenantId=$id;name='Example';email='test@example.org'}
+        resource=@{type='backup';id=$id;name='Example'};context=@{ipAddress='unknown';userAgent='desktop'}}
+    Assert-Refused $viewer @{action='audit';entry=$entry} 'invalid'
+    $entry.action='Restore backup as policy copies'
+    $receipt = Receive-ProfileClient (Start-ProfileClient $viewer @{action='audit';entry=$entry})
+    if (!$receipt.status) { throw 'Offline desktop audit delivery failed' }
+    $query = @{operation='get';container='audit-logs';name="2025/01/02/audit-log-20250102-event-$($entry.id).json"}
+    $auditPage = (Receive-ProfileClient (Start-ProfileClient $auditor @{action='broker';query=$query})).page
+    $stored = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($auditPage.data)) | ConvertFrom-Json).entries[0]
+    if ($stored.windowsSid -ne $viewer.Sid -or !$stored.desktopReceivedAt -or $stored.details.source -ne 'desktop') { throw 'Desktop submission lost its service stamp' }
+    Assert-Refused $viewer @{action='activity'}
+    $restricted = Receive-ProfileClient (Start-ProfileClient $viewer $read)
+    if ($restricted.status.channels) { throw 'Viewer could see service channels' }
+    $activity = Receive-ProfileClient (Start-ProfileClient $auditor @{action='activity'})
+    if (!($activity.activity.entries | Where-Object { $_.action -eq 'notifications' -and $_.result -eq 'succeeded' -and $_.actor -eq $admin.Sid })) {
+        throw 'Missing notification activity'
+    }
+    $markers = 'private-contoso-hook|contoso-private-header'
+    if ((@($saved,$restricted,$activity) | ConvertTo-Json -Compress -Depth 20) -match $markers -or
+        (Get-ChildItem "$data\Logs" -File -Recurse | Select-String -Pattern $markers -Quiet)) { throw 'Channel secret exposed' }
+    $cleared = Receive-ProfileClient (Start-ProfileClient $admin @{action='notifications';channels=@()})
+    if (!$cleared.status -or $cleared.status.channels.Count) { throw 'Channel clear failed' }
+
+    foreach ($user in @($admin,$viewer,$restore,$auditor)) { Assert-Refused $user @{action='run'} }
+    # The disposable reader is intentionally unverified. Only a permitted run reaches this prerequisite.
+    $run = Receive-ProfileClient (Start-ProfileClient $operator @{action='run'})
+    if ($run.error -notlike 'Verify the service certificate*') { throw 'Backup Operator did not reach reader verification' }
+    $status = (Receive-ProfileClient (Start-ProfileClient $operator $read)).status
+    $change = @{action='save';expected=$status.revision;policy=$status.policy}
+    $change.policy.retentionDays = 42
+    Assert-Refused $operator $change
+    $change.policy | Add-Member -NotePropertyName selection -NotePropertyValue @{services=@('intune','conditionalAccess')} -Force
+    $both = Receive-ProfileClient (Start-ProfileClient $admin $change)
+    if ($both.status.workloads.Count -ne 2 -or $both.status.retentionDays -ne 42) { throw 'Administrator policy edit failed' }
+    $change.expected = $both.status.revision
+    $change.policy.schedule.time = '04:00'
+    Assert-Refused $operator $change
+    Assert-Refused $operator @{action='run'}
+}
+
+function Test-ExpiredAccess {
+    [Console]::WriteLine('REQUEST_SHORT_GRANT')
+    $grant = [Console]::In.ReadLineAsync()
+    if (!$grant.Wait(15000)) { throw 'Timed out waiting for short license fixture' }
+    $token = $grant.Result
+    if (!$token) { throw 'Short license fixture missing' }
+    $granted = Invoke-WorkerCheck (@{token=$token;request=$read} | ConvertTo-Json -Compress)
+    if (!$granted.status.expires -or [DateTimeOffset]::Parse($granted.status.expires) -gt [DateTimeOffset]::UtcNow.AddSeconds(12)) {
+        throw 'Short license fixture was not accepted'
+    }
+    for ($i=0; $i -lt 24; $i++) {
+        Start-Sleep -Milliseconds 500
+        $after = Invoke-WorkerCheck '{"request":{"action":"read"}}'
+        if (!$after.status.expires) { break }
+    }
+    if ($after.status.mode -ne 'roles' -or $after.status.expires) { throw 'Expected expired roles service' }
+    $history = Receive-ProfileClient (Start-ProfileClient $viewer @{action='broker';query=@{
+        operation='get';container='intune-backups';name='backup-2026-12-16-010000/DeviceConfigurations/one.json'}})
+    if (!$history.page.redacted -or !$history.page.data) { throw 'Expired license changed Viewer history access' }
+    Assert-Refused $viewer @{action='recovery'}
+    Assert-Refused $admin @{action='recovery'} 'entitlement'
+    $audit = Receive-ProfileClient (Start-ProfileClient $auditor @{action='activity'})
+    if (!$audit.activity.entries) { throw 'Expiry blocked activity' }
+    $snapshot = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
+    $extra = @{sid=$viewer.Sid;role='auditor';workloads=@('intune')}
+    Assert-Refused $admin @{action='saveAccess';expected=$snapshot.revision;assignments=@($snapshot.assignments)+@($extra)} 'entitlement'
+    $remove = @{action='saveAccess';expected=$snapshot.revision;assignments=@($access.assignments)}
+    $removed = Invoke-WorkerCheck (@{request=$remove} | ConvertTo-Json -Compress -Depth 12)
+    if ($removed.access.revision -ne ($snapshot.revision + 1)) { throw 'Assignment removal failed' }
+    Receive-ProfileClient (Start-ProfileClient $viewer $read) 4
+}
+
+function Test-RoleProfiles {
+    $usersCreated = @()
+    $groupsCreated = @()
+    $installer = "$bin\Install-TenuVaultService.ps1"
+    $helper = "$bin\TenuVault.Service.exe"
+    try {
+        foreach ($role in @('viewer','operator','outside','admin','restore','auditor','raw','custodian')) {
+            $suffix = [Guid]::NewGuid().ToString('N').Substring(0,12)
+            $username = "tvU$suffix"
+            $password = ConvertTo-SecureString ('T!8a' + [Guid]::NewGuid().ToString('N')) -AsPlainText -Force
+            $user = New-LocalUser -Name $username -Password $password
+            $usersCreated += @{Name=$username;Password=$password;Sid=$user.SID.Value}
+            $group = New-LocalGroup -Name "tvG$suffix"
+            $groupsCreated += $group
+            Add-LocalGroupMember -Group $group -Member $user
+            if (!(Get-LocalGroupMember -SID 'S-1-5-32-545' | Where-Object { $_.SID.Value -eq $user.SID.Value })) {
+                Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
+            }
+        }
+        $viewer,$operator,$outside,$admin,$restore,$auditor,$raw,$custodian = $usersCreated
+        $viewerGroup,$operatorGroup,$outsideGroup,$adminGroup,$restoreGroup,$auditorGroup,$rawGroup,$custodianGroup = $groupsCreated
+        $resolved = & $helper resolve "$env:COMPUTERNAME\$($viewerGroup.Name)" | ConvertFrom-Json
+        if ($resolved.sid -ne $viewerGroup.SID.Value -or $resolved.kind -ne 'group') { throw 'Incorrect group lookup' }
+        if ((& $helper mode $id) -ne 'operators') { throw 'Expected initial operators registration' }
+        # Exercise the actual rollback after the worker changed the schema and the live ACL.
+        & {
+            $errors = $null
+            $ast = [Management.Automation.Language.Parser]::ParseFile($installer,[ref]$null,[ref]$errors)
+            foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+                . ([scriptblock]::Create($definition.Extent.Text))
+            }
+            $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+            $root = $data
+            $before = [IO.File]::ReadAllText("$root\deployment.json")
+            $acl = (Get-Acl "$root\Backups").Sddl
+            function Start-CheckedService {
+                Start-Service -Name $name
+                if ((& $helper mode $id) -eq 'roles') { throw 'Injected health failure' }
+            }
+            $failed = $false
+            try { Set-RoleAccess 'S-1-5-32-544' } catch {
+                if ($_.Exception.Message -ne 'Injected health failure') { throw }
+                $failed = $true
+            }
+            $restored = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+            if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $existing.PathName -or
+                $restored.revision -ne 1 -or $restored.policy.schedule.time -ne '01:00' -or
+                !$failed -or $restored.schemaVersion -ne 2 -or $restored.mode -ne 'operators' -or
+                (Get-Acl "$root\Backups").Sddl -ne $acl -or [IO.File]::ReadAllText("$root\deployment.json") -cne $before) {
+                throw 'Roles switch rollback failed'
+            }
+        }
+        & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm:$false
+        if ((& $helper mode $id) -ne 'roles') { throw 'Missing roles registration' }
+        $session = @('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id
+        if ($LASTEXITCODE -or $session.Count -ne 2) { throw 'Session did not handle consecutive requests' }
+        foreach ($reply in $session) {
+            if (($reply | ConvertFrom-Json).status.mode -ne 'roles') { throw 'Session lost its access mode' }
+        }
+        $access = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
+        $entries = @($access.assignments) + @(
+            @{sid=$viewerGroup.SID.Value;role='viewer';workloads=@('intune')},
+            @{sid=$operatorGroup.SID.Value;role='backupOperator';workloads=@('intune')},
+            @{sid=$restoreGroup.SID.Value;role='restoreOperator';workloads=@('intune')},
+            @{sid=$auditorGroup.SID.Value;role='auditor';workloads=@('intune')},
+            @{sid=$rawGroup.SID.Value;role='viewer';workloads=@('intune');sensitive=@('raw.export')},
+            @{sid=$custodianGroup.SID.Value;role='auditor';workloads=@('intune');sensitive=@('recovery.key')},
+            @{sid=$adminGroup.SID.Value;role='administrator';workloads=@('intune','entra')}
+        )
+        $edit = @{action='saveAccess';expected=$access.revision;assignments=$entries}
+        $saved = Invoke-WorkerCheck (@{request=$edit} | ConvertTo-Json -Compress -Depth 12)
+        if ($saved.status.schemaVersion -ne 3 -or $saved.access.revision -ne 2) { throw 'Role assignments failed' }
+        $read = @{action='read'}
+        $result = Receive-ProfileClient (Start-ProfileClient $viewer $read)
+        if ($result.status.caller -ne $viewer.Sid -or $result.status.policy -or !$result.status.rights.'history.read') { throw 'Viewer identity or scope failed' }
+        Receive-ProfileClient (Start-ProfileClient $outside $read) 4
+        Test-SharedHistory
+        $status = (Receive-ProfileClient (Start-ProfileClient $operator $read)).status
+        $policy = @{action='save';expected=$status.revision;policy=$status.policy}
+        $policy.policy.schedule.time = '02:00'
+        $changed = Receive-ProfileClient (Start-ProfileClient $operator $policy)
+        if ($changed.status.policy.schedule.time -ne '02:00') { throw 'Operator schedule edit failed' }
+        $status = $changed.status
+        $policy.expected = $status.revision
+        $policy.policy.schedule.time = '03:00'
+        $first = Start-ProfileClient $operator $policy
+        $second = Start-ProfileClient $admin $policy
+        $responses = @((Receive-ProfileClient $first),(Receive-ProfileClient $second))
+        if (@($responses | Where-Object code -eq 'stalePolicy').Count -ne 1 -or
+            @($responses | Where-Object { $_.status.revision -eq ($status.revision + 1) }).Count -ne 1) { throw 'Concurrent policy edit was lost' }
+        $profiles = @($operator,$admin) | ForEach-Object {
+            (Get-CimInstance Win32_UserProfile -Filter "SID='$($_.Sid)'").LocalPath
+        }
+        if (@($profiles | Where-Object { $_ } | Sort-Object -Unique).Count -ne 2) { throw 'Expected independent Windows profiles' }
+        Test-SharedSettings
+        $edit.expected = 2
+        $first = Start-ProfileClient $admin $edit
+        $second = Start-ProfileClient $admin $edit
+        $responses = @((Receive-ProfileClient $first),(Receive-ProfileClient $second))
+        if (@($responses | Where-Object code -eq 'staleAccess').Count -ne 1 -or
+            @($responses | Where-Object { $_.access.revision -eq 3 }).Count -ne 1) { throw 'Concurrent access edit was lost' }
+        & $installer -TenantId $id -ResetAccess -AdministratorGroup $outsideGroup.Name -Confirm:$false
+        $reset = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($reset.access.revision -ne 4 -or $reset.access.assignments.Count -ne ($entries.Count + 1)) { throw 'Reset removed assignments' }
+        & $installer -TenantId $id -Update -Confirm:$false
+        $updated = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($updated.status.mode -ne 'roles' -or $updated.access.revision -ne 4) { throw 'Update changed access' }
+        Set-DesktopPackage "$PSScriptRoot\win-unpacked"
+        Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
+        try {
+            Invoke-UpdateTask $true
+            $failedUpdate = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+            if ($failedUpdate.status.mode -ne 'roles' -or $failedUpdate.access.revision -ne 4 -or
+                $failedUpdate.status.serviceVersion -ne $olderVersion -or $failedUpdate.status.lastUpdate.result -ne 'failed') {
+                throw 'Rollback changed role assignments or service mode'
+            }
+        } finally { Rename-Item "$install\icudtl.disabled" 'icudtl.dat' }
+        Invoke-UpdateTask $false
+        $automatic = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($automatic.status.serviceVersion -ne $version -or $automatic.status.mode -ne 'roles' -or
+            $automatic.access.revision -ne 4) { throw 'Automatic update changed access' }
+        & $FixtureRuntime scripts/managed-service-desktop.mjs "$install\TenuVault.exe" $id
+        if ($LASTEXITCODE) { throw 'Packaged desktop access check failed' }
+        # Only the disposable service database is modified. Repair through the public admin command.
+        $original = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+        Stop-Service -Name $name
+        try {
+            $breakPolicy = @'
+const db = new (require("node:sqlite").DatabaseSync)(process.argv[2])
+db.exec("UPDATE policy_history SET policy='broken' WHERE revision=(SELECT MAX(revision) FROM policy_history)")
+db.close()
+'@
+            $breakPolicy | & $FixtureRuntime --no-warnings - "$data\managed.sqlite"
+            if ($LASTEXITCODE) { throw 'Could not prepare unreadable policy' }
+        } finally { Start-Service -Name $name }
+        $broken = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+        if (!$broken.policyUnreadable) { throw 'Missing policy warning' }
+        Assert-Refused $operator @{action='run'} 'policyUnreadable'
+        Assert-Refused $operator @{action='save';expected=$broken.revision;policy=$broken.policy}
+        $repair = @{action='save';expected=$broken.revision;policy=$original.policy}
+        $repaired = Receive-ProfileClient (Start-ProfileClient $admin $repair)
+        if (!$repaired.status -or $repaired.status.policyUnreadable) { throw 'Administrator repair failed' }
+        Test-ExpiredAccess
+        $before = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
+        & $installer -TenantId $id -Remove -Confirm:$false
+        & $installer -TenantId $id -EnableRoles -AdministratorGroup $outsideGroup.Name -Confirm:$false
+        $installed = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($installed.access.revision -ne ($before.revision + 1) -or $installed.access.assignments.Count -ne ($before.assignments.Count + 1)) {
+            throw 'Reinstallation did not preserve assignments and add the named administrator'
+        }
+        $activity = Receive-ProfileClient (Start-ProfileClient $outside @{action='activity'})
+        if ($activity.activity.entries[0].action -ne 'resetAccess') { throw 'Reinstallation did not audit the access reset' }
+        Write-Output 'PASS Windows profiles, role isolation, encrypted history, activity, expiry, reset, upgrade and rollback'
+    } finally {
+        $cleanupFailed = $false
+        foreach ($entry in $usersCreated) {
+            try { Remove-LocalUser -SID $entry.Sid } catch { $cleanupFailed = $true }
+            $entry.Password.Dispose()
+            for ($attempt=0; $attempt -lt 20; $attempt++) {
+                $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$($entry.Sid)'" -ErrorAction Continue
+                if (!$profile -or !$profile.Loaded) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            if ($profile) {
+                try { Remove-CimInstance -InputObject $profile } catch { $cleanupFailed = $true }
+            }
+        }
+        foreach ($group in $groupsCreated) {
+            try { Remove-LocalGroup -SID $group.SID } catch { $cleanupFailed = $true }
+        }
+        if ($cleanupFailed) { throw 'Could not remove every disposable Windows profile, user or group' }
+    }
+}

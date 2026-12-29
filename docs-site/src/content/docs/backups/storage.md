@@ -170,7 +170,11 @@ To choose how long backups are kept:
 1. Open **Settings** and go to **Background backups**.
 2. In **Keep backups for**, choose **7 days**, **14 days**, **30 days**, **60 days**, **90 days**, **180 days**, **365 days** or **Forever**.
 
-The default is 30 days. The setting applies to every tenant on this computer. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
+The default is 30 days. This personal setting applies to the tenants in this profile. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
+
+<!-- nightly-roles -->
+
+With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), the shared retention period applies to the service account. If the desktop cannot verify it, cleanup waits. Only an Administrator can change shared retention. Direct storage access on another computer can still delete backups.
 
 ### Monthly and yearly copies
 

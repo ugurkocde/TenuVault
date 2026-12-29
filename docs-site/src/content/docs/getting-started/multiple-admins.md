@@ -1,15 +1,17 @@
 ---
 title: "Work with other admins in one tenant"
-description: Let several Microsoft tenant admins share one TenuVault setup for a tenant, with one app registration, one Azure storage account and the same backups, policies and restores for everyone.
+description: Share a Windows backup service, assign roles or connect separate computers to the same Azure backups.
 ---
 
 <!-- nightly-0.7 -->
 
-Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
+Use [one Windows service](#share-a-schedule-on-one-windows-computer) for a shared schedule and [individual roles](#give-each-admin-a-role). For separate computers with direct Azure access, start at [What the admins share](#what-the-admins-share). Everyone signs in with their own account.
 
 ## Share a schedule on one Windows computer
 
-Pro and Enterprise operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+Pro and Enterprise admins can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+
+The commands below use the original **operators** mode. Individual roles require a nightly build after 0.7.0. For different permissions, follow [Install with roles](#install-with-roles) instead.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -43,7 +45,7 @@ Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
 
 ```powershell
 .\Install-TenuVaultService.ps1 -TenantId $tenant `
-  -OperatorGroup $group -S3Bucket 'example-archive' `
+  -OperatorGroup $group -S3Bucket 'contoso-archive' `
   -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
 ```
 
@@ -53,7 +55,7 @@ Replace the example bucket, region, account ID and prefix. Optional parameters a
 
 ```powershell
 .\Install-TenuVaultService.ps1 -TenantId $tenant `
-  -OperatorGroup $group -AzureStorageAccount 'examplestorage'
+  -OperatorGroup $group -AzureStorageAccount 'contosostorage'
 ```
 
 Replace the example account with the same account used in each desktop profile to share live history. You can add the folder or S3 options above.
@@ -72,13 +74,13 @@ Replace the example account with the same account used in each desktop profile t
 
 ### 5. Verify the schedule and hand off
 
-Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. In operators mode, review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
-**Local history**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
+**Local history in operators mode**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
 
-**Retention**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
+**Retention in operators mode**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
 
 ### Keep a recovery index
 
@@ -96,11 +98,160 @@ The task installs only newer versions from the same verified publisher. It compa
 
 Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
 
-To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
+To retry immediately, run the task in Task Scheduler. With roles, use a version that supports roles. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
 
 Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Remove` for each tenant. Removal keeps encrypted state and backup data. Removing the last service deletes the update task. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy. A change of primary storage pauses the schedule. Save the service recovery key again before resuming local backups or secondary copies.
 
+## Give each admin a role
+
+<!-- nightly-roles -->
+
+On one Windows computer, use **roles** to give people different access to a tenant. The service reads shared backups for them. They can open **History** without direct access to storage. **Copy service history** is unavailable with roles.
+
+Shared retention applies to the service account. Cleanup waits if the desktop cannot verify the setting.
+
+The service shares the schedule, backup scope, retention, approved copy destination, service notifications, connection details, role assignments, activity and backup history. Each Windows profile keeps its own Microsoft sign-in, preferences, personal schedule, local backups and key, personal alerts, change watching and Local MCP setup. A settings export carries no assignments, channel secrets or recovery keys.
+
+### Choose a role and workload
+
+Every role can check status and list backup names, dates and results. The table shows what else each role includes.
+
+| Role | Additional access |
+| --- | --- |
+| Viewer | Read saved settings, compare backups and view reports. Secret values and unsupported fields are hidden. Comparisons skip hidden values. |
+| Backup Operator | Run backups and edit the shared schedule. Cannot change scope or retention. |
+| Restore Operator | Read saved settings, compare and view reports. Restore, revert and make supported tenant changes. **Can see real secret values** because restores need them. |
+| Auditor | Read activity, the audit trail and compliance evidence. |
+| Administrator | Edit the shared schedule, scope, retention, notifications, copies, certificate and connection. Manage access, read the same audit information as an Auditor and export the service recovery key. |
+
+An Administrator needs another assignment to run backups, read saved settings or restore. Administrators can grant themselves access. Check **Activity** for those changes.
+
+Choose **Intune**, **Entra ID** (including Conditional Access), or both. Permissions from all matching user and group assignments add up. If you are a Viewer for Intune and a Restore Operator for Entra ID, you can restore only Entra ID. Reading items, running backups, editing schedules, restoring and exporting raw data depend on workload. A run or schedule change needs every workload in the policy. Actions that cannot be tied to one workload need both. Access management, configuration, audit access and the service key apply to the tenant as a whole.
+
+With one workload, open **History**, choose a shared backup and select an item from that workload. Compare, drift scans, reports, documentation and Local MCP searches use the same permission boundary. Folders outside your access are omitted from comparisons. A different personal Azure account needs both workloads for a whole-backup view because the service cannot filter it.
+
+An Intune Restore Operator can apply supported Intune change sets without a Backup Operator assignment. The desktop must first save and check a safety backup using the signed-in connection. If that connection cannot write to backup storage, the change stops. Choose writable storage and try again. A safety backup grants no separate **Run now** permission.
+
+**Run now** and scheduled runs use the same policy. If the service cannot read that policy, both stop. An Administrator must check the scope, schedule, retention and copy destination and save the policy again.
+
+Review the two **Sensitive permissions** separately.
+
+* **Export recovery key** lets someone save the service key and unlock matching encrypted copies elsewhere. Administrator always includes this permission. You can add it to another role.
+* **Export raw files and unredacted values** allows exports of original files and archives for the selected workloads. Someone who can read the items can also see unmasked values. No role includes raw export by default. Give the person read access too if they need to open the items.
+
+### Limit access outside TenuVault
+
+:::caution[Anyone with independent storage access can bypass these limits]
+A Blob data role with read access, an account key or a shared access signature (SAS) can expose Azure backups directly, including secrets. Azure encrypts them at rest. TenuVault adds no encryption to new Azure backups. File permissions can let someone copy local backups and secondary copies. The matching key can unlock encrypted files.
+:::
+
+Windows administrators, SYSTEM and anyone who can replace the app or service control the computer. Microsoft admin roles still work in the portal and through Microsoft Graph. Roles here apply only to this tenant on this computer. They cannot control a separate installation elsewhere.
+
+Start with these rights for the person. Give storage access to the service identities as described [above](#3-grant-storage-access). Keep Windows administration separate.
+
+| Role | Microsoft access for the person | Azure Blob role | Service or copy folder rights | Service recovery key |
+| --- | --- | --- | --- | --- |
+| Viewer | Sign-in only for saved history. Add read access only for live checks. | None | None | None |
+| Backup Operator | Sign-in only for service runs. The service uses its Backup Reader. | None | None | None |
+| Restore Operator | Only the [write permissions](/getting-started/requirements/#admins-who-use-tenuvault) for the items to restore | None | None | None |
+| Auditor | Sign-in only for saved activity | None | None | None |
+| Administrator | Sign-in for service settings. Delegate registration and consent to the setup admin. | None for service management | None | Can export. Keep the saved copy in a protected vault. |
+
+### Install with roles
+
+Complete [the prerequisites](#1-check-prerequisites). Create a dedicated local or domain group for service Administrators. Add the first admin and have them sign out of Windows and back in. In elevated Windows PowerShell, open the installation's `resources\managed` folder. For a new local service run the following command.
+
+```powershell
+$tenant = Read-Host 'Tenant ID'
+$group = Read-Host 'Windows administrator group'
+.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group -Confirm
+```
+
+For Azure or secondary copies, add the [storage options](#2-install-the-tenant-service) to this command. Omit `-OperatorGroup`. Complete steps 3 to 5 as the first Administrator. Use **Configuration** for storage and the certificate, then **Schedule** for run times. In **Notifications**, enter every webhook or Teams workflow you want to keep. **Replace all channels** replaces the entire list. The service shows the host and whether a secret is set. Keep the full addresses and header values in a vault.
+
+If you reinstall with `-EnableRoles` over saved role assignments, the installer adds your named Administrator group, retains the other assignments and records an access reset. Check **Access** and **Activity** after installation.
+
+Shared webhooks and Teams workflows need direct outbound HTTPS. For every attempt, the service checks all resolved addresses and connects to a checked public address. It refuses private, loopback, link-local, metadata and reserved addresses, and follows no redirects. A proxy that resolves names on your behalf is unsupported. Personal alerts retain their usual network settings.
+
+### Switch an existing service to roles
+
+1. Update the all-users app and service to a version with roles. A normal update keeps the existing mode. Wait for any run or copy to finish. Check the last successful backup, schedule and storage. Confirm you have the recovery key.
+2. Record the old operator group and its members. Prepare a separate Administrator group as above. Make sure a member can sign in. In elevated Windows PowerShell, open `resources\managed` and check for `operators`.
+
+```powershell
+$tenant = Read-Host 'Tenant ID'
+$group = Read-Host 'New Windows administrator group'
+.\TenuVault.Service.exe mode $tenant
+```
+
+<!-- shared-shot operators: The notice for a service that still uses one operator group -->
+
+3. Choose how to handle the previous group. By default it loses service access unless its members also belong to the new group. To keep full access during handover, append `-KeepOperatorAccess` to the install command below. This gives the old group **all five roles, both workloads and both sensitive permissions**. Either choice removes the old group's direct read grant on the local Backups folder.
+4. Review the change and confirm. Use no storage options during the switch. The service restarts. If startup fails, the installer restores the previous registration, file permissions, deployment settings and database.
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group -Confirm
+.\TenuVault.Service.exe mode $tenant
+```
+
+5. Check for `roles`. As a new Administrator, open **Settings > Storage and recovery > Shared administration**. Connect and check **Status**, **Access**, the schedule and **Activity**. Verify that a former operator has only the intended access.
+6. If you kept access, assign each person or team their new role first. Check that you retain a separate Administrator assignment. Remove every old group assignment, including its sensitive permissions. Have each person reload and verify their rights. A retained group grant adds to individual grants.
+
+<!-- shared-shot administrator: Administrator reviewing Windows groups, roles and workloads in Access -->
+
+### Hand over to another admin
+
+1. In **Access**, select **Add assignment**. Enter a local name such as `CONTOSO-PC\Backup Team`, a domain name such as `CONTOSO\Backup Team`, or an Entra object ID or SID. Choose **Check account** and verify the security identifier (SID). Prefer a dedicated Windows group. Broad groups such as Everyone and Domain Users are refused.
+2. Windows supplies group membership at sign-in. After changing membership, sign out of Windows and back in. An Entra user or group matches only if Windows includes its enabled SID in the sign-in token. The service never looks up membership in Microsoft Graph. Check when the SID was last seen. If it never appears, use a local or domain group.
+3. Choose the role and workloads. Leave sensitive permissions off unless needed. Select **Review**, check the changes and select **Confirm**.
+4. Have the other admin choose **Join this computer’s shared setup**, enter the tenant ID and sign in personally. Under **Status**, check the Windows account and permissions. Verify one expected action, such as opening a saved setting as a Viewer. Check that unrelated controls are absent.
+
+<!-- shared-shot add: Checking an account and choosing a role, workloads and sensitive permissions -->
+
+<!-- shared-shot viewer: Viewer checking restricted access under Status -->
+
+<!-- shared-shot schedule: Backup Operator editing the shared schedule -->
+
+### Remove an admin
+
+Remove their direct assignments in **Access** and remove them from every group that still grants access. End old Windows sessions so group changes take effect. For an urgent removal, revoke the group assignment too and reassign the remaining members. The service checks assignments on the next request. The desktop can cache rights for up to 10 seconds. Restores, exports and access edits always ask again. **Disconnect** leaves roles in force.
+
+Check **Activity** for the removal and verify access from a fresh sign-in. Revoke Microsoft roles, app sign-in, Azure roles, SAS, storage keys, file shares and access on other computers separately. Rotate shared credentials where needed. Retrieve or securely dispose of exported keys and raw files. Removing a role cannot recall a copy or stop an old key from opening matching files.
+
+<!-- shared-shot activity: Activity showing who changed access and which permissions changed -->
+
+### Recover Administrator access
+
+If no Administrator can connect, a Windows administrator can add a trusted group. In elevated Windows PowerShell in `resources\managed`, run the following command.
+
+```powershell
+$tenant = Read-Host 'Tenant ID'
+$group = Read-Host 'Windows recovery group'
+.\Install-TenuVaultService.ps1 -TenantId $tenant -ResetAccess -AdministratorGroup $group -Confirm
+```
+
+The service keeps existing assignments and records the reset. Sign in as a group member, verify **Access** and **Activity**, restore the regular Administrator assignment and remove any temporary access from a regular Administrator account.
+
+### If the license expires
+
+Roles stay in force. You can still check status, read existing history and activity within your permissions, and remove access. Renew Pro or Enterprise to add rights, change the policy or run shared backups. Check the service expiry after reconnecting a licensed desktop.
+
+### Troubleshoot by message
+
+| Message | What to check |
+| --- | --- |
+| Access denied by the Windows service. | Check your SID, enabled groups, role and workloads. Sign back in after group changes. |
+| Choose a valid Windows or Entra principal. | Check the domain and account name or object ID. Avoid broad groups and duplicate assignments. |
+| Keep an Administrator assignment for your own Windows account or group. | Add and verify another Administrator grant for yourself before removing the old one. |
+| Access changed. Reload before saving. | Reload **Access**, review your colleague's changes and reapply yours. |
+| Policy changed. Reload before saving. | Select **Reload shared settings** and check scope and timing again. |
+| Cannot verify Windows service access. Check the service and try again. | Check that the tenant service is running and the desktop and service versions are compatible. Retry the connection. |
+| The service cannot read the saved policy. Ask an Administrator to save it again. | Have an Administrator review the scope, schedule and retention before saving again. |
+| The service could not verify this backup file. | Check the original backup and its integrity before using it. Hidden values cannot be restored. |
+
 ## What the admins share
+
+The rest of this page covers separate computers that access Azure directly. Keep restricted service users out of the groups that grant these storage permissions.
 
 | | How |
 | --- | --- |
@@ -138,6 +289,8 @@ Treat write access to backup containers as privileged. An admin may restore conf
 * Keep soft delete on for blobs and containers, which the storage setup script turns on. See [Backups in Azure](/security/encryption/#backups-in-azure).
 
 ## What stays on each computer
+
+These settings apply when desktops access storage directly.
 
 | | What it means |
 | --- | --- |

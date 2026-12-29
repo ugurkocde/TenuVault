@@ -49,7 +49,7 @@ const enums: Record<string, readonly string[]> = {
 }
 const stableDetails = [ 'operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
 const fixedActions = new Set([
-  'Windows service activity', 'Accept audit gap', 'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused', 'Write failed',
+  'Desktop operation', 'Change desktop access', 'Windows service activity', 'Accept audit gap', 'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused', 'Write failed',
   'Export tenant documentation', 'Export period evidence', 'Export scheduled documentation',
   'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
   'Activate license', 'Replace license', 'Remove license', 'Change license sharing', 'Change retention',
@@ -167,6 +167,8 @@ export function projectDetails(input?: AuditDetails): AuditDetails | undefined {
 export function projectEntry(entry: AuditLogEntry): AuditLogEntry {
   const action = fixedActions.has(entry.action) ? entry.action : getEventTypeDisplay(entry.eventType)
   return {
+    desktopReceivedAt: entry.windowsSid && typeof entry.desktopReceivedAt === "string" && Number.isFinite(Date.parse(entry.desktopReceivedAt))
+      ? new Date(entry.desktopReceivedAt).toISOString() : undefined,
     windowsSid: typeof entry.windowsSid === "string" && /^S-1-[0-9-]{3,180}$/.test(entry.windowsSid) ? entry.windowsSid : undefined,
     id: /^[a-zA-Z0-9-]{1,128}$/.test(entry.id) ? entry.id : auditId(entry.id) ?? "unknown", timestamp: entry.timestamp, eventType: entry.eventType, severity: entry.severity, result: entry.result,
     user: {

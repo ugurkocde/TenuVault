@@ -14,6 +14,10 @@ faq:
     answer: "Yes, with the Enterprise plan. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters in the target tenant and then assign the copies."
 ---
 
+<!-- nightly-roles -->
+
+With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), assign Restore Operator for each affected workload. The operator sees real values, including secrets. A Viewer’s hidden values cannot be restored. An Administrator needs a separate Restore Operator assignment. Microsoft permissions and restore checks still apply.
+
 Restore supported configuration from a saved tenant backup. The available actions depend on the service, type, backup contents and the signed-in admin’s access.
 
 | Service | Restore availability |

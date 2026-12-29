@@ -223,6 +223,7 @@ export interface AuditJob {
 
 export interface AuditLogEntry {
   windowsSid?: string
+  desktopReceivedAt?: string
   id: string
   timestamp: string
   eventType: AuditEventType

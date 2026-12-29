@@ -7,7 +7,7 @@ import { can, DESKTOP_ACTIONS, SERVICE_ACTIONS, WORKLOADS, workloadsForSelection
 import { managedAudit } from "./audit"
 import { allowsAuditLog } from "../../shared/plans"
 import { DEFAULT_SELECTION } from "../../shared/services/modules"
-import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
@@ -168,7 +168,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const task = audit.activity(event).finally(() => publishing.delete(task))
     publishing.add(task)
   }) : undefined
-  const broker = historyBroker(tenant, account, serviceFetch, async () => account === local ? "" : serviceReader(tenant).storage())
+  const broker = historyBroker(tenant, account, serviceFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
+    createHmac("sha256", master).update("history projection v1:" + tenant).digest())
   const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
   let controller = new AbortController()
   let delivery: Promise<void> | undefined
@@ -247,7 +248,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     if (!SERVICE_ACTIONS.includes(action)) throw new ServiceError("denied")
     let rights = roles?.identify(sids)
     const operator = access(actor)
-    const policy = operator.read(tenant)?.policy
+    const savedPolicy = operator.read(tenant)
+    const policy = savedPolicy?.policy
     const workloads = workloadsForSelection(policy?.selection)
     const requireRight = (permission: Permission, scopes?: readonly Workload[]) => {
       if (!can(rights, permission, scopes)) throw new ServiceError("denied")
@@ -259,13 +261,15 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         case "activity": requireRight("audit.read"); break
         case "recovery": case "saved": requireRight("recovery.key"); break
         case "index": requireRight("config.edit"); break
-        case "run": requireRight("backup.run", workloads); break
+        case "run":
+          if (savedPolicy?.unreadable) throw new ServiceError("policyUnreadable")
+          requireRight("backup.run", workloads); break
         case "save": {
           if (!can(rights, "config.edit") && !can(rights, "schedule.edit", workloads)) throw new ServiceError("denied")
           const next = operator.validate(tenant, request.policy, true)
           if (request.expected !== (operator.read(tenant)?.revision ?? 0)) throw new ServiceError("stalePolicy")
           const connectionChanged = request.connection !== undefined && !isDeepStrictEqual(request.connection, JSON.parse(state.get("connection") ?? "null"))
-          if (!policy || connectionChanged || !isDeepStrictEqual({ ...policy, schedule: next.schedule }, next)) requireRight("config.edit")
+          if (savedPolicy?.unreadable || !policy || connectionChanged || !isDeepStrictEqual({ ...policy, schedule: next.schedule }, next)) requireRight("config.edit")
           if (!policy || !isDeepStrictEqual(policy.schedule, next.schedule)) {
             requireRight("schedule.edit", workloadsForSelection(next.selection))
             if (policy) requireRight("schedule.edit", workloads)
@@ -408,9 +412,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const savedKey = keySaved()
     mark?.("status")
     const status: ManagedStatus = {
-      account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
+      account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, policyUnreadable: current?.unreadable || undefined, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
-      mode, rights, caller: actor, workloads: workloadsForSelection(current?.policy.selection), retentionDays: current?.policy.retentionDays,
+      mode, rights, caller: actor, workloads: workloadsForSelection(current?.policy.selection), retentionDays: current?.unreadable ? undefined : current?.policy.retentionDays,
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: schema, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations

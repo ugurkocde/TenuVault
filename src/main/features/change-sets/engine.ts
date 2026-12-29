@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../api/execution-metadata"
 import { changedRoots, cisSettings } from "./cis-settings"
 import { randomUUID } from "node:crypto"
 import { bindRestoreConnection } from "../../restore/dispatch"
@@ -890,6 +891,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const backupChoice = stored ?? requested ?? "new"
     // A retry reuses the first attempt's capture; whether that attempt backed up decides the record.
     backupSkipped = record.preChange ? record.preChange.backupFolder === null : backupChoice === "none"
+    if (backupSkipped && executionMetadata.getStore()?.governed) throw new FeatureError("The Windows service requires a pre-change backup.", 403)
     const recovery = isRecovery(record)
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
     if (record.status === "stale") throw new FeatureError(STALE, 409)

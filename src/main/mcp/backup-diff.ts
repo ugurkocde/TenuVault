@@ -9,6 +9,7 @@ import type { Drift, DriftBackupRef } from "../../shared/intune/drift"
 import { matchAuditEvents, publicAuditNote } from "../../shared/reports/change-report"
 import { readAudit } from "../features/reports"
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
+import { redactionMarker } from "../../shared/redaction"
 import { containsRedaction, redactMcpPayload, REDACTED } from "./redactor"
 import { type BackupItem, type McpBackupReader } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
@@ -20,7 +21,7 @@ type FieldChange = { field: string; oldValue: unknown; newValue: unknown }
 export function liveFields(before: Item, after: Item, maxBytes = 16 * 1024) {
   const changes: FieldChange[] = []
   function visit(oldValue: Json | undefined, newValue: Json | undefined, field: string) {
-    if (oldValue === newValue || oldValue === REDACTED || newValue === REDACTED || changes.length > 50) return
+    if (oldValue === newValue || redactionMarker(oldValue) || redactionMarker(newValue) || changes.length > 50) return
     if (Array.isArray(oldValue) && Array.isArray(newValue)) {
       for (let i = 0; i < Math.max(oldValue.length, newValue.length); i++) {
         visit(oldValue[i], newValue[i], `${field}[${i}]`)

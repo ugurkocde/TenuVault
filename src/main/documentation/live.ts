@@ -13,6 +13,7 @@ import { collectIntune } from "./live-intune"
 import { liveReader } from "./live-reader"
 import { renderLiveDocument } from "./live-render"
 
+const liveFolders = (doc: LiveDocument) => [...new Set(doc.sections.map(section => section.workload === "intune" ? "DeviceConfigurations" : "ConditionalAccessPolicies"))]
 const workloads = z.array(z.enum(["intune", "entra"])).min(1).max(2).refine(values => new Set(values).size === values.length)
 const selection = z.array(z.number().int().nonnegative()).min(1).max(25_000)
 const expired = () => new DocumentationError("The configuration list expired or the connection changed. Load configurations again.")
@@ -21,7 +22,7 @@ export type VerifySavedFile = () => Promise<"ok" | "failed" | "unavailable">
 export type SavedFileHandler = (path: string, action: SavedFileAction, verify: VerifySavedFile) => Promise<SavedFileResult>
 
 interface Context {
-  access?: (tenant: string, evidence: boolean) => Promise<void>
+  access?: (tenant: string, evidence: boolean, folders?: string[]) => Promise<void>
   deps: FeatureDeps
   appStore: KeyValueStore
   encrypted: boolean
@@ -121,7 +122,7 @@ export class LiveDocumentation {
     const current = () => this.current === ticket && ticket.saved === saved && ticket.expires > this.io.deps.now().getTime()
     const verify: VerifySavedFile = async () => {
       if (!current()) return "unavailable"
-      await this.io.access?.(ticket.document.tenantId, false)
+      await this.io.access?.(ticket.document.tenantId, false, liveFolders(ticket.document))
       const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
       if (!binding) return "failed"
       if (binding.identity !== ticket.identity) return "unavailable"
@@ -151,7 +152,7 @@ export class LiveDocumentation {
     if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
     const verify = async () => {
       signal.throwIfAborted()
-      await this.io.access?.(tenantId, false)
+      await this.io.access?.(tenantId, false, liveFolders(document))
       const binding = await this.bind(tenantId, signal)
       signal.throwIfAborted()
       if (ticket !== this.current || ticket.expires <= deps.now().getTime() || binding.identity !== ticket.identity) throw expired()

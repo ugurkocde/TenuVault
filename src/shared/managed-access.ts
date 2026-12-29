@@ -136,6 +136,7 @@ export const ACCESS_ERRORS = {
   principal: "Choose a valid Windows or Entra principal.",
   lockout: "Keep an Administrator assignment for your own Windows account or group.",
   staleAccess: "Access changed. Reload before saving.",
+  policyUnreadable: "The service cannot read the saved policy. Ask an Administrator to save it again.",
   stalePolicy: "Policy changed. Reload before saving.",
   entitlement: "Activate Pro or Enterprise on this tenant first.",
   busy: "A backup is already running.",

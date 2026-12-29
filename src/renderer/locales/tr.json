@@ -3099,7 +3099,6 @@
       "applicationServicePrincipal": "Uygulama hizmet sorumlusu",
       "approvalRequestWithdrawn": "Onay isteği geri çekildi",
       "askItToCheckThis": "BT ekibinden bu cihazın güvenilen sertifikalarını ve şu adres için HTTPS incelemesini denetlemesini isteyin: {{1}}.",
-      "auditEventsAreRecordedBy": "Denetim olayları ana işlem tarafından kaydedilir.",
       "auditStorageIsUnavailable": "Denetim depolaması kullanılamıyor",
       "auditWriteFailed": "Denetim kaydı yazılamadı ({{1}})",
       "backupStarted": "Yedekleme başlatıldı",
@@ -3155,7 +3154,8 @@
       "azureAutomationAudit": "Azure Automation",
       "desktopQueue": "Masaüstü kuyruğu",
       "desktopQueueLabel": "Masaüstü kuyruğu: ",
-      "deviceQueue": "Cihaz kuyruğu"
+      "deviceQueue": "Cihaz kuyruğu",
+      "thisRouteIsReservedFor": "Bu yol ana işlem için ayrılmıştır."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "{{1}} için şifreli hizmet yedekleri ve denetim kayıtları bu profile kopyalansın mı?",
@@ -4728,7 +4728,9 @@
       "withdrawRefused": "Geri çekme reddedildi",
       "writeOutcomeUnknownCheckBefore": "Yazma işleminin sonucu bilinmiyor: {{message1}}. Yeniden denemeden önce şurayı denetleyin: {{2}}.",
       "yourAccountCannotReadBackups": "Hesabınız {{1}} depolama hesabındaki yedekleri okuyamıyor. Bir Azure yöneticisinden bu hesapta \"Storage Blob Data Contributor\" rolünü isteyin. Yeni rol atamalarının geçerli olması birkaç dakika sürebilir.",
-      "redactedValuesWereNotCompared": "Gizlenen değerler karşılaştırılmadı."
+      "redactedValuesWereNotCompared": "Gizlenen değerler karşılaştırılmadı.",
+      "desktopSubmissionReceivedUtc": "Masaüstü gönderimi alındı (UTC)",
+      "verifiedWindowsSid": "Doğrulanmış Windows SID"
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Bu tür tam olarak okunmadı."
@@ -5052,7 +5054,9 @@
       "writtenAndVerifiedByRead": "Yazıldı ve geri okunarak doğrulandı.",
       "writtenButTheObjectCould": "Yazıldı ancak geri okumada nesne bulunamadı.",
       "writtenButTheReadBack": "Yazıldı ancak geri okunan değer önerilen yapılandırmadan farklı.",
-      "writtenButTheReadBackWas": "Yazıldı ancak geri okuma reddedildi veya başarısız oldu ({{message1}}). Sonuç doğrulanmadı."
+      "writtenButTheReadBackWas": "Yazıldı ancak geri okuma reddedildi veya başarısız oldu ({{message1}}). Sonuç doğrulanmadı.",
+      "checkWriteAccessToBackup": "Yedekleme depolama alanına yazma erişimini kontrol edin.",
+      "theWindowsServiceRequiresA": "Windows hizmeti değişiklikten önce yedekleme gerektirir."
     },
     "cisRemediation": {
       "aSelectedBenchmarkPolicyDoes": "Seçilen bir kıyaslama ilkesi kıyaslama paketinde yok.",
@@ -7513,7 +7517,8 @@
       "cannotVerifyWindowsServiceAccess": "Windows hizmetine erişim doğrulanamıyor. Hizmeti denetleyip yeniden deneyin.",
       "checkSecondaryCopiesInThe": "Windows Yedekleme Hizmeti’nde ikincil kopyaları denetleyin.",
       "secondaryCopyFailed": "İkincil kopya başarısız oldu",
-      "windowsServiceActivity": "Windows hizmeti etkinliği"
+      "windowsServiceActivity": "Windows hizmeti etkinliği",
+      "enableTheWorkloadRequiredFor": "Değişiklik öncesi yedekleme için gereken iş yükünü etkinleştirin."
     },
     "mcp": {
       "aRestoreRequiresInApp": "Geri yükleme için uygulama içinde onay gerekir.",
@@ -14748,6 +14753,8 @@
     "verified": "Doğrulanmış Windows hesabı",
     "all": "Tüm roller hizmet durumunu denetleyebilir ve yedekleri listeleyebilir.",
     "accessUpdated": "Erişim kaydedildi.",
-    "channelsUpdated": "Bildirim kanalları kaydedildi."
+    "channelsUpdated": "Bildirim kanalları kaydedildi.",
+    "desktopReceipt": "Windows hesabı {{sid}} üzerinden masaüstü gönderimi, alınma zamanı {{time}}",
+    "policyUnreadable": "Hizmet kayıtlı ilkeyi okuyamıyor. Bir yöneticiden yeniden kaydetmesini isteyin."
   }
 }

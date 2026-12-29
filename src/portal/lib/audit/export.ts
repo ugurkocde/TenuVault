@@ -1,5 +1,6 @@
 import type { AuditCoverage } from "../../../shared/audit-coverage"
 import { auditCoverage } from "../../../main/api/audit-coverage"
+import { say } from '../../../shared/localize'
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
 import { auditId, projectEntry } from './projection'
@@ -130,11 +131,11 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Coverage', coverageCell(auditCoverage(entries, meta))],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
-    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],
+    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID', say('Verified Windows SID'), say('Desktop submission received (UTC)')],
     ...entries.map(redactAuditEntry).map(entry => [
       entry.timestamp, entry.action, entry.eventType, actorLabel(entry),
       `${entry.resource?.type ?? 'unknown'}: ${entry.resource?.name ?? 'Unknown'}${entry.resource?.id ? ` (${entry.resource.id})` : ''}`,
-      csvOutcome(entry), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id,
+      csvOutcome(entry), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id, entry.windowsSid ?? '', entry.desktopReceivedAt ?? '',
     ]),
   ]
   return rows.map(row => row.map(cell => csvCell(typeof cell === 'string' ? redactText(cell) : cell)).join(',')).join('\r\n')

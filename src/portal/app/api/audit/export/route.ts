@@ -57,6 +57,7 @@ function outcomeText(result: unknown): string {
 
 function actorText(log: AuditLogEntry): string {
   const actor = actorLabel(log)
+  if (log.windowsSid && log.desktopReceivedAt) return actor + " · " + say("Desktop submission from Windows account {{sid}}, received {{time}}", { sid: log.windowsSid, time: log.desktopReceivedAt })
   return actor === 'Not recorded' ? say("Not recorded") : actor
 }
 

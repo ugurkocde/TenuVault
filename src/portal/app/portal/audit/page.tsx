@@ -594,6 +594,8 @@ function AuditPageContent() {
     const route = entry.details?.route
     return route && Object.hasOwn(routeLabels, route) ? ui(routeLabels[route]!) + " · " + actionText(entry.action) : actionText(entry.action)
   }
+  const receipt = (entry: AuditLogEntry) => entry.windowsSid && entry.desktopReceivedAt &&
+    <span className="block break-all text-xs">{ui("roles.desktopReceipt", { sid: entry.windowsSid, time: utcTime(entry.desktopReceivedAt) })}</span>
   const actor = (entry: AuditLogEntry) => /^(user|unknown|unknown user|system)$/i.test(entry.user.name)
     ? entry.user.email || ui("backup.notRecorded") : auditActorText(entry)
   const source = (entry: AuditLogEntry) => entry.details?.source === "windows-service" ? ui("audit.windows")
@@ -961,7 +963,7 @@ function AuditPageContent() {
                       <span className="rounded-lg bg-muted p-2">{getEventIcon(log.eventType)}</span>
                       <span className="break-words">{entryAction(log)}<span className="block text-xs font-normal text-muted-foreground">{auditEventText(log.eventType)}</span></span>
                     </button></td>
-                    <td className="break-words pr-3">{actor(log)}{log.user.email !== actor(log) && <span className="block text-xs text-muted-foreground">{log.user.email}</span>}</td>
+                    <td className="break-words pr-3">{actor(log)}{log.user.email !== actor(log) && <span className="block text-xs text-muted-foreground">{log.user.email}</span>}{receipt(log)}</td>
                     <td className="break-words pr-2">{source(log)}<span className="block text-xs text-muted-foreground">{trigger(log)}</span></td>
                     <td><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium ${log.details?.outcome === "started" ? "bg-muted text-foreground" : log.result === AuditResult.SUCCESS ? "bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200" : log.result === AuditResult.FAILURE ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200"}`}>{log.details?.outcome === "started" ? <Activity className="size-4" /> : getResultIcon(log.result)}{result(log)}</span></td>
                   </tr>)}
@@ -1033,7 +1035,7 @@ function AuditPageContent() {
               </tr></thead>
               <tbody className="divide-y">{unassigned.slice(0, 50).map(row => <tr key={row.id} className="break-words">
                 <td className="py-3"><time title={new Date(row.timestamp).toLocaleString(uiLocale())}>{utcTime(row.timestamp)}</time></td>
-                <td>{entryAction(row)}</td><td>{actor(row)}</td><td>{source(row)} · {trigger(row)}</td><td>{result(row)}</td>
+                <td>{entryAction(row)}</td><td>{actor(row)}{receipt(row)}</td><td>{source(row)} · {trigger(row)}</td><td>{result(row)}</td>
               </tr>)}</tbody>
             </table>
             {(!!unassignedPage || unassigned.length > 50) && <div className="mt-4 flex justify-end gap-2">
@@ -1058,7 +1060,7 @@ function AuditPageContent() {
             <DialogTitle>{entryAction(detail)}</DialogTitle>
             <DialogDescription>{utcTime(detail.timestamp)} · {result(detail)} · {auditSeverityText(detail.severity)}</DialogDescription>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 break-all text-sm">
-              <dt>{ui("audit.actor")}</dt><dd>{actor(detail)} {detail.user.email !== actor(detail) && detail.user.email}</dd>
+              <dt>{ui("audit.actor")}</dt><dd>{actor(detail)} {detail.user.email !== actor(detail) && detail.user.email}{receipt(detail)}</dd>
               <dt>{ui("common.source")}</dt><dd>{source(detail)} · {trigger(detail)}</dd>
               <dt>{ui("audit.resource")}</dt><dd>{auditResourceText(detail.resource.type)} · {auditResourceName(detail)}</dd>
               <dt>{ui("audit.event")}</dt><dd>{auditEventText(detail.eventType)}</dd>

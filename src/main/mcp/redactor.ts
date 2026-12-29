@@ -1,9 +1,7 @@
 import { isSecretKey } from "../../shared/compliance/export"
 
 export const REDACTED = "[redacted by MCP policy]"
-export function containsRedaction(value: unknown): boolean {
-  return value === REDACTED || !!value && typeof value === "object" && Object.values(value).some(containsRedaction)
-}
+export { containsRedaction } from "../../shared/redaction"
 
 export const MAX_RAW_JSON_BYTES = 64 * 1024
 

@@ -123,20 +123,19 @@ export class ServiceAccess {
   }
 
   record(actor: string, action: string, result: Activity["result"], detail: Activity["detail"] = {}) {
-    if (result === "refused") {
+    const noisy = result !== "succeeded" || action.startsWith("desktop.")
+    if (noisy) {
       const time = new Date().toISOString()
       const row = this.db.prepare(`UPDATE activity SET count=count+1,time=? WHERE id=(
-        SELECT id FROM activity WHERE actor=? AND action=? AND result='refused' AND time>=? ORDER BY id DESC LIMIT 1) RETURNING id`)
-        .get(time, actor, action, time.slice(0, 16) + ":00.000Z")
-      if (row) {
-        this.publish({ id: Number(row.id), actor, action, result, detail, time, count: 1 })
-        return
-      }
+        SELECT id FROM activity WHERE actor=? AND action=? AND result=? AND time>=? AND substr(time,1,16)=? ORDER BY id DESC LIMIT 1) RETURNING id`)
+        .get(time, actor, action, result, time.slice(0, 16) + ":00.000Z", time.slice(0, 16))
+      if (row) return
     }
     this.publish(this.append(actor, action, result, detail))
     this.db.exec(`DELETE FROM activity WHERE id IN (
-      SELECT id FROM activity WHERE NOT (result='succeeded' AND action IN ('saveAccess','resetAccess','enableRoles'))
-      ORDER BY id DESC LIMIT -1 OFFSET 10000)`)
+      SELECT id FROM activity WHERE ${noisy ? "result!='succeeded' OR action LIKE 'desktop.%'" :
+        "result='succeeded' AND action NOT LIKE 'desktop.%' AND action NOT IN ('saveAccess','resetAccess','enableRoles')"}
+      ORDER BY id DESC LIMIT -1 OFFSET ${noisy ? 1000 : 10000})`)
   }
 
   page(before = Number.MAX_SAFE_INTEGER): ActivityPage {

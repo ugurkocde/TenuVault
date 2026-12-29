@@ -1,3 +1,4 @@
+import { postServiceWebhook } from "./webhook"
 import { setTimeout as delay } from "node:timers/promises"
 import type { ManagedChannel, ChannelStatus } from "../../shared/managed-access"
 import { backupEvent, buildEnvelope, credentialExpiringEvent, type NotificationEnvelope } from "../../shared/notifications/envelope"
@@ -22,7 +23,7 @@ function checked(input: ManagedChannel[]): ManagedChannel[] {
   })
 }
 
-export function serviceNotifications(store: KeyValueStore, tenantId: string, version: string, shutdown: AbortSignal) {
+export function serviceNotifications(store: KeyValueStore, tenantId: string, version: string, shutdown: AbortSignal, post = postServiceWebhook) {
   const channels = (): ManagedChannel[] => checked(JSON.parse(store.get("notifications") ?? "[]"))
   let generation = new AbortController()
   type Pending = { target: number; event: NotificationEnvelope; attempts: number }
@@ -45,9 +46,8 @@ export function serviceNotifications(store: KeyValueStore, tenantId: string, ver
         : webhookRequest(record, event, { ...channelFormat(record), deviceVersion: version, actor: false,
           host: null, headerName: record.headerName, signed: record.signRequests }, Math.floor(Date.now() / 1000))
       try {
-        const response = await fetch(channel.url, { ...request, method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) })
-        void response.body?.cancel().catch(() => undefined)
-        if (!retryable(response.status)) return
+        const status = await post(channel.url, request, AbortSignal.any([signal, AbortSignal.timeout(10000)]))
+        if (!retryable(status)) return
       } catch { /* Retry without recording endpoint or response data. */ }
     }
   }

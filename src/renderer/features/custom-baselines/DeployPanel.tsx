@@ -37,7 +37,7 @@ export function DeployPanel({ tenant, baseline, version, allowed, deployments, o
   const opened = selected ? JSON.parse(selected) as { tenantId: string; id: string } : null
   const openedTenant = opened ? targets.find((entry) => entry.credentials?.tenantId === opened.tenantId) ?? tenant : null
   const detail = useQuery({ queryKey: ["custom-baselines", "deployment", selected], queryFn: () => getDeployment(openedTenant!, opened!.id), enabled: !!opened && !!openedTenant })
-  const denied = useTenantAccess([owner, targetId]).reason("restore", ["intune", "entra"])
+  const denied = useTenantAccess([owner, targetId]).reason("restore", ["intune"])
   const other = target.credentials?.tenantId !== tenant.credentials?.tenantId
   const { confirm, confirmDialog } = useConfirm()
 
