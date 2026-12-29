@@ -31,6 +31,13 @@ Existing Pro subscriptions with remediation keep it until the current term ends.
 
 CIS Controls is not available yet and stays marked **Coming soon**.
 
+<figure class="docs-screenshot" data-focus="44.58 82.73 14.44 6.18">
+  <a href="/images/screenshots/cis-community.webp" aria-label="Open full-size screenshot. The Community preview shows the certified benchmarks and a View sample report button.">
+    <img src="/images/screenshots/cis-community.webp" alt="The Community preview shows the certified benchmarks and a View sample report button." width="2880" height="2200" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>On Community, select View sample report to save a PDF with fictional results. No assessment is required.</figcaption>
+</figure>
+
 ## How benchmark content is delivered
 
 Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, using the selected tenant’s entitlement. Only Pro and Enterprise tenants can download this content. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on Enterprise, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).

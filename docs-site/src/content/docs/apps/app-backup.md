@@ -53,11 +53,11 @@ For macOS apps, **Details** shows the committed content version and installer si
 
 **Download** appears only when a script's actual content can be retrieved and decoded. A command line referring to a script inside the installer does not make that file available for download. Downloading a script does not execute it or back up the installer payload. Print uses the operating system's printer dialog.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/app-backup-apps.webp" aria-label="Open full-size screenshot: app backup apps">
-    <img src="/images/screenshots/app-backup-apps.webp" alt="App Backup lists the selected tenant&#x27;s Win32 apps separately from its stored installers" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="81.7 47 15.1 5.9">
+  <a href="/images/screenshots/app-backup-apps.webp" aria-label="Open full-size screenshot of the Intune apps list">
+    <img src="/images/screenshots/app-backup-apps.webp" alt="PowerShell and Visual Studio Code have Details and Backup buttons. The Company Portal package requires an enrolled Mac." width="2880" height="1828" loading="lazy" decoding="async" />
   </a>
-  <figcaption>App Backup lists the selected tenant&#x27;s Win32 apps separately from its stored installers. Fictional inventory; capture requires an enrolled Windows PC. Select the image to view it full size.</figcaption>
+  <figcaption>In this example, select Details to review the PowerShell app settings or Backup to start the assignment check.</figcaption>
 </figure>
 
 ## Back up a macOS installer
@@ -161,11 +161,11 @@ Each stored item also offers **Open local folder**. This folder contains encrypt
 
 A Windows installer capture must match the requested tenant, live app and committed version, then pass HMAC, size and plaintext SHA-256 checks before publication. Its receipt retains a hash of the opaque device content service identifier; that fingerprint is not a Microsoft Graph file ID. Interrupted or failed staging is not listed as a backup. The Windows payload is a source ZIP, not a byte-identical copy of the outer `.intunewin` originally uploaded to Intune. New captures also retain encrypted app settings. Restore verifies the captured installer, encrypts it with fresh upload keys, uploads it to the Azure Storage address that Intune returns through Microsoft Graph beta and checks Intune’s content commit and app publication before reporting success.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/app-backup-installers.webp" aria-label="Open full-size screenshot: app backup installers">
-    <img src="/images/screenshots/app-backup-installers.webp" alt="Backups identifies a captured installer and offers export and restore actions" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="58.8 54 24.5 6.7">
+  <a href="/images/screenshots/app-backup-installers.webp" aria-label="Open full-size screenshot of the saved installer catalog">
+    <img src="/images/screenshots/app-backup-installers.webp" alt="The PowerShell backup has separate Restore to tenant, Export installer and Open local folder actions." width="2880" height="1828" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Backups identifies a captured installer and offers export and restore actions. Fictional encrypted-backup catalog. Select the image to view it full size.</figcaption>
+  <figcaption>Choose Export installer for a usable ZIP or Restore to tenant to create an unassigned app. The catalog shows example backups.</figcaption>
 </figure>
 
 ## Export a backup or legacy archive
@@ -186,6 +186,13 @@ Export remains available while signed out, provided the tenant is configured and
 4. Choose the destination tenant and enter the new app name. The source tenant is selected by default and marked **(source tenant)**. Another tenant without Pro, Enterprise or a Pro trial on record is marked **(Pro)**. Selecting it shows a note with the plan prompt for that destination tenant, and the restore cannot start until a plan is on record for it. TenuVault reuses its existing Microsoft session. Sign in only if that destination has no active session. The account needs Intune permission to create apps, and the configured registration needs delegated `DeviceManagementApps.ReadWrite.All`.
 5. Confirm the destination and choose **Restore unassigned app**. Before the first change to that tenant, review and accept the tenant disclaimer. Cancelling it makes no changes. The installer is verified, encrypted with fresh keys and uploaded without plaintext staging files.
 6. Wait for Intune to confirm the content and publish the app. Choose **Open restored app** to inspect it in the destination tenant before assigning it.
+
+<figure class="docs-screenshot" data-focus="5.8 39.5 31 11.1">
+  <a href="/images/screenshots/app-backup-restore.webp" aria-label="Open full-size screenshot of the app restore dialog">
+    <img src="/images/screenshots/app-backup-restore.webp" alt="The destination defaults to Contoso Ltd, the source tenant. The new name is PowerShell (restored)." width="1440" height="1563" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the destination before confirming the restore. This example keeps the app in its source tenant.</figcaption>
+</figure>
 
 If you are operating TenuVault remotely, choose **Use a device code** in the destination sign-in section. Open the displayed Microsoft address on another device, enter the short code and sign in to the destination tenant. TenuVault keeps the resulting session on the computer running the restore. Closing the dialog or choosing **Cancel device sign-in** stops the pending request. Microsoft MFA and Conditional Access still apply; use browser sign-in on the TenuVault computer if your organization does not allow device-code authentication.
 
@@ -216,13 +223,6 @@ If Intune reports a permanent upload-storage failure, the draft is retained for 
 If a creation response was lost, TenuVault searches for its unique restore marker and refuses to create a second app when the outcome cannot be confirmed. If someone assigns or changes an unfinished destination app, restore stops for review. A successful repeat returns the existing restored app. Creating another copy from the same backup in the same destination is not currently supported.
 
 Legacy local archives are export-only and cannot be selected for restore.
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/app-backup-restore.webp" aria-label="Open full-size screenshot: app backup restore">
-    <img src="/images/screenshots/app-backup-restore.webp" alt="Review saved app settings and choose the destination before restoring an unassigned app" width="1440" height="1522" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Review saved app settings and choose the destination before restoring an unassigned app. Example settings; no upload or restore was performed. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Reconnect a retained folder
 

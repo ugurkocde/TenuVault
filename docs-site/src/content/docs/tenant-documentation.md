@@ -15,6 +15,13 @@ Community, Pro and Enterprise include PDF and Word exports for every tenant cove
 4. Check the selected counts for each product. Select **Create PDF** and choose a destination in the system save dialog. For an editable file, select **Create Word document** (.docx).
 5. After saving, choose **Open document** to review the file in your default PDF or Word app. **Send document** opens the macOS share menu or a draft with the file attached in classic Outlook on Windows. Outlook may sync the draft to its default mailbox. Check the account and recipients before sending. If Desktop times out waiting for Outlook, check for a draft before trying again. If no draft appears, attach the file manually. If sharing is unavailable, Desktop selects the file in its folder so you can attach it yourself.
 
+<figure class="docs-screenshot" data-focus="75.3 38.4 21.8 11.8">
+  <a href="/images/screenshots/documentation-picker.webp" aria-label="Open full-size screenshot of the document export options">
+    <img src="/images/screenshots/documentation-picker.webp" alt="The Documentation picker with two Intune settings expanded and a summary of four Intune and three Entra ID configurations" width="2800" height="1880" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the counts under Your document before choosing Create PDF or Create Word document. All seven example configurations are selected.</figcaption>
+</figure>
+
 These actions apply to the latest file you saved from the current selection. Changing the selection or leaving the page clears the actions. If you move or edit the file, open it from its folder or create a fresh copy.
 
 Desktop uses your selection from the loaded collection. It does not read the settings again when you save. The document shows separate collection and generation times.

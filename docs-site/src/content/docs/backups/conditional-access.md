@@ -32,6 +32,13 @@ Conditional Access is off by default. You can turn it on independently of Entra 
 2. Under **Backup services**, turn on **Conditional Access** in the row below **Entra ID**.
 3. Expand **Areas and access** on the **Conditional Access** row. Check the **Backup** and **Restore** columns for each area.
 
+<figure class="docs-screenshot" data-focus="76.81 38.95 18.61 3.51">
+  <a href="/images/screenshots/backup-conditional-access.webp" aria-label="Open full-size screenshot of the Conditional Access row under Backup services">
+    <img src="/images/screenshots/backup-conditional-access.webp" alt="The expanded Conditional Access row shows backup and restore permissions for named locations, authentication strengths and policies." width="2880" height="2280" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand Areas and access on the Conditional Access row to compare backup and restore permissions for all three types. The results here are examples.</figcaption>
+</figure>
+
 If the app registration lacks read access, backups skip these three types and name the missing permission in the backup log. The backup continues.
 
 ## Permissions

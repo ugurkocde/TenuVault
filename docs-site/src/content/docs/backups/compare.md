@@ -22,20 +22,20 @@ Open **Backup & Restore** and stay on the **Backup History** tab. In the **Backu
 
 | Value | Meaning |
 | --- | --- |
-| **+N** (green) | N items added since the previous backup |
-| **~N** (amber) | N items changed |
-| **-N** (red) | N items deleted |
+| **N added** (green) | N items added since the previous backup |
+| **N modified** (amber) | N items changed |
+| **N removed** (red) | N items deleted |
 | **None** | Nothing changed |
 | **First backup** | There is no older backup to compare with |
 | **Not compared** | The backup did not finish or was made by an older version, or no earlier backup can be compared with it for the same reason |
 
 The same numbers appear in **Backup Details** as **Changes since the previous backup**.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-history.webp" aria-label="Open full-size screenshot: backup history">
-    <img src="/images/screenshots/backup-history.webp" alt="The Changes column gives a quick comparison with the previous backup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="68.3 68.3 12 6.3">
+  <a href="/images/screenshots/backup-history.webp" aria-label="Open full-size screenshot of the Changes column in Backup Timeline">
+    <img src="/images/screenshots/backup-history.webp" alt="The second backup in the timeline shows one item added and three modified." width="2880" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The Changes column gives a quick comparison with the previous backup. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Read each count against the previous backup. In this example the second entry has one addition and three modifications.</figcaption>
 </figure>
 
 ## See what changed
@@ -52,6 +52,13 @@ The **Changes in this backup** dialog names the two backups it compares. It list
 Deleted items are listed first, then changed and added items, sorted by type and name.
 
 Click a changed item to expand it. TenuVault lists each changed setting with its path, the old value in red and the new value in green. A setting that was added or removed shows "not set" on the side where it did not exist.
+
+<figure class="docs-screenshot" data-focus="6.7 44 21 11.6">
+  <a href="/images/screenshots/backup-comparison.webp" aria-label="Open full-size screenshot of the expanded Windows password policy">
+    <img src="/images/screenshots/backup-comparison.webp" alt="The minimum password length changes from 8 to 12 and the expiration period from 90 to 120 days." width="1632" height="783" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand a changed policy to read its old and new values. In this example the minimum password length increased from 8 to 12 characters.</figcaption>
+</figure>
 
 **View Changes** is unavailable when there is no earlier backup to compare with, or when the backup was made by an older version.
 

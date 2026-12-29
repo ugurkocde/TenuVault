@@ -68,15 +68,43 @@ Replace the example account with the same account used in each desktop profile t
 
 ### 4. Enroll the first operator
 
+<figure class="docs-screenshot" data-focus="25.2 72.5 22.6 14.8">
+  <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration card on Windows with Contoso selected and Connect to this computer’s service">
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="606" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the tenant name before you connect to the Windows service. Each tenant has its own service on this computer.</figcaption>
+</figure>
+
 1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. For Azure, use a profile configured for the service’s storage account the first time. Later saves from other profiles keep those storage details. Save again after changing the registration or tenant name.
 2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
+
+<figure class="docs-screenshot" data-focus="3.7 53.9 22.1 4.5">
+  <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
+    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1334" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>After you verify the service identity and pause personal schedules, select Run while users are signed out. This example uses the Berlin time zone.</figcaption>
+</figure>
 
 ### 5. Verify the schedule and hand off
 
 Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
+<figure class="docs-screenshot" data-focus="5.3 55.4 14.5 3.8">
+  <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
+    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1296" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Compare Last successful backup with the expected run time. In this example, the service checked in again after the backup finished.</figcaption>
+</figure>
+
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
+
+<figure class="docs-screenshot" data-focus="38.7 71.8 22.5 3.8">
+  <a href="/images/screenshots/shared-join.webp" aria-label="Open full-size screenshot of the expanded Join this computer’s shared setup option on the Windows Connect step">
+    <img src="/images/screenshots/shared-join.webp" alt="The expanded Join this computer’s shared setup option on the Windows Connect step" width="2112" height="1624" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In the next operator’s Windows profile, enter the tenant ID and select Load setup and continue to sign-in. The ID shown is an example.</figcaption>
+</figure>
 
 **Local history**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
 

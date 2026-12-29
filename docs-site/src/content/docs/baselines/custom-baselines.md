@@ -9,11 +9,11 @@ description: Keep your own Settings Catalog baseline, customized from OpenIntune
 
 Open **Frameworks** in the sidebar and select **My baselines** at the top of the framework list. To start from OpenIntuneBaseline, expand **OpenIntuneBaseline** in the sidebar, select **Customise**, choose a platform under **Your own baseline**, select **Customize**, name the baseline and select **Create baseline**. See [OpenIntuneBaseline](/baselines/quick-start/#your-own-baseline).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/custom-baselines.webp" aria-label="Open full-size screenshot: custom baselines">
-    <img src="/images/screenshots/custom-baselines.webp" alt="My baselines starts with creating a baseline from OpenIntuneBaseline or a backup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="60.69 35 12.78 5.8">
+  <a href="/images/screenshots/custom-baselines.webp" aria-label="Open full-size screenshot. My baselines offers two starting points, OpenIntuneBaseline and a company backup.">
+    <img src="/images/screenshots/custom-baselines.webp" alt="My baselines offers two starting points, OpenIntuneBaseline and a company backup." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>My baselines starts with creating a baseline from OpenIntuneBaseline or a backup. Initial workspace with no saved baselines. Select the image to view it full size.</figcaption>
+  <figcaption>Choose a backup to start from your tenant’s Settings Catalog policies. The other option starts from OpenIntuneBaseline.</figcaption>
 </figure>
 
 ## What your plan includes

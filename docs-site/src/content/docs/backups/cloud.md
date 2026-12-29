@@ -71,11 +71,11 @@ You need: the tenant on Pro or Enterprise with backups in your Azure storage acc
 3. Create the resources with **Deploy to Azure** or with the copied setup command and scripts. Add `-AlertEmail you@contoso.com` to the command (or `-NoFailureAlert`).
 4. Paste the block printed at the end of setup (or the template's `pasteIntoTenuVault` output) into the app. The Schedule tab then shows the Azure schedule, its next runs, and how the last cloud backup ended.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-cloud.webp" aria-label="Open full-size screenshot: backup cloud">
-    <img src="/images/screenshots/backup-cloud.webp" alt="Select In Azure, no computer needed to open the cloud setup handoff" width="2880" height="3600" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="46.4 46.3 23.8 10.1">
+  <a href="/images/screenshots/backup-cloud.webp" aria-label="Open full-size screenshot of the Azure schedule controls">
+    <img src="/images/screenshots/backup-cloud.webp" alt="Fabrikam Inc uses the In Azure, no computer needed option under Automatic backups." width="2880" height="2376" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Select In Azure, no computer needed to open the cloud setup handoff. Example setup; no Azure resources were deployed. Select the image to view it full size.</figcaption>
+  <figcaption>Choose “In Azure, no computer needed” to see the setup methods. This example uses a daily schedule and the Deploy to Azure template.</figcaption>
 </figure>
 
 ### The setup script
@@ -96,6 +96,13 @@ Choose the schedule with the script's frequency and time parameters:
 | Monthly | `-Frequency Monthly -MonthDay -1 -Time 03:00` runs on the last day of each month. Choose 1 through 28 for a fixed day. |
 
 Use `-Time` for one time, or `-Times` for up to four times on a daily, weekly or monthly schedule. `-TimeZone` defaults to UTC. Azure Automation starts cloud backups using the schedule created in Azure. The blackout setting applies to backups on this computer.
+
+<figure class="docs-screenshot" data-focus="24 48.8 15 4.7">
+  <a href="/images/screenshots/backup-cloud-script.webp" aria-label="Open full-size screenshot of the PowerShell setup controls">
+    <img src="/images/screenshots/backup-cloud-script.webp" alt="The setup command, script and runbook each have a Copy button above the box for the setup output." width="2880" height="1956" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select PowerShell setup script under Setup method. Copy the command for your own tenant, then paste the output from the administrator into the box below.</figcaption>
+</figure>
 
 Send a colleague this request if Azure and Entra are not yours:
 

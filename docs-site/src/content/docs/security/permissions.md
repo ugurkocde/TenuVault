@@ -100,7 +100,7 @@ The default setup includes the Intune permission pack, shared profile reads and 
 | `User.Read` | Signs you in and reads your own basic profile. |
 | `Organization.Read.All` | Reads your organization's name and verified domains for the tenant overview. |
 | `GroupMember.Read.All` | Searches groups by name, reads group properties and membership counts, and checks whether referenced or selected groups exist. Used by OpenIntuneBaseline, promotion group mappings, Conflicts and hygiene, App Backup and notification group recipients. Also used by Intune backups to save a snapshot of each group that assignments target, and by the restore wizard to check whether those groups still exist. Included in new app registrations. |
-| `Policy.Read.All` | Backs up Entra Conditional Access policies, named locations and authentication strengths, when the Conditional Access area is turned on under Entra ID for the tenant. Also checks Conditional Access targeting before restoring group membership. Read only. See [Conditional Access backups](/backups/conditional-access/). |
+| `Policy.Read.All` | Backs up Entra Conditional Access policies, named locations and authentication strengths, when Conditional Access is on for the tenant. Also checks Conditional Access targeting before restoring group membership. Read only. See [Conditional Access backups](/backups/conditional-access/). |
 | `DeviceManagementConfiguration.ReadWrite.All` | Backs up and restores device configuration profiles, Settings Catalog and endpoint security policies, administrative templates, compliance policies, security baselines, Windows update profiles, assignment filters, policy sets, compliance notification templates and related configuration. Also reads certificate connectors and the Managed Google Play connection, which are backed up as records only and never written. The Managed Google Play record includes the user principal name of the admin who connected it. Also used by the OpenIntuneBaseline section to read, create and update the OIB policies you choose, and by Framework coverage to read and create Settings Catalog policies. |
 | `DeviceManagementApps.ReadWrite.All` | Backs up and restores apps, app categories, iOS app provisioning profiles, app configuration policies, app protection policies and Windows Information Protection policies for enrolled devices. |
 | `DeviceManagementServiceConfig.ReadWrite.All` | Backs up and restores enrollment configurations, Windows Autopilot deployment profiles and devices, Apple enrollment profiles, terms and conditions, Company Portal branding and derived credential settings. Also reads the Apple MDM push certificate, Apple VPP tokens, Mobile Threat Defense connectors, and device management, compliance and remote assistance partners, which are backed up as records only and never written. These records include the Apple ID of the push certificate and of each VPP token, which are email addresses. For Autopilot devices, restore only sets the group tag, the assigned user and its friendly name, and the device name of registered devices. Your Intune role also needs to allow reading Autopilot devices for backups and updating them for restores; Intune Administrator does both. |
@@ -159,6 +159,13 @@ For your own registration, review the missing permissions for the selected acces
 * **Registration in Entra** includes a link to **API permissions** for that client ID. Add the permissions listed for the service.
 * **Text for your administrator** includes the tenant ID, client ID, permission names and next steps.
 
+<figure class="docs-screenshot" data-focus="6.1 79.6 22.9 12.7">
+  <a href="/images/screenshots/missing-permission.webp" aria-label="Open full-size screenshot of the expanded Intune permission notice with the Azure CLI, Entra, administrator and in-app options">
+    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune permission notice with the Azure CLI, Entra, administrator and in-app options" width="1620" height="1328" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand More options to find Azure CLI commands, the Entra registration link and instructions for your administrator.</figcaption>
+</figure>
+
 Run the CLI route as an **Application Administrator**. The Azure CLI session needs delegated **DelegatedPermissionGrant.ReadWrite.All** access. The commands add only missing `(id, type: Scope)` declarations for Microsoft Graph, so rerunning them does not append duplicates. They then merge only the missing scopes with the existing tenant-wide Microsoft Graph scopes. They update an existing grant in place with `PATCH /oauth2PermissionGrants/{id}`. Only when no tenant-wide grant exists do they use `POST /oauth2PermissionGrants`, with the registration's service principal object ID as `clientId` and the Graph service principal object ID as `resourceId`. They never delete grants or consent other pending permissions.
 
 These changes are not transactional: an earlier permission declaration can remain saved if a later step fails. If a consent PATCH or POST fails, both the commands and the copied administrator text warn: consent may have changed because the request may have been applied; check consent in Entra before retrying. Avoid concurrent consent changes while running the commands: the merged scopes reflect the grant read before the update. If individual Graph grants exist, the commands stop before changing anything, so your administrator can review those grants separately.
@@ -167,7 +174,12 @@ The Entra link includes both the connected tenant and client ID. The portal's **
 
 If the service shows **Restore permissions missing**, expand **Areas and access** to see which permissions **Backup and restore** requests. Set **Access to request** to **Backup** if you only want backup permissions.
 
-![Backup permissions present with a restore-only gap](/images/services/restore-only-gap-light.png)
+<figure class="docs-screenshot" data-focus="4.1 20.7 37.7 9.5">
+  <a href="/images/screenshots/restore-access.webp" aria-label="Open full-size screenshot of the Intune row with a missing restore permission">
+    <img src="/images/screenshots/restore-access.webp" alt="Intune shows Restore permissions missing with Backup and restore selected under Access to request" width="1640" height="1038" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check Access to request. This example asks for backup and restore access, but the registration currently has only the backup permissions.</figcaption>
+</figure>
 
 The **Access to request** choice grants nothing and never blocks a restore the current token permits. Restore permissions are available in the in-app flow only for services with a restore capability. Choosing Backup does not request new write permissions for the tenant registration.
 
@@ -184,8 +196,6 @@ Microsoft Graph replaces `requiredResourceAccess` and the grant's `scope` value 
 After each write, the app compares the read-back with the last pre-write value. Entries outside the approved additions must be unchanged. An observed concurrent addition, revocation or other change produces a partial result that says another change happened at the same time and asks you to check in Entra, even if all requested additions are present. No further write follows that result.
 
 Declaration and consent are read back with at most four attempts per verification step. A failed or unanswered write is not automatically retried; it may have been applied, so the result explains the uncertainty and what the read-back verified. A partial result lists verified additions and permissions still missing or unverified, without promising rollback. Start a new preview to reconcile and retry. Finally the tenant token is refreshed and connection health is checked. If either fails, the result stays partial and offers Check again or another sign-in. The Backup Reader is not changed.
-
-![A missing permission with Add in the app and More options](/images/services/missing-permission-light.png)
 
 For the TenuVault app, select **Check again** in the Azure storage permissions dialog after approval. TenuVault checks with the account already selected for this tenant. If the dialog asks you to sign in, select **Sign in** and use that same account.
 

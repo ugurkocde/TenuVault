@@ -73,6 +73,13 @@ The **Back up** dialog offers three choices:
 | **Everything** | "Also app details and assignments. Installer files are never included." Every supported type of the services and opt-in areas that are on. |
 | **Custom** | "Choose areas and individual types." |
 
+<figure class="docs-screenshot" data-focus="66.8 35 13 8.3">
+  <a href="/images/screenshots/backup-scope.webp" aria-label="Open full-size screenshot of the Back up dialog">
+    <img src="/images/screenshots/backup-scope.webp" alt="The Back up dialog has Everything except apps selected and offers Everything and Custom." width="1632" height="709" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose Custom to select individual types for this run. Contoso’s saved choice excludes app details.</figcaption>
+</figure>
+
 With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Custom starts with nothing ticked when you switch to it; a saved custom choice keeps its ticks. Tick an area to include all of its types, or expand it to tick individual types. **Select all** and **Unselect all** change every type that is offered. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
 
 The line under the choices shows how many of the available types the backup covers, grouped by service and area. **Start backup** is unavailable until at least one type is ticked ("Choose at least one type.").
@@ -88,13 +95,6 @@ Each tenant has a saved backup choice. Automatic backups, **Back up all tenants 
 * To change it without running a backup, open **Backup & Restore**, then the **Schedule** tab, and edit **What to back up**. See [Schedule backups](/backups/schedules/#choose-what-automatic-backups-cover).
 
 A backup that leaves out types never ages out the only copy of those types. See [Retention](/backups/storage/#retention).
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-scope.webp" aria-label="Open full-size screenshot: backup scope">
-    <img src="/images/screenshots/backup-scope.webp" alt="Choose Everything except apps, Everything or Custom before starting" width="1632" height="708" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Choose Everything except apps, Everything or Custom before starting. Example tenant data. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Follow a running backup
 
@@ -210,6 +210,13 @@ Each entry shows:
 * the result, when it is not **Complete**
 * **Items**, **Size**, **Duration** and **Changes** since the previous backup (see [Compare backups](/backups/compare/))
 
+<figure class="docs-screenshot" data-focus="28.6 56.1 12.5 3.8">
+  <a href="/images/screenshots/backup-history.webp" aria-label="Open full-size screenshot of the Backup Timeline">
+    <img src="/images/screenshots/backup-history.webp" alt="The first entry has a View details and restore link below its item count, size, duration and changes." width="2880" height="1880" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select View details and restore on the backup you want to inspect. The most recent Contoso backup appears first.</figcaption>
+</figure>
+
 Below the timeline, **Trends by policy type** shows one row per policy type found in the listed backups: how many backups held it, its latest item count, its latest and average stored size, the size change from the oldest to the newest backup that held it, and the latest, average and change of the whole backup duration for those backups. Each backup records one duration for the whole backup, so the duration columns are not a split by type. The trends use only the backup list already loaded for this tab. They need no extra reads and store nothing new. A type held by one backup shows **Only one backup** instead of a change, and a value a backup did not record shows **Not recorded**.
 
 Click an entry to open its **Backup Details**:
@@ -223,13 +230,6 @@ Click an entry to open its **Backup Details**:
 | **About this backup** | **Run status**, **Started** (how it started), **Included**, **Stored** and **Backup ID** |
 
 **Restore from this backup** is unavailable while a backup is running or when it holds no items.
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-history.webp" aria-label="Open full-size screenshot: backup history">
-    <img src="/images/screenshots/backup-history.webp" alt="Backup History shows the saved scope, item count, size, duration and changes for each backup" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Backup History shows the saved scope, item count, size, duration and changes for each backup. Example tenant data. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Where to see backups at a glance
 

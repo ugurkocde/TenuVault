@@ -27,7 +27,14 @@ The setup creates the app registration and grants tenant-wide admin consent, so 
 
 The setup and the setup script sign in through **Microsoft Graph Command Line Tools**, Microsoft's own sign-in app. If your tenant blocks it, [create the app registration manually](/getting-started/app-registration/#create-the-app-registration-manually) in the Entra admin center instead. See [Create the app registration](/getting-started/app-registration/).
 
-If you do not have one of these roles yourself, select **Someone else is the admin? Copy instructions** on the **Connect** step of **Set up TenuVault**. It copies a ready-to-send message for your Entra administrator with the script link, the command, the permissions and the two values to send back. TenuVault keeps your setup progress while you wait.
+If you do not have one of these roles yourself, choose **Your own app registration** on the **Connect** step, open **Can’t sign in as an admin here?** and select **Copy instructions for my admin**. It copies a ready-to-send message for your Entra administrator with the script link, the command, the permissions and the two values to send back. TenuVault keeps your setup progress while you wait.
+
+<figure class="docs-screenshot" data-focus="30.8 70 25 5.3">
+  <a href="/images/screenshots/setup-handoff.webp" aria-label="Open full-size screenshot of the expanded admin help section with Copy instructions for my admin">
+    <img src="/images/screenshots/setup-handoff.webp" alt="The expanded admin help section with Copy instructions for my admin" width="2200" height="1760" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Copy the request here and send it to the person who can grant consent in your tenant.</figcaption>
+</figure>
 
 ## Admins who use TenuVault
 

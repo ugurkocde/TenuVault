@@ -42,6 +42,13 @@ Each feature below is **off by default**.
 
 TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 
+<figure class="docs-screenshot" data-focus="26.2 66.9 18 5.2">
+  <a href="/images/screenshots/setup-diagnostics.webp" aria-label="Open full-size screenshot of the Share setup diagnostics checkbox in Settings under About">
+    <img src="/images/screenshots/setup-diagnostics.webp" alt="The Share setup diagnostics checkbox in Settings under About" width="2292" height="1240" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open About to check whether this installation shares setup diagnostics. Select See exactly what is sent to review the fields.</figcaption>
+</figure>
+
 ## Tenant documentation and period evidence
 
 [Documentation](/tenant-documentation/) makes read-only Microsoft Graph requests for the selected tenant's Intune or Entra ID configuration. Desktop holds the redacted fields for export in memory for up to 30 minutes. Leaving the page or changing scope clears the collection. Saving uses the selected configurations without another Graph collection. No backup is read or created.

@@ -38,6 +38,13 @@ The **written Enterprise SLA** covers response times. Support hours are Monday t
 
 Connecting an eligible tenant starts a 14-day trial automatically. No card or email is needed. A **Pro trial** includes daily backups, full restore, drift revert and the other Pro features. The License page shows the end date and days remaining from the server. An existing Community tenant can start the same trial itself: its dashboard shows a card, **Try Pro free for up to 14 days on this tenant**, once per tenant, and **Try Pro free** stays on the License page. Each tenant can use one trial within the service's retention period. Another installation joins the running trial at its existing end date. An installation has a limited number of trials. You can start trials for up to two tenants per installation. The app explains: "This installation has already started its available tenant trials."
 
+<figure class="docs-screenshot" data-focus="33 37 22 7.4">
+  <a href="/images/screenshots/license-trial.webp" aria-label="Open full-size screenshot of the License page showing a Pro trial for Contoso and its end date">
+    <img src="/images/screenshots/license-trial.webp" alt="The License page showing a Pro trial for Contoso and its end date" width="2200" height="1760" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the tenant name and end date on the trial card. Contoso has nine days left in this example.</figcaption>
+</figure>
+
 <!-- nightly-0.7 -->
 
 Starting with 0.7.0, the app also accepts trials that include Enterprise features when the licensing service issues them. Look for **Trial** on the License page. You can use all Pro features plus the cross-tenant dashboard, the audit trail, bulk actions, portfolio views and golden standards on up to two eligible tenants per installation. Each tenant needs its own coverage. Choose Enterprise to keep those features after the trial. Older versions continue to receive Pro trials.

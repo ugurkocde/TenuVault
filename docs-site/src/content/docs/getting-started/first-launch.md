@@ -21,6 +21,13 @@ While no tenant is connected, TenuVault always opens the guided setup, **Set up 
 
 To buy a license or ask for an Enterprise invoice, use the **License** page after setup. See [Activate and manage your license](/licensing/manage/).
 
+<figure class="docs-screenshot" data-focus="31.7 64 36.6 10.7">
+  <a href="/images/screenshots/welcome.webp" aria-label="Open full-size screenshot of the welcome screen on macOS with Connect your tenant above the license key link">
+    <img src="/images/screenshots/welcome.webp" alt="The welcome screen on macOS with Connect your tenant above the license key link" width="1376" height="1176" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select Connect your tenant to start setup. You can connect without entering a license key.</figcaption>
+</figure>
+
 ## Connect your tenant
 
 Select **Connect your tenant**. Intune starts selected. Select any additional service you want to connect. Entra ID includes Conditional Access.
