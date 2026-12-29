@@ -20,7 +20,7 @@ await store.createContainer(account, BACKUP_CONTAINER)
 await put("DeviceConfigurations/one.json", body)
 await put("ConditionalAccessPolicies/other.json", body)
 await put("metadata.json", JSON.stringify({ TenantId: tenant, BackupFolder: folder, Items: {
-  "DeviceConfigurations/one": { file: "one.json", sha256 },
+  "DeviceConfigurations/one": { file: "one.json", displayName: "Contoso Wi-Fi password=contoso-test-only", sha256 },
   "ConditionalAccessPolicies/other": { file: "other.json", sha256 },
 } }))
 // Only the digest returns to the test. The generated value and key never go to logs.

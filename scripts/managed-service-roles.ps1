@@ -1,10 +1,11 @@
 # Dot-sourced by managed-service-smoke.ps1 on a disposable Windows runner.
-function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
+function Start-ProfileClient($User, $Request, [switch]$FileCheck, [string]$ProfileScript, [switch]$HoldInput) {
     $info = [Diagnostics.ProcessStartInfo]::new("$bin\TenuVault.Service.exe", "client $id")
     if ($Request -is [array]) { $info.Arguments = "session $id" }
-    if ($FileCheck) {
+    if ($FileCheck -or $ProfileScript) {
         $info.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
         $check = "try { [void][IO.Directory]::GetFiles('$data\Backups'); exit 1 } catch [UnauthorizedAccessException] { exit 0 } catch { exit 2 }"
+        if ($ProfileScript) { $check = $ProfileScript }
         $info.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($check))
     }
     $info.WorkingDirectory = $bin
@@ -22,13 +23,13 @@ function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
     # Drain both pipes immediately, including when two clients race an edit.
     $output = $child.StandardOutput.ReadToEndAsync()
     [void]$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-    if (!$FileCheck) {
+    if (!$FileCheck -and !$ProfileScript) {
         foreach ($frame in @($Request)) {
             $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{request=$frame} -Compress -Depth 20) + "`n")
             $child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
         }
     }
-    $child.StandardInput.Close()
+    if (!$HoldInput) { $child.StandardInput.Close() }
     return @{Process=$child;Output=$output}
 }
 function Stop-ProfileClient($Process) {
@@ -208,6 +209,201 @@ function Test-ExpiredAccess {
     Receive-ProfileClient (Start-ProfileClient $viewer $read) 4
 }
 
+# The runner can be on a non-default window station. Open its actual USER objects
+# with WRITE_DAC, snapshot just their DACLs and restore them in reverse order.
+function Initialize-DesktopAccess {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+
+public sealed class SmokeDesktopAccess : IDisposable {
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
+    [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int size, out int needed);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr OpenWindowStation(string name, bool inherit, int access);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern IntPtr OpenDesktop(string name, int flags, bool inherit, int access);
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern bool GetUserObjectSecurity(IntPtr handle, ref int info, byte[] buffer, int size, out int needed);
+    [DllImport("user32.dll", SetLastError=true)]
+    static extern bool SetUserObjectSecurity(IntPtr handle, ref int info, byte[] buffer);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr handle);
+    [DllImport("user32.dll")] static extern bool CloseWindowStation(IntPtr handle);
+
+    readonly bool desktop;
+    readonly IntPtr handle;
+    readonly byte[] original;
+
+    public SmokeDesktopAccess(bool desktop) {
+        this.desktop = desktop;
+        IntPtr current = desktop ? GetThreadDesktop(GetCurrentThreadId()) : GetProcessWindowStation();
+        var name = new StringBuilder(512);
+        int needed;
+        if (!GetUserObjectInformation(current, 2, name, name.Capacity * 2, out needed))
+            throw new Win32Exception();
+        // READ_CONTROL | WRITE_DAC. Desktop security also requires READOBJECTS and WRITEOBJECTS.
+        handle = desktop ? OpenDesktop(name.ToString(), 0, false, 0x60081)
+                         : OpenWindowStation(name.ToString(), false, 0x60000);
+        if (handle == IntPtr.Zero) throw new Win32Exception();
+        try {
+            int info = 4;
+            GetUserObjectSecurity(handle, ref info, null, 0, out needed);
+            original = new byte[needed];
+            if (!GetUserObjectSecurity(handle, ref info, original, needed, out needed))
+                throw new Win32Exception();
+        } catch { Close(); throw; }
+    }
+
+    public void Grant(string[] users) {
+        var descriptor = new RawSecurityDescriptor(original, 0);
+        var acl = descriptor.DiscretionaryAcl;
+        if (acl == null) throw new InvalidOperationException("Missing desktop DACL");
+        foreach (string user in users) {
+            // Object-specific rights and READ_CONTROL only. No WRITE_DAC or WRITE_OWNER.
+            acl.InsertAce(acl.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+                desktop ? 0x201ff : 0x2037f, new SecurityIdentifier(user), false, null));
+        }
+        var bytes = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(bytes, 0);
+        Set(bytes);
+    }
+
+    void Set(byte[] bytes) {
+        int info = 4;
+        if (!SetUserObjectSecurity(handle, ref info, bytes)) throw new Win32Exception();
+    }
+    void Close() {
+        if (desktop) CloseDesktop(handle);
+        else CloseWindowStation(handle);
+    }
+    public void Dispose() {
+        try { Set(original); } finally { Close(); }
+    }
+}
+'@
+}
+
+function Test-PackagedProfiles($Driver) {
+    $apps = @()
+    $station = $desktop = $null
+    $phase = 'window station permissions'
+    try {
+        Initialize-DesktopAccess
+        $sids = [string[]]@($admin.Sid,$viewer.Sid)
+        $station = [SmokeDesktopAccess]::new($false)
+        $station.Grant($sids)
+        $phase = 'desktop permissions'
+        $desktop = [SmokeDesktopAccess]::new($true)
+        $desktop.Grant($sids)
+        foreach ($user in @($admin,$viewer)) {
+            $phase = "prepare profile $($user.Name)"
+            $homePath = (Get-CimInstance Win32_UserProfile -Filter "SID='$($user.Sid)'").LocalPath
+            if (!$homePath) { throw 'Missing loaded user profile path' }
+            $dir = Join-Path $homePath 'AppData\Local\TenuVaultSmoke'
+            # Keep HKCU loaded while the elevated runner writes the update policy.
+            # Software\Policies can be read-only for a standard user.
+            $preparation = Start-ProfileClient $user $null -ProfileScript '[void][Console]::ReadLine()' -HoldInput
+            try {
+                $hive = [Microsoft.Win32.Registry]::Users.OpenSubKey($user.Sid,$true)
+                if (!$hive) { throw 'Profile registry hive was not loaded' }
+                try {
+                    $key = $hive.CreateSubKey('Software\Policies\TenuVault')
+                    try { $key.SetValue('DisableAutoUpdate',1,[Microsoft.Win32.RegistryValueKind]::DWord) }
+                    finally { $key.Dispose() }
+                } finally { $hive.Dispose() }
+            } finally { $preparation.Process.StandardInput.Close() }
+            Receive-ProfileClient $preparation
+            $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+            try { $listener.Start(); $port = $listener.LocalEndpoint.Port } finally { $listener.Stop() }
+            if ($apps.Count -and $apps[0].Port -eq $port) { throw 'Duplicate debugging port' }
+            $phase = "launch $($user.Name) on loopback port $port"
+            Write-Host "Desktop profiles: $phase"
+            $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe")
+            $info.Arguments = "--user-data-dir=`"$dir`" --remote-debugging-port=$port --proxy-server=http://127.0.0.1:1 --disable-gpu"
+            $info.WorkingDirectory = $install
+            $info.UseShellExecute = $false
+            $info.LoadUserProfile = $true
+            $info.UserName = $user.Name
+            $info.Domain = $env:COMPUTERNAME
+            $info.Password = $user.Password
+            $info.RedirectStandardInput = $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+            $child = [Diagnostics.Process]::Start($info)
+            $apps += @{Process=$child;Port=$port;User=$user;Dir=$dir}
+            $child.StandardInput.Close()
+            [void]$child.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+            [void]$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        }
+        $phase = 'renderer driver'
+        # Parentheses keep native arguments scalar in Windows PowerShell.
+        & $FixtureRuntime --no-warnings $Driver --profiles $id ($apps[0].Port) ($admin.Sid) ($apps[1].Port) ($viewer.Sid) ($viewerGroup.SID.Value)
+        if ($LASTEXITCODE) { throw "Desktop driver failed ($LASTEXITCODE)" }
+        $phase = 'cross-profile directory and file access'
+        foreach ($app in $apps) {
+            if (!(Test-Path -LiteralPath "$($app.Dir)\app-state.bin" -PathType Leaf)) { throw 'Packaged app did not create its profile store' }
+            $other = $apps | Where-Object { $_.Port -ne $app.Port }
+            $check = @'
+try { [void][IO.Directory]::GetFiles('OTHER'); exit 1 } catch [UnauthorizedAccessException] {} catch { exit 2 }
+try { [void][IO.File]::ReadAllBytes('OTHER\app-state.bin'); exit 3 } catch [UnauthorizedAccessException] {} catch { exit 4 }
+exit 0
+'@
+            Receive-ProfileClient (Start-ProfileClient $app.User $null -ProfileScript ($check.Replace('OTHER',$other.Dir.Replace("'","''"))))
+        }
+        foreach ($app in $apps) {
+            if ($app.Process.HasExited) { throw 'Packaged desktop exited before cleanup' }
+        }
+    } finally {
+        Write-Host "Desktop profiles: last phase $phase"
+        $failed = $false
+        foreach ($app in $apps) {
+            $child = $app.Process
+            try {
+                if ($child.HasExited) {
+                    Write-Host "Desktop $($app.User.Name) exited with code $($child.ExitCode)"
+                } else {
+                    Write-Host "Stopping desktop $($app.User.Name) PID $($child.Id)"
+                    & "$env:SystemRoot\System32\taskkill.exe" /PID $child.Id /T /F | Out-Null
+                }
+            } catch { Write-Warning $_.Exception.Message }
+        }
+        # A browser crash or a failed tree kill can leave Chromium and pipe clients behind.
+        try {
+            foreach ($proc in Get-CimInstance Win32_Process -Filter "Name='TenuVault.exe' OR Name='TenuVault.Service.exe'") {
+                if ($proc.ExecutablePath -notin @("$install\TenuVault.exe",$helper)) { continue }
+                try { $owner = (Invoke-CimMethod -InputObject $proc -MethodName GetOwnerSid).Sid }
+                catch {
+                    if (Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue) { throw }
+                    continue
+                }
+                if ($owner -in $sids) {
+                    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+                }
+            }
+        } catch { Write-Warning $_.Exception.Message; $failed = $true }
+        foreach ($app in $apps) {
+            try {
+                if (!$app.Process.WaitForExit(5000)) { throw 'Desktop process did not stop' }
+                if ([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port -contains $app.Port) {
+                    throw "Debug port $($app.Port) still listening"
+                }
+            } catch { Write-Warning $_.Exception.Message; $failed = $true }
+            finally { $app.Process.Dispose() }
+        }
+        foreach ($acl in @($desktop,$station)) {
+            if ($null -ne $acl) {
+                try { $acl.Dispose() } catch { Write-Warning $_.Exception.Message; $failed = $true }
+            }
+        }
+        if ($failed) { throw 'Could not clean up packaged desktops or restore USER permissions' }
+    }
+}
+
 function Test-RoleProfiles {
     $clients = [Collections.ArrayList]::new()
     $usersCreated = @()
@@ -346,8 +542,10 @@ function Test-RoleProfiles {
         if ($automatic.status.serviceVersion -ne $version -or $automatic.status.mode -ne 'roles' -or
             $automatic.access.revision -ne 4) { throw 'Automatic update changed access' }
         Write-Host 'Roles: Packaged desktop'
-        & $FixtureRuntime --no-warnings (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\managed-service-desktop.mjs') "$install\TenuVault.exe" $id
+        $driver = Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\managed-service-desktop.mjs'
+        & $FixtureRuntime --no-warnings $driver "$install\TenuVault.exe" $id
         if ($LASTEXITCODE) { throw 'Packaged desktop access check failed' }
+        Test-PackagedProfiles $driver
         Write-Host 'Roles: Repair unreadable policy'
         # Only the disposable service database is modified. Repair through the public admin command.
         $original = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
