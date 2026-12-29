@@ -6,10 +6,12 @@ import { promisify } from "node:util"
 import { app } from "electron"
 import electronUpdater, { CancellationToken } from "electron-updater"
 import type { UpdateStatus } from "../shared/ipc"
+import type { KeyValueStore } from "./storage/secure-store"
 import { RELEASE_FEED, ReleaseProvider } from "./update-provider"
 
 const { autoUpdater } = electronUpdater
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
+const INSTALL_ATTEMPT = "updates.installAttempt"
 
 type PolicyName = "DisableAutoUpdate" | "DisableSetupDiagnostics" | "DisableLocalMcp"
 
@@ -130,8 +132,7 @@ export class Updates {
   private generation = 0
   private checking: { generation: number; done: Promise<void> } | null = null
   private downloading: { generation: number; token: CancellationToken; done: Promise<void> } | null = null
-  private installing = false
-  private quitAfterInstallError = false
+  private previousInstall: UpdateStatus["previousInstall"]
 
   /** Answers authentication challenges of update checks and downloads, such as a proxy that asks for a sign-in. */
   onLogin(listener: (authInfo: Electron.AuthInfo, callback: (username?: string, password?: string) => void) => void): void {
@@ -139,7 +140,7 @@ export class Updates {
     autoUpdater.on("login", (authInfo, callback) => listener(authInfo, (username, password) => callback(username ?? "", password ?? "")))
   }
 
-  constructor(private readonly notify: (status: UpdateStatus) => void) {
+  constructor(private readonly notify: (status: UpdateStatus) => void, private readonly store?: KeyValueStore) {
     if (typeof __TV_LAB_BUILD__ !== "undefined" && __TV_LAB_BUILD__) {
       this.status = { state: "disabled" }
       return
@@ -166,12 +167,15 @@ export class Updates {
       if (!this.enabled || this.checking?.generation !== this.generation) return
       this.version = info.version
       this.set({ state: "downloading", version: info.version, percent: 0 })
-      // Failures also arrive as error events.
       const download = { generation: this.generation, token: new CancellationToken(), done: Promise.resolve() }
       this.downloading = download
       download.done = Promise.resolve()
-        .then(() => autoUpdater.downloadUpdate(download.token))
-        .then(() => {}, () => {})
+        .then(async () => { await autoUpdater.downloadUpdate(download.token) })
+        .catch((error: unknown) => {
+          // Most failures already emitted an error. A rejected request alone must
+          // also leave the downloading state so the user can retry.
+          if (this.downloading === download && !download.token.cancelled && this.status.state === "downloading") this.failed(error)
+        })
         .finally(() => {
           if (this.downloading === download) this.downloading = null
         })
@@ -179,17 +183,9 @@ export class Updates {
     autoUpdater.on("update-downloaded", (info) => {
       if (this.currentActivity()) this.set({ state: "ready", version: info.version })
     })
-    autoUpdater.on("error", (error) => {
-      const quitAfterError = this.quitAfterInstallError
-      if (!this.currentActivity() && !quitAfterError) return
-      // Also reports a setup program that could not be started, so installing may be tried again.
-      this.installing = false
-      this.quitAfterInstallError = false
-      this.set({ state: "error", message: error.message })
-      if (quitAfterError) app.quit()
-    })
+    autoUpdater.on("error", (error) => this.failed(error))
     app.on("before-quit", (event) => {
-      if (!this.enabled || this.status.state !== "ready" || this.installing) return
+      if (!this.enabled || this.status.state !== "ready") return
       event.preventDefault()
       void this.install(true)
     })
@@ -200,12 +196,43 @@ export class Updates {
   private nightly: boolean | null = null
 
   current(): UpdateStatus {
-    return this.status
+    return this.previousInstall ? { ...this.status, previousInstall: this.previousInstall } : this.status
+  }
+
+  // Only an interactive packaged launch configures updates. A scheduler process
+  // must not consume this record. Match the original version, not semver order:
+  // returning from nightly to stable can deliberately install an older version.
+  private readInstallAttempt(): void {
+    if (!this.store) return
+    try {
+      const saved = this.store.get(INSTALL_ATTEMPT)
+      if (!saved) return
+      this.store.delete(INSTALL_ATTEMPT)
+      const attempt: Partial<NonNullable<UpdateStatus["previousInstall"]>> | null = JSON.parse(saved)
+      if (attempt?.runningVersion === app.getVersion() && typeof attempt.version === "string" &&
+          attempt.version !== attempt.runningVersion && typeof attempt.onQuit === "boolean") {
+        const { runningVersion, version, onQuit } = attempt
+        this.previousInstall = { runningVersion, version, onQuit }
+      }
+    } catch {
+      // Feedback is best effort. A damaged record must not block startup or updates.
+    }
+  }
+
+  private failed(error: unknown): void {
+    if (!this.currentActivity()) return
+    const status = this.status
+    const phase = status.state === "installing" ? "install" : status.state === "downloading" ? "download" : undefined
+    this.set({ state: "error", phase, message: error instanceof Error ? error.message : String(error) })
+    // A user who chose Quit still expects the app to close after a failed install.
+    if (status.state === "installing" && status.onQuit) app.quit()
   }
 
   /** Starts or stops background checks and picks the release channel. Development builds never update. */
   configure(enabled: boolean, nightly: boolean): void {
+    if (this.nightly === null && enabled && app.isPackaged) this.readInstallAttempt()
     const channelChanged = this.nightly !== null && nightly !== this.nightly
+    if (!enabled || channelChanged) this.previousInstall = undefined
     this.useChannel(nightly)
     if (this.timer) clearInterval(this.timer)
     if (this.startupTimer) clearTimeout(this.startupTimer)
@@ -233,7 +260,7 @@ export class Updates {
            (this.downloading && this.downloading.generation !== this.generation)) {
       await Promise.all([this.checking?.done, this.downloading?.done])
     }
-    if (!this.enabled || this.status.state === "ready" || this.downloading) return this.status
+    if (!this.enabled || this.status.state === "ready" || this.status.state === "installing" || this.downloading) return this.current()
     if (!this.checking) {
       const generation = this.generation
       const checking = { generation, done: Promise.resolve().then(() => this.run(generation)) }
@@ -243,7 +270,7 @@ export class Updates {
       })
     }
     await this.checking.done
-    return this.status
+    return this.current()
   }
 
   private async run(generation: number): Promise<void> {
@@ -251,43 +278,43 @@ export class Updates {
     try {
       await autoUpdater.checkForUpdates()
     } catch (error) {
-      if (generation === this.generation) this.set({ state: "error", message: error instanceof Error ? error.message : String(error) })
+      if (generation === this.generation && this.status.state !== "error") this.failed(error)
     }
   }
 
-  /** Restarts into a downloaded update, or with `onQuit` installs it silently while quitting. False when nothing was installed. */
+  /** True when the installer was started. Only the next launch can confirm the installed version. */
   async install(onQuit = false): Promise<boolean> {
-    if (!this.enabled || this.status.state !== "ready" || this.installing) return false
-    this.installing = true
+    if (!this.enabled || this.status.state !== "ready") return false
+    const installing: UpdateStatus = { state: "installing", version: this.status.version, onQuit }
+    this.set(installing)
     const generation = this.generation
     const rejected = await stagedSetupRejected()
     // Updates may have been turned off while the check ran; then nothing is installed.
-    if (!this.enabled || this.status.state !== "ready" || generation !== this.generation) {
-      this.installing = false
-      if (onQuit) app.quit()
+    if (!this.enabled || this.current().state !== "installing" || generation !== this.generation) {
+      if (onQuit && this.current().state !== "error") app.quit()
       return false
+    }
+    if (rejected === null || onQuit) {
+      try {
+        this.store?.set(INSTALL_ATTEMPT, JSON.stringify({ runningVersion: app.getVersion(), version: installing.version, onQuit }))
+      } catch {
+        // A storage failure must not prevent a verified update.
+      }
     }
     if (rejected !== null) {
-      this.installing = false
-      this.set({ state: "error", message: `The downloaded update was not installed: ${rejected}` })
-      if (onQuit) app.quit()
+      this.failed(new Error(rejected))
       return false
     }
-    if (!onQuit) {
-      autoUpdater.quitAndInstall()
-      // An installer that fails to start reports an error right away, which clears installing.
-      return this.installing
+    try {
+      // Assisted NSIS honors --force-run only in silent mode. Squirrel uses
+      // autoRunAppAfterInstall instead and must finish staging before we quit.
+      autoUpdater.autoRunAppAfterInstall = !onQuit
+      if (process.platform === "darwin") autoUpdater.quitAndInstall()
+      else autoUpdater.quitAndInstall(true, !onQuit)
+    } catch (error) {
+      this.failed(error)
     }
-    // macOS must let Squirrel fetch the selected update before quitting.
-    if (process.platform === "darwin") {
-      this.quitAfterInstallError = true
-      autoUpdater.quitAndInstall()
-      return this.installing
-    }
-    // Quits like quitAndInstall does after starting the setup program, and also when it could not.
-    autoUpdater.quitAndInstall(true, false)
-    setImmediate(() => app.quit())
-    return true
+    return this.current().state === "installing"
   }
 
   /**
@@ -318,6 +345,6 @@ export class Updates {
     // Events from a check that was running when updates were turned off are ignored.
     if (!this.enabled && status.state !== "disabled") return
     this.status = status
-    this.notify(status)
+    this.notify(this.current())
   }
 }

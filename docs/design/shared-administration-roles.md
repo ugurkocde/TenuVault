@@ -13,6 +13,17 @@ An update never changes the mode. An elevated host administrator turns roles on 
 
 The service command line is the only record of the mode. The host requires the exact argument count, so a 0.7.0 host refuses a `roles` command line. `TenuVault.Service.exe mode <tenant>` prints `none`, `operators` or `roles` from the service registration and works for every local user.
 
+## Database compatibility
+
+| Access mode | Single destination (legacy `secondary`) | Multiple destinations (`destinations` array) |
+| --- | --- | --- |
+| Operators | 2 | 4 |
+| Roles | 3 | 5 |
+
+The array selects the queue format even when empty or holding one destination. New installations and explicit redeployments use it. A binary update leaves the deployment and queue format unchanged. A switch keeps the existing queue format and moves 2 to 3 or 4 to 5. Redeployment migrates 2 to 4 or 3 to 5, retaining each queued job, retry state, assignment and activity record. A removed destination's pending jobs stay bound to its ID until it returns or an Administrator confirms discard.
+
+The host and worker use protocol 2. A protocol 1 desktop can connect to an operators service with a matching schema (2 for the original desktop, 4 for the multi-destination desktop). The new desktop accepts both operator versions. Roles always require protocol 2 and caller rights. Version 3 is reserved for roles even though it predates version 4. A single-destination worker refuses 4 and 5, and an operator worker refuses 3 and 5.
+
 ## Identity
 
 The host impersonates the pipe caller at identification level and reads the user SID and the **enabled** group SIDs from the Windows token. Deny-only groups do not count. The host passes them to the worker with each request. Neither the desktop nor a request body can supply an identity. Nested domain groups work because Windows expands them at sign-in. A membership change applies at the next Windows sign-in, while an assignment change applies to the next request.
@@ -98,7 +109,7 @@ A temporary outage disables open shared settings forms while keeping their draft
 | add `-KeepOperatorAccess` | Also gives the previous operator group all five roles, both workloads and both sensitive permissions, which equals its 0.7.0 rights |
 | `-ResetAccess -AdministratorGroup <group>` | Break glass: adds the group as Administrator, keeps other assignments and records the reset |
 
-Without `-KeepOperatorAccess` the previous group loses access until an Administrator assigns roles. The switch removes the group's read right on the local backup folder. It stops the service, changes the registration, starts it and runs the health check. A failure restores the previous registration, access rules and database. The database version changes only when roles are enabled, so an ordinary update can still roll back. A worker started in `operators` mode refuses a database that has roles.
+Without `-KeepOperatorAccess` the previous group loses access until an Administrator assigns roles. The switch removes the group's read right on the local backup folder. It stops the service, changes the registration, starts it and runs the health check. A failure restores the previous registration, access rules and database. Before a switch or reinstall, the installer verifies copies of the deployment, service key, encrypted state and SQLite database including its sidecars. It checks the restored files again on rollback. A worker started in `operators` mode refuses a database that has roles.
 
 ## Boundary
 
@@ -106,7 +117,7 @@ Roles control what TenuVault and its service do. They do not control independent
 
 - Host administrators, SYSTEM and anyone who can change the service, its folder or the installed app can bypass roles.
 - A user with an Azure Blob data role, a storage key, a SAS or file rights can read backups outside TenuVault. Backups in Azure are not encrypted by TenuVault.
-- Anyone with bucket read access can read S3 JSON copies, including secrets, regardless of TenuVault roles. For restricted users, limit bucket access or use the encrypted format and keep the recovery key separate.
+- New S3 destinations use TenuVault encryption by default. Existing formats stay unchanged on update. Anyone with bucket read access can read opt-in S3 JSON copies, including secrets, regardless of TenuVault roles. For restricted users, limit bucket access or use the encrypted format and keep the recovery key separate.
 - A user with Microsoft admin rights can change the tenant in the portal, with Graph or with a TenuVault copy on another computer.
 - Someone who exported a recovery key or raw backup keeps it after their role is removed.
 

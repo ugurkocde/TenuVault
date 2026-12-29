@@ -64,7 +64,8 @@
     font-size: 7.8pt;
   }
   .strip b { color: #fff; }
-  .page2 ul li { font-size: 7.8pt; }
+  .page2 ul li { font-size: 8.6pt; }
+  a { color: #85422e; text-underline-offset: 1.5px; }
 
   /* Cards */
   .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4mm; margin-top: 4mm; }
@@ -107,8 +108,8 @@
   }
   td { padding: 1mm 2mm 1mm 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   table.perms td { padding: 0.6mm 2mm 0.6mm 0; }
-  table.flows td { padding: 0.5mm 2mm 0.5mm 0; font-size: 7.5pt; line-height: 1.22; }
-  table.flows code { font-size: 7.1pt; }
+  table.flows td { padding: 0.5mm 2mm 0.5mm 0; font-size: 7.9pt; line-height: 1.24; }
+  table.flows code { font-size: 7.4pt; }
   td.purpose { font-weight: 600; color: var(--ink); white-space: nowrap; }
   code, .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 7.6pt; color: var(--ink); }
   td.dest { white-space: nowrap; }
@@ -187,33 +188,30 @@
           <div class="sub">Security and architecture overview</div>
         </div>
       </div>
-      <div class="meta">Revision 3<br>9 November 2026</div>
+      <div class="meta">Revision 4<br>29 December 2026</div>
     </div>
-    <h1>Runs locally. Your app registration. Your storage.</h1>
-    <p>TenuVault Desktop backs up, compares and restores Intune configuration from the admin's computer. It signs in
-      through an app registration you create in your own tenant and talks directly to Microsoft Graph and, if you choose,
-      your own Azure Storage account. Your Intune data, backups and Microsoft access tokens never pass through a vendor server,
-      except feedback the admin chooses to send (see the table).</p>
+    <h1>Where tenant data goes and who can change it</h1>
+    <p>TenuVault Desktop connects directly to Microsoft Graph for Intune and Entra ID. You choose the backup
+      storage and control access to it. Licensing uses a separate vendor service. Review optional sharing
+      features before enabling them on an administrator's computer.</p>
   </header>
 
   <div class="content">
     <div class="cards">
       <div class="card">
-        <h3>Your own app registration</h3>
-        <p>You create it in your tenant with the included script. No vendor app, no vendor client ID, no secret or
-          certificate, no consent to a third party. Delete it and the app stops working.</p>
+        <h3>Interactive sign-in</h3>
+        <p>Use your own Entra app registration or the TenuVault app when available. An administrator grants consent.
+          Delegated requests use the signed-in person's privileges and remain subject to Conditional Access.</p>
       </div>
       <div class="card">
-        <h3>Delegated access, admin in control</h3>
-        <p>Every call runs as the signed-in admin and is limited by their Intune role. Intune changes only when an admin
-          starts a restore, drift revert, baseline deployment, CIS remediation or its undo. An optional read-only
-          Backup Reader can run scheduled backups only; it cannot change Intune or delete backups.</p>
+        <h3>Unattended access</h3>
+        <p>The optional Backup Reader and Azure Automation use application permissions for Graph reads.
+          Review workload identity policies and storage roles separately from user access.</p>
       </div>
       <div class="card">
-        <h3>Backups stay with you</h3>
-        <p>Backups on local disk are encrypted on the computer with AES-256-GCM. Backups in your own Azure Storage
-          account are protected by Azure encryption at rest and your role assignments. No vendor server stores or
-          processes Intune data, except opt-in feedback. No crash reporting; setup diagnostics only if a new install opts in, never tenant data.</p>
+        <h3>Backup locations</h3>
+        <p>Keep primary backups encrypted locally or in your Azure storage account. Optional copies can go
+          to Amazon S3 and up to two folders or shares. TenuVault's licensing service receives no backup contents.</p>
       </div>
     </div>
 
@@ -238,9 +236,9 @@
         <text x="46" y="99" font-size="12" fill="#55504a">Sign-in via system browser</text>
         <text x="46" y="118" font-size="12" fill="#55504a">Tokens encrypted by the OS (DPAPI or Keychain)</text>
         <text x="46" y="137" font-size="12" fill="#55504a">Local backups encrypted before they are written</text>
-        <text x="46" y="156" font-size="12" fill="#55504a">Scheduled backups run as the signed-in admin</text>
-        <text x="46" y="175" font-size="12" fill="#55504a">Writes only when an admin starts a change</text>
-        <text x="46" y="194" font-size="12" fill="#55504a">No crash reporting; setup diagnostics opt-in only</text>
+        <text x="46" y="156" font-size="12" fill="#55504a">Personal schedule or shared Windows service</text>
+        <text x="46" y="175" font-size="12" fill="#55504a">Optional copies to S3 and up to two folders</text>
+        <text x="46" y="194" font-size="12" fill="#55504a">Optional local MCP and setup diagnostics</text>
 
         <path d="M210 202 L210 232" stroke="#c94b30" stroke-width="1.8" fill="none" marker-end="url(#arr)"/>
         <rect x="30" y="236" width="360" height="66" rx="8" fill="#ffffff" stroke="#c9c4bd" stroke-dasharray="5 4"/>
@@ -254,95 +252,62 @@
 
         <rect x="510" y="50" width="360" height="56" rx="8" fill="#fbf1ed" stroke="#e8c3b7"/>
         <text x="526" y="73" font-size="13.5" font-weight="700" fill="#1f1d1b">Microsoft Entra ID</text>
-        <text x="526" y="93" font-size="12" fill="#55504a">Your app registration, MFA, Conditional Access</text>
+        <text x="526" y="93" font-size="12" fill="#55504a">Sign-in, app registration and Conditional Access</text>
 
         <rect x="510" y="116" width="360" height="56" rx="8" fill="#fbf1ed" stroke="#e8c3b7"/>
-        <text x="526" y="139" font-size="13.5" font-weight="700" fill="#1f1d1b">Microsoft Graph (Intune)</text>
+        <text x="526" y="139" font-size="13.5" font-weight="700" fill="#1f1d1b">Microsoft Graph (Intune and Entra ID)</text>
         <text x="526" y="159" font-size="12" fill="#55504a">Reads for backup and drift, writes for admin changes</text>
 
         <rect x="510" y="182" width="360" height="58" rx="8" fill="#ffffff" stroke="#e8c3b7" stroke-dasharray="5 4"/>
         <text x="526" y="205" font-size="13.5" font-weight="700" fill="#1f1d1b">Your Azure Storage account (optional)</text>
-        <text x="526" y="225" font-size="12" fill="#55504a">Backups, audit log, tenant metadata (Azure encryption)</text>
+        <text x="526" y="225" font-size="12" fill="#55504a">Backups, audit log and tenant metadata</text>
 
         <!-- Arrows to tenant -->
         <path d="M391 78 L508 78" stroke="#c94b30" stroke-width="1.8" fill="none" marker-start="url(#arr)" marker-end="url(#arr)"/>
-        <text x="400" y="70" font-size="11.5" fill="#1f1d1b">1. Sign in</text>
+        <text x="417" y="70" font-size="11.5" fill="#1f1d1b">1. Sign in</text>
         <path d="M391 144 L508 144" stroke="#c94b30" stroke-width="1.8" fill="none" marker-start="url(#arr)" marker-end="url(#arr)"/>
-        <text x="400" y="136" font-size="11.5" fill="#1f1d1b">2. Read, restore</text>
+        <text x="414" y="136" font-size="11.5" fill="#1f1d1b">2. Read or write</text>
         <path d="M391 190 L508 210" stroke="#c94b30" stroke-width="1.8" fill="none" marker-start="url(#arr)" marker-end="url(#arr)"/>
-        <text x="412" y="216" font-size="11.5" fill="#1f1d1b">3. Store</text>
+        <text x="417" y="216" font-size="11.5" fill="#1f1d1b">3. Store</text>
 
         <!-- Vendor -->
-        <path d="M300 202 C 330 290, 420 298, 508 294" stroke="#9a948d" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrg)"/>
+        <path d="M376 202 C 427 252, 415 294, 508 294" stroke="#9a948d" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrg)"/>
         <rect x="510" y="264" width="380" height="64" rx="8" fill="#ffffff" stroke="#9a948d" stroke-dasharray="5 4"/>
         <text x="526" y="284" font-size="12.5" font-weight="700" fill="#1f1d1b">4. License, CIS content and updates</text>
-        <text x="526" y="302" font-size="11.5" fill="#55504a">tenuvault.com and github.com. Metadata only,</text>
-        <text x="526" y="318" font-size="11.5" fill="#55504a">plus feedback the admin chooses to send.</text>
+        <text x="526" y="302" font-size="11.5" fill="#55504a">tenuvault.com and GitHub receive requests.</text>
+        <text x="526" y="318" font-size="11.5" fill="#55504a">Optional sharing is detailed below.</text>
       </svg>
     </div>
 
-    <h2>Everything that leaves the computer (Intune data only in opt-in feedback)</h2>
+    <h2>Network connections and optional sharing</h2>
     <table class="flows">
       <thead>
-        <tr><th style="width:25mm">Purpose</th><th style="width:47mm">Destination</th><th>What is sent</th></tr>
+        <tr><th style="width:28mm">Purpose</th><th style="width:47mm">Destination</th><th>Data and access</th></tr>
       </thead>
       <tbody>
-        <tr>
-          <td class="purpose">Sign-in</td>
-          <td class="dest"><code>login.microsoftonline.com</code></td>
-          <td>Standard OAuth request to your tenant with your app registration</td>
-        </tr>
-        <tr>
-          <td class="purpose">Intune</td>
-          <td class="dest"><code>graph.microsoft.com</code></td>
-          <td>Requests with the admin's delegated token. Reads for backups and drift; writes only for restores, drift
-            reverts, baseline deployments and CIS remediations an admin starts</td>
-        </tr>
-        <tr>
-          <td class="purpose">Storage picker</td>
-          <td class="dest"><code>management.azure.com</code></td>
-          <td>Optional, read only. Lists subscriptions and storage accounts</td>
-        </tr>
-        <tr>
-          <td class="purpose">Azure backups</td>
-          <td class="dest"><code>&lt;account&gt;.blob.core.windows.net</code></td>
-          <td>Optional. Your own storage account: backup content (plain JSON) and audit log entries.
-            Not used when backups are stored locally</td>
-        </tr>
-        <tr>
-          <td class="purpose">License and CIS</td>
-          <td class="dest"><code>www.tenuvault.com</code></td>
-          <td>License key (if any), tenant ID, random install ID, OS, app version and, when signed in, your client ID and a
-            short-lived Microsoft ID token, of which the service reads only the tenant and client ID (name and UPN are not
-            stored). Checks run at start, every 6 hours, on first use of a tenant and on license changes. On Pro and MSP,
-            opening the CIS page or a benchmark downloads CIS content (signed entitlement, logged)</td>
-        </tr>
-        <tr>
-          <td class="purpose">App Backup</td>
-          <td class="dest"><code>www.tenuvault.com</code><br><code>*.manage.microsoft.com</code><br><code>*.blob.core.windows.net</code></td>
-          <td>Capture, Windows only: a check with just a one-time nonce, then a request to Intune (account, device and
-            app IDs, enrollment certificate, PC name) and the download. Restore uploads to storage Intune names</td>
-        </tr>
-        <tr>
-          <td class="purpose">Feedback</td>
-          <td class="dest"><code>www.tenuvault.com</code></td>
-          <td>Only on Send: their text, optional reply-to email, app version, OS, plan, page, message ID; a screenshot
-            if ticked (may show tenant, policy or user names). Stored up to 12 months; the support email copy is kept</td>
-        </tr>
-        <tr>
-          <td class="purpose">Updates</td>
-          <td class="dest"><code>github.com</code>, <code>*.githubusercontent.com</code></td>
-          <td>Version check and signed installer. Off in Settings or by policy</td>
-        </tr>
-        <tr>
-          <td class="purpose">Baselines</td>
-          <td class="dest"><code>api.github.com</code>, <code>raw.githubusercontent.com</code></td>
-          <td>Optional. Downloads the public OpenIntuneBaseline repository for the OpenIntuneBaseline section. Nothing
-            about your tenant is sent</td>
-        </tr>
+        <tr><td class="purpose">Sign-in</td><td class="dest"><code>login.microsoftonline.com</code></td>
+          <td>Microsoft sign-in and token requests for the selected identity.</td></tr>
+        <tr><td class="purpose">Configuration</td><td class="dest"><code>graph.microsoft.com</code></td>
+          <td>Read selected settings, assignments and directory records. Authorized changes include restores, deployments and remediation.</td></tr>
+        <tr><td class="purpose">Azure</td><td class="dest"><code>management.azure.com</code><br><code>*.blob.core.windows.net</code></td>
+          <td>Resource discovery and optional automation. Your account can hold backups, audit records and tenant metadata.</td></tr>
+        <tr><td class="purpose">Secondary copies</td><td>Customer S3 bucket and folders</td>
+          <td>Backup contents and recovery catalogs. AWS uses the desktop or service account's credentials. Readable JSON exposes content to object readers.</td></tr>
+        <tr><td class="purpose">License and CIS</td><td class="dest"><code>www.tenuvault.com</code></td>
+          <td>License, installation and tenant identifiers, platform and version. Some requests include a client ID and Microsoft ID token, which can contain a name and sign-in address. The service verifies the token and discards it. CIS downloads use a signed entitlement.</td></tr>
+        <tr><td class="purpose">Installer capture</td><td>tenuvault.com and Microsoft<br>device and storage services</td>
+          <td>A capture check sends a random value and, on macOS, the platform. Windows capture uses enrollment and app identifiers with Intune. Restore uploads the encrypted installer to Microsoft.</td></tr>
+        <tr><td class="purpose">Optional support</td><td class="dest"><code>www.tenuvault.com</code></td>
+          <td>Opt-in setup diagnostics include step results, error codes, OS, version and a random ID for 30 days. Feedback can include a reply address and a screenshot containing tenant data if selected.</td></tr>
+        <tr><td class="purpose">Local MCP</td><td>Local client and its provider</td>
+          <td>Off by default. A cloud AI client can forward tool results including names, settings, IDs and assignments outside the tenant.</td></tr>
+        <tr><td class="purpose">Optional alerts</td><td>Graph mail, webhooks, Teams<br>or syslog over TLS</td>
+          <td>Event details may include object names and IDs. Review the selected channels, recipients and their retention policies.</td></tr>
+        <tr><td class="purpose">Updates</td><td>GitHub and asset hosts</td>
+          <td>Release checks, installers, release notes and public OpenIntuneBaseline files. Admins can disable automatic updates by policy.</td></tr>
       </tbody>
     </table>
-    <p class="note">TenuVault services also see the requesting IP address. Browser sign-in contacts Microsoft directly.</p>
+    <p class="note">Network services see the requesting IP address. See <a href="https://docs.tenuvault.com/security/data-flows/">docs.tenuvault.com/security/data-flows/</a> for endpoints and payload details.</p>
   </div>
 
   <div class="footer"><span>TenuVault Desktop, security and architecture overview</span><span>tenuvault.com &nbsp;|&nbsp; Page 1 of 2</span></div>
@@ -352,110 +317,68 @@
 <section class="page page2">
   <header class="strip">
     <span><b>TenuVault Desktop</b> &nbsp;Security and architecture overview</span>
-    <span>Revision 3, 9 November 2026</span>
+    <span>Revision 4, 29 December 2026</span>
   </header>
 
   <div class="content">
-    <h2>Permissions (delegated only, granted by your admin consent)</h2>
+    <h2>Permission examples by operation</h2>
     <table class="perms">
       <thead>
-        <tr><th style="width:74mm">Permission</th><th style="width:20mm">Access</th><th>Used for</th></tr>
+        <tr><th style="width:76mm">Permission</th><th style="width:21mm">Access</th><th>Used for</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>User.Read</code></td><td><span class="tag read">Read</span></td><td>Sign-in</td></tr>
-        <tr><td><code>Organization.Read.All</code></td><td><span class="tag read">Read</span></td><td>Tenant name and domains</td></tr>
-        <tr><td><code>DeviceManagementConfiguration.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Configuration, compliance and endpoint security policies</td></tr>
-        <tr><td><code>DeviceManagementApps.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Apps, app configuration and app protection policies</td></tr>
-        <tr><td><code>DeviceManagementServiceConfig.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Enrollment, Autopilot, terms and conditions, branding</td></tr>
-        <tr><td><code>DeviceManagementScripts.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Scripts and remediations</td></tr>
-        <tr><td><code>DeviceManagementRBAC.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Intune roles, role assignments, scope tags, multi admin approval</td></tr>
-        <tr><td><code>DeviceManagementManagedDevices.Read.All</code></td><td><span class="tag read">Read</span></td><td>Device counts and compliance rate, device categories, clean-up rules. Device records are not stored</td></tr>
-        <tr><td><code>Policy.Read.All</code></td><td><span class="tag read">Read</span></td><td>Requested by the setup script, not used by this version</td></tr>
-        <tr><td><code>Azure Service Management: user_impersonation</code></td><td><span class="tag read">Read</span></td><td>Storage account picker (GET requests only)</td></tr>
-        <tr><td><code>Azure Storage: user_impersonation</code></td><td><span class="tag write">Read, write</span></td><td>Backups and audit log in your storage account</td></tr>
+        <tr><td><code>User.Read</code> and <code>Organization.Read.All</code></td><td><span class="tag read">Read</span></td><td>Sign-in and organization details</td></tr>
+        <tr><td><code>DeviceManagementConfiguration.Read.All</code></td><td><span class="tag read">Read</span></td><td>Intune configuration and compliance policies</td></tr>
+        <tr><td><code>DeviceManagementApps.Read.All</code></td><td><span class="tag read">Read</span></td><td>App metadata and assignments</td></tr>
+        <tr><td><code>DeviceManagementManagedDevices.Read.All</code></td><td><span class="tag read">Read</span></td><td>Device categories and cleanup settings</td></tr>
+        <tr><td><code>Policy.Read.All</code></td><td><span class="tag read">Read</span></td><td>Conditional Access policies and Entra settings</td></tr>
+        <tr><td><code>GroupMember.Read.All</code></td><td><span class="tag read">Read</span></td><td>Groups referenced by policy or app assignments</td></tr>
+        <tr><td><code>Group.Read.All</code></td><td><span class="tag read">Read</span></td><td>Opt-in directory group backup</td></tr>
+        <tr><td><code>DeviceManagementConfiguration.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Restore and change supported Intune policies</td></tr>
+        <tr><td><code>Policy.ReadWrite.ConditionalAccess</code></td><td><span class="tag write">Read, write</span></td><td>Restore Conditional Access with separate approval</td></tr>
+        <tr><td><code>Group.ReadWrite.All</code></td><td><span class="tag write">Read, write</span></td><td>Optional group recreation. Directory recovery needs additional permissions.</td></tr>
       </tbody>
     </table>
-    <p class="note">Plus openid, profile and offline_access. No application permissions, no client secret, no certificate.
-      Only if you add the optional Backup Reader for scheduled backups, a second app registration has read-only
-      application permissions and a certificate whose private key stays on the TenuVault computer.
-      Consent is tenant-wide and tokens carry all consented scopes. Intune calls use Graph beta; the tenant overview also
-      uses v1.0. Write scopes exist for restore; Microsoft enforces the admin's Intune role and scope tags on every call.</p>
-
+    <p class="note">The selected services and connection method determine the required grants. Review delegated scopes, administrator roles and application permissions independently. See <a href="https://docs.tenuvault.com/security/permissions/">docs.tenuvault.com/security/permissions/</a> for the full list.</p>
     <div class="cols">
       <div>
-        <h2>Data on the computer and at rest</h2>
+        <h2>Storage and recovery</h2>
         <ul class="facts">
-          <li><b>Tokens, settings and backup keys</b> are encrypted with DPAPI or a macOS Keychain key, bound to the OS
-            user. The app will not start without OS encryption.</li>
-          <li><b>Local backups</b> use AES-256-GCM per file, with keyed-hash file names so policy names are not visible
-            on disk. Default folder: Documents/TenuVault Backups.</li>
-          <li><b>Azure backups</b> are plain JSON, protected by Azure encryption at rest and your role assignments.
-            Treat blob writers like Intune admins and grant the role only to the admin group. Older Azure backups
-            stay encrypted with the device key.</li>
-          <li><b>Recovery key.</b> Needed for local backups on another computer or after a reinstall, and for older
-            Azure backups. Keep it in a password manager.</li>
-          <li><b>Exports</b> (backup ZIP, reports) are unencrypted. Backups can hold secret
-            values such as OMA-URI settings, so treat exports and the recovery key as sensitive.</li>
-          <li><b>Retention.</b> Backups older than the retention setting (default 30 days) and audit entries older than
-            90 days are deleted.</li>
+          <li><b>Local profiles.</b> Windows DPAPI or macOS Keychain protects the user's settings, tokens and keys. A machine-wide installation keeps separate user profiles.</li>
+          <li><b>Local backups.</b> TenuVault encrypts files with AES-256-GCM and conceals policy names in filenames. Save the recovery key separately before changing computers.</li>
+          <li><b>Azure.</b> Azure encrypts JSON backups at rest. Blob readers can read the contents and writers can change them. Restrict access to a dedicated account. Older encrypted backups may need the original recovery key.</li>
+          <li><b>Multiple administrators.</b> Each admin signs in separately. Admins with access to the same Azure storage account can share backups. Desktop settings and credentials stay in each profile.</li>
+          <li><b>Secondary storage.</b> Folder copies and new S3 destinations use TenuVault encryption by default. S3 also supports readable JSON and AWS KMS. Check the actual format of existing copies and restrict bucket access.</li>
+          <li><b>Retention.</b> Configure secondary retention at the destination. Keep the recovery index and key separate, and verify recovery on another machine.</li>
+          <li><b>Exports.</b> Protect ZIP, PDF and Word files separately. They can contain sensitive settings or identifiers. Sharing a document may create a synced mail draft.</li>
         </ul>
-
-        <h2>Changes to your tenant</h2>
+        <h2>Tenant changes</h2>
         <ul class="facts">
-          <li><b>Admin-started only.</b> Scheduled jobs read Intune and write to backup storage, never to Intune.
-            Restores, reverts, deployments and CIS remediations need an admin to start them.</li>
-          <li><b>Preview and confirm.</b> The live tenant is compared with the backup, and overwriting requires an
-            explicit confirmation. The default restore creates copies, with assignments off.</li>
-          <li><b>Cross-tenant copies</b> are always created unassigned; referenced apps need reviewed mappings.</li>
-          <li><b>Write journal.</b> Restore, revert and OpenIntuneBaseline writes are journaled locally; an unconfirmed write
-            blocks retries until reconciled.</li>
-          <li><b>Audit trail</b> under the admin's name, in your Azure storage or, for local backups, on the computer.
-            Intune also logs every change.</li>
+          <li>Review the target tenant, affected objects, group mappings, assignment filters and exclusions before confirming a write. Recovery drills create unassigned copies.</li>
+          <li>Review uncertain writes in the restore journal before retrying. Use the TenuVault audit trail and Microsoft audit logs to investigate changes.</li>
         </ul>
-        <div class="vendor">
-      <b>Vendor.</b> Ugurlabs UG (haftungsbeschränkt), Düsseldorf, Germany. Licensing at tenuvault.com; keys and payments
-      by Polar, sharing records in Supabase. DPA available on request. Security contact: security@ugurlabs.com
-        </div>
       </div>
-
       <div>
-        <h2>Background backups</h2>
+        <h2>Background jobs</h2>
         <ul class="facts">
-          <li>TenuVault runs backups itself, as the signed-in admin, while it runs in the tray. An optional per-user Task
-            Scheduler task or LaunchAgent starts it at logon. No service account, no stored password, no app-only identity.</li>
-          <li>If the session expires, the backup stops and asks the admin to sign in again.</li>
+          <li><b>Desktop schedule.</b> The user must be signed in to the operating system. Delegated jobs may need renewed Microsoft sign-in. A verified Backup Reader can handle scheduled reads or all reads with app sign-in enabled.</li>
+          <li><b>Shared Windows service.</b> Named operators can manage a schedule on one computer. The service runs while they are signed out with its own reader and storage access. Review operator permissions, the service account and its recovery key.</li>
+          <li><b>Azure Automation.</b> A runbook in your subscription can back up to your storage account using a managed identity. Check its role assignments separately.</li>
+          <li>Choose one scheduler per tenant. Check unread items on each run. Permission gaps can leave a scheduled backup with less coverage than an interactive one.</li>
         </ul>
-
-        <h2>Application hardening</h2>
-        <ul class="facts">
-          <li>Released Windows builds are signed with Azure Trusted Signing; macOS builds are signed and notarized.</li>
-          <li>Electron sandbox, context isolation, no Node.js in the interface, a Content Security Policy limiting scripts
-            and connections to the app, and navigation to other sites blocked.</li>
-          <li>Electron fuses disable run-as-node, NODE_OPTIONS and inspector flags and enforce an integrity-checked app
-            archive, verified in CI.</li>
-          <li>The license service issues an Ed25519-signed entitlement, valid 14 days and verified offline.</li>
-        </ul>
-
-        <h2>Your controls</h2>
+        <h2>Controls for administrators</h2>
         <ul class="checks">
-          <li><b>Assignment required.</b> The setup script can limit sign-in to one admin group. This also decides who can
-            use a license shared with the tenant.</li>
-          <li><b>Conditional Access.</b> Require MFA and a compliant device for this app. Sign-ins appear in your Entra logs.</li>
-          <li><b>Least privilege.</b> Intune roles and scope tags limit what TenuVault sees and changes. With a read-only
-            role, Microsoft rejects restores.</li>
-          <li><b>Storage access.</b> Grant Storage Blob Data Contributor on the backup account only, or keep backups local.</li>
-          <li><b>Update control.</b> Updates download automatically and install on quit. Turn this off in Settings or
-            with the <span class="mono">DisableAutoUpdate</span> policy (HKLM or HKCU <span class="mono">\SOFTWARE\Policies\TenuVault</span>,
-            or managed preference <span class="mono">com.tenuvault.desktop</span>).</li>
-          <li><b>Verify it yourself.</b> Intune audit logs show every change. With Graph activity logs enabled, filter by
-            your client ID to see every call.</li>
-          <li><b>Revoke anytime.</b> Disable or delete the app registration.</li>
+          <li>Use named accounts, MFA and Conditional Access. Review workload identities separately. Disable unneeded registrations and remove unused credentials.</li>
+          <li>Limit access to the computer and backup locations. Anyone controlling an unlocked administrator session may be able to access tenant data.</li>
+          <li>Review optional sharing and restrict Local MCP by policy when appropriate. Approve only trusted clients and providers.</li>
+          <li>Verify signed installers and manage updates. The app uses Electron sandboxing, context isolation and a Content Security Policy.</li>
+          <li>Check backup coverage, test recovery and review audit logs regularly. Keep an independent copy of the recovery instructions.</li>
         </ul>
+        <div class="vendor"><b>Security contact</b> &nbsp; security@ugurlabs.com<br>
+          Ugurlabs UG (haftungsbeschränkt), Düsseldorf, Germany<br>Data processing agreement available on request.</div>
       </div>
     </div>
-
   </div>
-
   <div class="footer"><span>TenuVault Desktop, security and architecture overview</span><span>tenuvault.com &nbsp;|&nbsp; Page 2 of 2</span></div>
 </section>
 

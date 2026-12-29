@@ -2,7 +2,7 @@ import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { firstTenantPlan } from "../components/PlanChoice"
 import { settingsHref } from "../lib/settings-section"
 import { trialName, installationLimit, organizationLicenseRefusal, trialKeyRefusalText } from "../../shared/trial-notices"
-import { TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
+import { TenantPlanFeatures, TenantTrialCard, TenantTrialOptions, TrialActions, TrialKeyRefusalActions, trialEndVisible } from "../components/TenantTrial"
 import { CommunityTenantChoiceButton } from "../components/CommunityTenantPicker"
 import { useEffect, useRef, useState, type MouseEvent } from "react"
 import { Link } from "react-router-dom"
@@ -168,8 +168,8 @@ function InactiveKeyReplacement({ status, busy, onReplace }: { status: LicenseSt
       <p className="text-sm text-gray-700">
         {status.trialEndedAt
           ? status.trialEndedPlan === "msp"
-            ? ui("plans.yourPlanEndedOnDate", { plan: uiKnown(trialName(status.trialEndedPlan)), date: formatDate(status.trialEndedAt) })
-            : ui("plans.yourPlanEndedOnDateOne", { plan: uiKnown(trialName(status.trialEndedPlan)), date: formatDate(status.trialEndedAt) })
+            ? ui("plans.yourPlanEndedOnDate", { plan: uiKnown(trialName(status.trialEndedPlan)), date: formatDateTime(status.trialEndedAt) })
+            : ui("plans.yourPlanEndedOnDateOne", { plan: uiKnown(trialName(status.trialEndedPlan)), date: formatDateTime(status.trialEndedAt) })
           : ui("plans.yourSavedKeyIsNot")}
       </p>
       {status.trialEndedAt && status.tenantTrialsEnabled && <TrialActions source="license-page-trial-ended" />}
@@ -203,7 +203,7 @@ function TrialStatus({ status, busy, onReplace }: { status: LicenseStatus; busy:
         <span className="flex size-9 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
           <Clock className="h-4 w-4" />
         </span>
-        {ui("plans.yourPlanEndsOnDate", { plan: uiKnown(trialName(status.plan)), date: formatDate(status.trialEndsAt), count: daysLeft })}
+        {ui("plans.yourPlanEndsOnDate", { plan: uiKnown(trialName(status.plan)), date: formatDateTime(status.trialEndsAt), count: daysLeft })}
       </p>
       <p className="text-sm text-gray-600">
         {ui("plans.nothingIsChargedWhenIt")}
@@ -271,9 +271,10 @@ function TenantRow({
           </Button>
         )}
       </div>
+      {tenant.entitled && tenant.source !== "trial" && <TenantPlanFeatures tenant={tenant} />}
       {tenant.entitled && tenant.expiresAt && (
         <p className="text-xs text-gray-500">
-          {tenant.validUntil && <>{tenant.trial ? ui("common.trialEndsDate", { date: formatDate(tenant.validUntil) }) : ui("common.validUntilDate", { date: formatDate(tenant.validUntil) })} · </>}
+          {tenant.validUntil && <>{tenant.trial ? ui("common.trialEndsDate", { date: formatDateTime(tenant.validUntil) }) : ui("common.validUntilDate", { date: formatDate(tenant.validUntil) })} · </>}
           {ui("plans.worksOfflineUntilDate", { date: formatDateTime(tenant.expiresAt) })}
           {organization && tenant.displayKey && <> · {ui("plans.organizationLicenseKey", { key: tenant.displayKey })}</>}
         </p>

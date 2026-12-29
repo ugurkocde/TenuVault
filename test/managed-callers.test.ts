@@ -52,6 +52,7 @@ const locals = { definitionIds: [], tenantId, tenant, credentials, selectedTenan
   id: runId, source: backupId, backup: { id: backupId }, review: { runId, id: runId }, approvals: {}, stage: "object",
   exactMembers: false, exactOwners: false, mode: "replace", pageId: runId, operation: "update", allowRemoval: false,
   candidateId: peer, selected: [path], selectedPaths: [path], paths: [path], start: 0, listed: [{ path }], PREVIEW_CHUNK: 100,
+  baseline: backupId, driftPath: path, driftItem: { path }, driftReview: { path, sourceId: peer, sourceHash: "a".repeat(64) }, groupId: peer, confirmed: true,
   assignments: false, largePage: 0, progressId: runId, polledId: runId, target: peer, confirming: { id: runId, targetTenantId: peer },
   record: { key: "intune" }, value: runId, run: { id: runId, runId }, accounts: peer, approvalId: "intune",
   refresh: true, justification: "", format: "csv", ordinaryOnlyCopy: false, next: 0, term: "", cursor: "", selectedBaseline: backupId,
@@ -107,7 +108,8 @@ for (const file of ["restore-wizard", "large-inventory", "recovery-drill"]) {
     const body = evaluate(call.arguments[1]!, state)
     add(route, file === "large-inventory" ? entra : ["/api/restore-validate", "/api/list-backup-contents", "/api/restore-backup/progress"].includes(route) ? "any" : intune, body)
     if (body.selectedPolicies) {
-      add(route, intune, evaluate(call.arguments[1]!, { copying: true }))
+      add(route, intune, evaluate(call.arguments[1]!, { copying: true, driftReview: undefined }))
+      add(route, "both", evaluate(call.arguments[1]!, { assignments: true, resolutions: [{ action: "recreate", sourceGroupId: peer }] }))
       add(route, "both", evaluate(call.arguments[1]!, { batch: { paths: [path, directoryPath] } }))
     }
   }
@@ -129,7 +131,7 @@ const featureState = {
   commit: "main", version: 1, versionId: runId, installId: runId, policyKeys: [], platform: "windows", releaseTag: "", name: "test",
   note: "", archived: false, rebaseId: runId, existingPolicyAction: "skip", framework: {}, body: {}, change: {}, why: "",
   fromId: runId, toId: peer, acknowledgeMigration: true, assessment: { runId, findings: [] }, assign: false, target: { id: runId },
-  scope: { base: {} }, choice: { acknowledged: true }, spec: {}, remove: [], confirmRemoval: false, rollback: false,
+  replaceTargets: {}, scope: { base: {} }, choice: { acknowledged: true }, spec: {}, remove: [], confirmRemoval: false, rollback: false,
   reference: "ref", create: [], findings: [], benchmarkName: "", indexes: [], ui: String, remediationTitle: String, deploymentReferenceLabel: String,
 }
 for (const workflow of features) {
@@ -223,6 +225,13 @@ const ipc = calls("preload/index.ts", "invoke").filter(call => /^"(appSources:|a
     /^appSources:(restore|restoreReview|loadRestoreSettings|assignments|details|printDetails|apps|list)$/.test(channel) ? intune : "any"
   return { channel, args, scope }
 })
+for (const action of ["openIndex", "file", "recover", "index", "retry", "inspect", "abandon"]) {
+  const offline = ["openIndex", "file", "recover"].includes(action)
+  ipc.push({ channel: "backups:copies", args: [peer, { action, offline, ...(!offline && { destinationId: runId }) }], scope: "none" })
+}
+for (const action of ["index", "retryCopies", "discard"]) {
+  ipc.push({ channel: "backups:managed", args: [tenantId, { action, destinationId: peer }], scope: "none" })
+}
 
 beforeAll(() => {
   const values = new Map([

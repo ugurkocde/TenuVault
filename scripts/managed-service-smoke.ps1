@@ -209,9 +209,16 @@ try {
         if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
     }
     Remove-Item -LiteralPath $folder -Recurse -Force
+    foreach ($overlap in @("$data\testcopies\", "$data\TestCopies\Other", "$data\Backups\Other")) {
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies" -AdditionalFolder $overlap
+            throw 'Accepted overlapping copy folders'
+        } catch { if ($_.Exception.Message -notlike 'Choose separate folders*') { throw } }
+    }
     [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
     Write-Host 'Install and verify handshake'
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
+    # Configure all three destinations. Leave S3 unchecked so the smoke test never makes an AWS request.
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies" -AdditionalFolder "$data\TestCopies2" -S3Bucket 'example-archive' -S3Prefix 'test' -S3Region 'eu-west-1' -S3AccountId '123456789012'
     Wait-LockRemoved $lockPath 'Stale installer lock survived installation'
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
@@ -302,9 +309,9 @@ db.close()
     $largeFixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" remove
     if ($LASTEXITCODE) { throw 'Could not remove large activity reply' }
     Write-Output "Read status"
-    $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
+    $initial=Invoke-WorkerCheck '{"protocolVersion":2,"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 2 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 2 -or $initial.status.schemaVersion -ne 4) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -320,12 +327,21 @@ db.close()
     $enabled.request.policy.schedule.enabled=$true
     $denied=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
     if ($denied.error -notlike 'Verify the service*') { throw 'Unverified reader was accepted' }
-    [void](New-Item "$data\TestCopies" -ItemType Directory)
+    $destinations=$initial.status.copies.destinations
+    if ($destinations.Count -ne 3 -or $destinations[2].location.kind -ne 's3') { throw 'Missing deployment destinations' }
+    $copyFolders=@($destinations | Where-Object { $_.location.kind -eq 'folder' })
+    if ($copyFolders.Count -ne 2 -or $copyFolders[0].location.root -ne "$data\TestCopies" -or $copyFolders[1].location.root -ne "$data\TestCopies2") {
+        throw 'Missing copy folders'
+    }
+    foreach ($copy in $copyFolders) { [void](New-Item $copy.location.root -ItemType Directory) }
     $enabled.request.policy.schedule.enabled=$false
     $enabled.request.policy.secondaryId=$initial.status.secondaryId
+    $enabled.request.policy | Add-Member -NotePropertyName additionalId -NotePropertyValue $copyFolders[1].destinationId
     $enabled.request | Add-Member -NotePropertyName connection -NotePropertyValue @{ clientId=$id;name='Contoso Ltd';storage=@{kind='local'} }
     $saved=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
-    if (!(Get-ChildItem "$data\TestCopies" -Filter '*.check')) { throw ('Destination enrollment failed '+$saved.error) }
+    foreach ($copy in $copyFolders) {
+        if (!(Get-ChildItem -LiteralPath $copy.location.root -Filter '*.check')) { throw ('Destination enrollment failed '+$saved.error) }
+    }
     if ($saved.status.connection.clientId -ne $id) { throw 'Operator onboarding missing' }
     if ($saved.status.revision -ne 1) {throw ('Save failed '+$saved.error)}
     $conflict=Invoke-WorkerCheck ($licensed.Replace('ACTION','save'))
@@ -347,19 +363,25 @@ db.prepare("INSERT INTO copies(destination,tenant,backup,digest,name,payload) VA
 db.close()
 process.stdout.write(digest)
 '@
-    $digest = $fixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" $initial.status.secondaryId $id
-    if ($LASTEXITCODE -or !$digest) { throw 'Could not stage local test data' }
-    [void](Invoke-WorkerCheck ($licensed.Replace('ACTION','retryCopies')))
-    for ($attempt=0; $attempt -lt 30; $attempt++) {
-        $tick=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-        if ($tick.status.lastTick -and $tick.status.copies.lastObject -eq "$digest.tvc") { break }
-        Start-Sleep -Milliseconds 250
-    }
-    if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
-        (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
-    $index = (Invoke-WorkerCheck ($licensed.Replace('ACTION','index'))).index
-    if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne "$data\TestCopies") {
-        throw 'Missing verified service recovery entry'
+    foreach ($copy in $copyFolders) {
+        $digest = $fixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" $copy.destinationId $id
+        if ($LASTEXITCODE -or !$digest) { throw 'Could not stage local test data' }
+        $scoped = $licensed.Replace('ACTION','retryCopies') | ConvertFrom-Json
+        $scoped.request | Add-Member -NotePropertyName destinationId -NotePropertyValue $copy.destinationId
+        [void](Invoke-WorkerCheck ($scoped | ConvertTo-Json -Compress -Depth 10))
+        for ($attempt=0; $attempt -lt 30; $attempt++) {
+            $tick=Invoke-WorkerCheck '{"request":{"action":"read"}}'
+            $result=$tick.status.copies.destinations | Where-Object { $_.destinationId -eq $copy.destinationId }
+            if ($tick.status.lastTick -and $result.lastObject -eq "$digest.tvc") { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (!$tick.status.lastTick -or $result.lastObject -ne "$digest.tvc" -or
+            (Get-FileHash (Join-Path $copy.location.root "$digest.tvc")).Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
+        $scoped.request.action = 'index'
+        $index = (Invoke-WorkerCheck ($scoped | ConvertTo-Json -Compress -Depth 10)).index
+        if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne $copy.location.root) {
+            throw 'Missing verified service recovery entry'
+        }
     }
     function Invoke-UpdateTask([bool]$ExpectFailure) {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
@@ -419,13 +441,13 @@ process.stdout.write(digest)
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
     Invoke-UpdateTask $true
     $rollback=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
+    if ($rollback.schemaVersion -ne 4 -or $rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
         $rollback.lastUpdate.version -ne $version -or !$rollback.lastUpdate.time) { throw 'Automatic update rollback failed' }
     Write-Host 'Automatic upgrade'
     Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
     Invoke-UpdateTask $false
     $updated=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($updated.serviceVersion -ne $version -or $updated.lastUpdate.result -ne 'updated' -or
+    if ($updated.schemaVersion -ne 4 -or $updated.serviceVersion -ne $version -or $updated.lastUpdate.result -ne 'updated' -or
         $updated.lastUpdate.version -ne $version -or !$updated.lastUpdate.time -or
         (Test-Path "$serviceBin.old-*") -or (Test-Path "$serviceBin.new-*")) { throw 'Automatic upgrade failed' }
     $other=(Invoke-WorkerCheck '{"request":{"action":"read"}}' $otherId).status
@@ -449,7 +471,7 @@ process.stdout.write(digest)
     Write-Host 'Manual downgrade and persistence'
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-    if ($restored.status.mode -ne 'operators' -or $restored.status.schemaVersion -ne 2 -or $restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
+    if ($restored.status.mode -ne 'operators' -or $restored.status.schemaVersion -ne 4 -or $restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
         $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
     $legacy = Invoke-WorkerCheck ($licensed.Replace('ACTION','recovery'))
     if ($legacy.file -cne $export.file -or $restored.status.policy.schedule.time -ne '01:00') { throw 'Operator rights or policy changed during update' }

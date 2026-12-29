@@ -191,7 +191,7 @@ export interface TenantLicenseStatus {
   cisRemediation?: false
   /** Tenants the license covers in total. */
   tenants: number | null
-  /** When the cached token expires. The app refreshes it long before, and keeps working offline until then. */
+  /** Offline deadline of the cached token, capped at the signed trial end for trials. */
   expiresAt: string | null
   /** When the license key expires, if supplied by the service. Separate from the offline token expiry. */
   validUntil: string | null
@@ -304,6 +304,8 @@ export interface BackupSettings {
 export interface BackupScopeSetting {
   /** Current service choices, returned with the scope but never persisted in it. */
   selection?: ServiceSelection
+  /** Last verified limits of this computer's reader. Never persist these as scope exclusions. */
+  readerCoverage?: { excludedTypes: string[]; manual: boolean }
   scope: BackupScope
   saved: boolean
 }
@@ -438,11 +440,16 @@ export interface AppPreferences {
   systemLanguage: Language
 }
 
-export type UpdateStatus =
+export type UpdateStatus = (
   | { state: "idle" | "checking" | "not-available" | "disabled" }
   | { state: "downloading"; version: string; percent: number }
   | { state: "ready"; version: string }
-  | { state: "error"; message: string }
+  | { state: "installing"; version: string; onQuit: boolean }
+  | { state: "error"; message: string; phase?: "download" | "install" }
+) & {
+  /** The previous installation attempt left the same build running. Survives background checks. */
+  previousInstall?: { runningVersion: string; version: string; onQuit: boolean }
+}
 
 /** One line of a release's notes, with its pull request or issue link when it has one. */
 export interface WhatsNewChange {
@@ -970,8 +977,8 @@ export interface TenuVaultBridge {
   updates: {
     status: () => Promise<UpdateStatus>
     check: () => Promise<UpdateStatus>
-    /** Restarts TenuVault to install a downloaded update. */
-    install: () => Promise<void>
+    /** Restart only for the build the user selected. Returns the current state if it changed. */
+    install: (version: string) => Promise<UpdateStatus>
     onChanged: (listener: (status: UpdateStatus) => void) => () => void
     /** Recent release notes for the installed build's channel, with what is still unseen. */
     whatsNew: () => Promise<WhatsNewState>

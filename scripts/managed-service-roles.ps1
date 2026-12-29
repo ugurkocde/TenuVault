@@ -488,7 +488,7 @@ function Get-SwitchState {
     foreach ($path in @($data,"$data\Backups","$data\deployment.json","$data\state.bin")) {
         (Get-Acl -LiteralPath $path).Sddl
     }
-    foreach ($file in @('deployment.json','state.bin')) {
+    foreach ($file in @('deployment.json','state.bin','service.key')) {
         $stream = [IO.File]::Open("$data\$file",'Open','Read','ReadWrite,Delete')
         try { (Get-FileHash -InputStream $stream -ErrorAction Stop).Hash }
         finally { $stream.Dispose() }
@@ -549,7 +549,7 @@ function Test-RoleProfiles {
             $restored = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
             if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $existing.PathName -or
                 $restored.revision -ne 1 -or $restored.policy.schedule.time -ne '01:00' -or
-                !$failed -or $restored.schemaVersion -ne 2 -or $restored.mode -ne 'operators' -or
+                !$failed -or $restored.schemaVersion -ne 4 -or $restored.mode -ne 'operators' -or
                 (Get-Acl "$root\Backups").Sddl -ne $acl -or [IO.File]::ReadAllText("$root\deployment.json") -cne $before) {
                 throw 'Roles switch rollback failed'
             }
@@ -578,7 +578,7 @@ function Test-RoleProfiles {
         )
         $edit = @{action='saveAccess';expected=$access.revision;assignments=$entries}
         $saved = Invoke-WorkerCheck (@{request=$edit} | ConvertTo-Json -Compress -Depth 12)
-        if ($saved.status.schemaVersion -ne 3 -or $saved.access.revision -ne 2) { throw 'Role assignments failed' }
+        if ($saved.status.schemaVersion -ne 5 -or $saved.access.revision -ne 2) { throw 'Role assignments failed' }
         $read = @{action='read'}
         $result = Receive-ProfileClient (Start-ProfileClient $viewer $read)
         if ($result.status.caller -ne $viewer.Sid -or $result.status.policy -or !$result.status.rights.'history.read') { throw 'Viewer identity or scope failed' }
@@ -595,7 +595,10 @@ function Test-RoleProfiles {
         $policy.expected = $status.revision
         $policy.policy.schedule.time = '03:00'
         $first = Start-ProfileClient $operator $policy
-        $second = Start-ProfileClient $admin $policy
+        $adminPolicy = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status.policy
+        if (!$adminPolicy.secondaryId -or !$adminPolicy.additionalId -or $status.policy.secondaryId -or $status.policy.additionalId) { throw 'Schedule edit exposed or lost destinations' }
+        $adminPolicy.schedule.time = '03:00'
+        $second = Start-ProfileClient $admin @{action='save';expected=$status.revision;policy=$adminPolicy}
         $responses = @((Receive-ProfileClient $first),(Receive-ProfileClient $second))
         if (@($responses | Where-Object code -eq 'stalePolicy').Count -ne 1 -or
             @($responses | Where-Object { $_.status.revision -eq ($status.revision + 1) }).Count -ne 1) { throw 'Concurrent policy edit was lost' }
@@ -619,14 +622,14 @@ function Test-RoleProfiles {
         Write-Host 'Roles: Manual update'
         & $installer -TenantId $id -Update -Confirm:$false
         $updated = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
-        if ($updated.status.mode -ne 'roles' -or $updated.access.revision -ne 4) { throw 'Update changed access' }
+        if ($updated.status.schemaVersion -ne 5 -or $updated.status.mode -ne 'roles' -or $updated.access.revision -ne 4) { throw 'Update changed access' }
         Write-Host 'Roles: Automatic rollback'
         Set-DesktopPackage "$PSScriptRoot\win-unpacked"
         Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
         try {
             Invoke-UpdateTask $true
             $failedUpdate = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
-            if ($failedUpdate.status.mode -ne 'roles' -or $failedUpdate.access.revision -ne 4 -or
+            if ($failedUpdate.status.schemaVersion -ne 5 -or $failedUpdate.status.mode -ne 'roles' -or $failedUpdate.access.revision -ne 4 -or
                 $failedUpdate.status.serviceVersion -ne $olderVersion -or $failedUpdate.status.lastUpdate.result -ne 'failed') {
                 throw 'Rollback changed role assignments or service mode'
             }
@@ -666,8 +669,9 @@ db.close()
         Write-Host 'Roles: Reinstall with access reset'
         $before = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
         & $installer -TenantId $id -Remove -Confirm:$false
-        & $installer -TenantId $id -EnableRoles -AdministratorGroup $outsideGroup.Name -Confirm:$false
+        & $installer -TenantId $id -EnableRoles -AdministratorGroup $outsideGroup.Name -SecondaryFolder "$data\TestCopies" -AdditionalFolder "$data\TestCopies2" -Confirm:$false
         $installed = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
+        if ($installed.status.schemaVersion -ne 5 -or $installed.status.copies.destinations.Count -ne 2) { throw 'Role redeployment lost destinations' }
         if ($installed.access.revision -ne ($before.revision + 1) -or @($installed.access.assignments).Count -ne (@($before.assignments).Count + 1)) {
             throw 'Reinstallation did not preserve assignments and add the named administrator'
         }

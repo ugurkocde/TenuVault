@@ -8,7 +8,7 @@ function add(rule: Rule, names: string, prefix = "") {
 }
 
 // The host, reviewed file, bound report ticket or approved MCP dispatch supplies the actual tenant.
-add("delegated", `api backups:importArchive settings:apply documentation:save documentation:exportLive documentation:savedFile
+add("delegated", `api backups:importArchive settings:apply documentation:save documentation:searchSettings documentation:exportLive documentation:savedFile
   mcp:resolveAction mcp:refreshActionGates`)
 add("config.edit", `backupReader:deliverAudit backupReader:prepare backupReader:verify backupReader:cancelRenewal
   backupReader:exportCertificate backupReader:exportScript backupReader:remove services:setEnabled

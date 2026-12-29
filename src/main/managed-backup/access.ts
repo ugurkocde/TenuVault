@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
+import { ROLES_SCHEMA, SERVICE_SCHEMAS } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 import { ACCESS_ERRORS, can, effectiveRights, entraObjectId, normalizeAssignments, ROLES, SENSITIVE, WORKLOADS,
   type Activity, type ActivityPage, type Assignment, type AccessSnapshot, type Principal } from "../../shared/managed-access"
@@ -27,7 +28,7 @@ function difference(left: Assignment[], right: Assignment[]) {
 }
 
 export class ServiceAccess {
-  constructor(private db: DatabaseSync, bootstrap: Bootstrap | undefined, private publish: (event: Activity) => void) {
+  constructor(private db: DatabaseSync, bootstrap: Bootstrap | undefined, private publish: (event: Activity) => void, private schema: number = ROLES_SCHEMA) {
     db.exec(`CREATE TABLE IF NOT EXISTS access_history (
       revision INTEGER PRIMARY KEY, actor TEXT NOT NULL, assignments TEXT NOT NULL, reset_id TEXT UNIQUE, time TEXT DEFAULT CURRENT_TIMESTAMP
     );
@@ -38,7 +39,8 @@ export class ServiceAccess {
     CREATE INDEX IF NOT EXISTS refused_activity ON activity(actor,action,result,time);`)
     const current = this.read()
     if (current.revision && !bootstrap?.resetId) return
-    if (!current.revision && (bootstrap?.resetId || this.db.prepare("PRAGMA user_version").get()?.user_version === 3)) {
+    const savedVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version)
+    if (!current.revision && (bootstrap?.resetId || Object.values(SERVICE_SCHEMAS.roles).some(version => version === savedVersion))) {
       throw new Error("Unsupported service database")
     }
     if (!bootstrap || !/^S-1-\d+(?:-\d+)+$/.test(bootstrap.actor)) throw new ServiceError("principal")
@@ -110,7 +112,7 @@ export class ServiceAccess {
         .run(revision, actor, JSON.stringify(next), resetId ?? null, current.revision)
       if (!result.changes) throw new ServiceError("staleAccess")
       event = this.append(actor, action, "succeeded", { revision, added: difference(next, current.assignments), removed: difference(current.assignments, next) })
-      this.db.exec("PRAGMA user_version=3; COMMIT")
+      this.db.exec(`PRAGMA user_version=${this.schema}; COMMIT`)
     } catch (error) { this.db.exec("ROLLBACK"); throw error }
     this.publish(event)
   }

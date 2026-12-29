@@ -453,7 +453,9 @@ export async function projectSections(input: Input): Promise<{ sections: Documen
   signal.throwIfAborted()
   const refs = references(input)
   const sections: DocumentSection[] = []
-  let rows = 60_000
+  // Live collections support larger selections. Keep the historical report
+  // budget unchanged so existing backups still project the same way.
+  let rows = input.live ? 160_000 : 60_000
   let count = 0
   for (const type of INTUNE_TYPES) {
     const folder = type.folder

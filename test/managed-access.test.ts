@@ -1,6 +1,6 @@
 import { backupAudit } from "../src/main/backup/audit"
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { DatabaseSync } from "node:sqlite"
@@ -73,10 +73,12 @@ it("unions matching groups per permission and treats unknown folders as both wor
   expect(can(rights, "recovery.key")).toBe(false)
   expect(workloadsForSelection({ services: ["intune", "conditionalAccess", "entra"] })).toEqual(WORKLOADS)
 })
-it("accepts protocol 1 only as schema 2 operators", () => {
+it("accepts protocol 1 only for operator schemas", () => {
   const status = { protocolVersion: 1, schemaVersion: 2, serviceVersion: "0.7.0" } as ManagedStatus
   expect(compatibleService(status)).toBe(true)
   expect(compatibleService({ ...status, mode: "roles" })).toBe(false)
+  expect(compatibleService({ ...status, schemaVersion: 4 })).toBe(true)
+  expect(compatibleService({ ...status, schemaVersion: 5 })).toBe(false)
   expect(compatibleService({ ...status, schemaVersion: 3 })).toBe(false)
 })
 
@@ -95,6 +97,7 @@ it("upgrades only on enable, keeps operators when requested, records one reset a
     try { return db.prepare("PRAGMA user_version").get()?.user_version } finally { db.close() }
   }
   try {
+    writeFileSync(join(f.root, "deployment.json"), "{}")
     const legacy = f.start("operators")
     try { expect((await legacy.dispatch(actor, { request: { action: "activity" } })).activity?.entries).toEqual([]) }
     finally { await legacy.stop() }
@@ -145,7 +148,9 @@ it("returns JSON destination status and service index pages only to configuratio
 })
 
 it("enforces edits, lockout, expiry, actor stamping and recovery isolation on the worker", async () => {
-  const f = fixture(), worker = f.start()
+  const f = fixture()
+  writeFileSync(join(f.root, "deployment.json"), JSON.stringify({ secondary: { kind: "folder", root: f.root }, access: { administrator: admin, actor } }))
+  const worker = f.start()
   const send = (group: string, request: ManagedAction, proof?: string) => worker.dispatch(actor, { request, token: proof }, undefined, [group])
   const edit = { action: "saveAccess", expected: 1, assignments } as const
   try {
@@ -540,4 +545,50 @@ it("throttles one SID without acknowledging its offline entry or blocking anothe
     clock.mockReturnValue(now + 60000)
     await submit(viewer, offline)
   } finally { clock.mockRestore(); await worker.stop(); f.clean() }
+})
+
+it.each([false, true])("preserves access and approved copies across role switch, restart and redeployment (multi=%s)", async multi => {
+  const f = fixture()
+  const file = join(f.root, "deployment.json")
+  const destinations = ["first", "second"].map(name => ({ kind: "folder", root: join(f.root, name) }))
+  for (const destination of destinations) mkdirSync(destination.root)
+  const initial = multi ? { destinations } : { secondary: destinations[0] }
+  const access = { administrator: admin, actor }
+  let worker: ReturnType<typeof f.start> | undefined
+  try {
+    writeFileSync(file, JSON.stringify(initial))
+    worker = f.start("operators")
+    expect((await worker.dispatch(actor, { request: { action: "read" } })).status.schemaVersion).toBe(multi ? 4 : 2)
+    await worker.stop()
+    writeFileSync(file, JSON.stringify({ ...initial, access }))
+    worker = f.start()
+    const send = (request: ManagedAction, group = admin) => worker!.dispatch(actor, { request, token }, undefined, [group])
+    const members: Assignment[] = [base, { sid: operator, role: "backupOperator", workloads: WORKLOADS }]
+    const change = await send({ action: "saveAccess", expected: 1, assignments: members })
+    expect(change.status.schemaVersion).toBe(multi ? 5 : 3)
+    await worker.stop()
+    writeFileSync(file, JSON.stringify({ destinations, access: { ...access, resetId: randomUUID() } }))
+    for (let i = 0; i < 2; i++) {
+      worker = f.start()
+      const current = await send({ action: "access" })
+      expect(current.status.schemaVersion).toBe(5)
+      expect(current.access).toMatchObject({ revision: 3, assignments: change.access!.assignments })
+      expect((await send({ action: "activity" })).activity?.entries.map(row => row.action)).toEqual(expect.arrayContaining(["saveAccess", "resetAccess"]))
+      expect(current.status.copies?.destinations).toHaveLength(2)
+      if (!i) {
+        const [secondaryId, additionalId] = current.status.copies!.destinations!.map(row => row.destinationId!)
+        await send({ action: "save", expected: 0, policy: { ...policy, secondaryId: secondaryId!, additionalId } })
+        const visible = (await send({ action: "read" }, operator)).status
+        for (const id of [secondaryId!, additionalId!]) expect(JSON.stringify(visible)).not.toContain(id)
+        await send({ action: "save", expected: 1, policy: { ...visible.policy!, schedule: { ...policy.schedule, time: "07:00" } } }, operator)
+        expect((await send({ action: "read" })).status.policy).toMatchObject({ secondaryId, additionalId, schedule: { time: "07:00" } })
+      }
+      await worker.stop()
+      worker = undefined
+    }
+    writeFileSync(file, JSON.stringify({ destinations }))
+    expect(() => f.start("operators")).toThrow("Unsupported service database")
+    writeFileSync(file, JSON.stringify({ secondary: destinations[0], access }))
+    expect(() => f.start()).toThrow("Unsupported service database")
+  } finally { await worker?.stop(); f.clean() }
 })

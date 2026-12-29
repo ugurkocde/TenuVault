@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { includedTypes, normalizeScope, type BackupScope } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
 import { BackupScopePicker } from "./BackupScopePicker"
+import type { BackupScopeSetting } from "../../shared/ipc"
 
 export interface BackupTarget {
   name: string
@@ -32,6 +33,7 @@ const same = (a: BackupScope, b: BackupScope) => normalizeScope(a).excluded.join
 export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted, onStarted }: RunBackupDialogProps) {
   const ui = useUiText()
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
+  const [readerCoverage, setReaderCoverage] = useState<BackupScopeSetting["readerCoverage"]>()
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [remember, setRemember] = useState(false)
@@ -54,6 +56,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     bridge.backups.scope(tenantId).then((setting) => {
       if (!current) return
       setSelection(setting.selection ?? DEFAULT_SELECTION)
+      setReaderCoverage(setting.readerCoverage)
       setScope(setting.scope)
       setSaved(setting.scope)
     }, (failure: unknown) => {
@@ -98,7 +101,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
         </DialogHeader>
 
         {scope ? (
-          <BackupScopePicker selection={selection} value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
+          <BackupScopePicker tenantId={tenantId} readerCoverage={readerCoverage} selection={selection} value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
         ) : loadError ? (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
             <p className="min-w-0 flex-1">{ui("runBackupDialog.thisTenantsBackupSettingsCould", { error: uiKnown(loadError) })}</p>

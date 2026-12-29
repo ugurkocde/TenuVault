@@ -226,7 +226,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
         if (!groupNames.get(id)) warn()
       })
       const snapshots = new Map([[folder, rows], ["AssignmentFilters", filters]])
-      const result = await projectSections({ snapshots, groupNames, signal: reader.signal })
+      const result = await projectSections({ snapshots, groupNames, signal: reader.signal, live: true })
       const projected = result.sections.find(entry => entry.folder === folder)
       if (!projected) throw Error()
       for (const message of projected.warnings) warn(message)

@@ -96,6 +96,16 @@ $group = Read-Host 'Windows administrator group'
 
 For Azure or secondary copies, add the [storage options](/getting-started/multiple-admins/#2-install-the-tenant-service) to this command. Omit `-OperatorGroup`. [Grant storage access](/getting-started/multiple-admins/#3-grant-storage-access) to the service identities.
 
+You can combine two encrypted folders and one S3 prefix. For example, install with the following options after replacing the example paths and account details.
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group `
+  -SecondaryFolder 'D:\Copies' -AdditionalFolder '\\fileserver\archive' `
+  -S3Bucket 'contoso-archive' -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
+```
+
+To change destinations, remove the service and reinstall with all the destinations you want to keep. Use `-S3Format json` only if you intend to write readable JSON. After reinstalling, review each destination under **Configuration**. Save a separate recovery index for each one. Pending copies stay with their original destination. Restore that destination to finish delivery or confirm discard separately.
+
 If you reinstall with `-EnableRoles` over saved role assignments, the installer adds your named Administrator group, retains the other assignments and records an access reset. Check **Access** and **Activity** after installation.
 
 ### Configure the service
@@ -244,7 +254,7 @@ Check **Activity** for the removal and verify access from a fresh sign-in. Revok
 :::caution[Anyone with independent storage access can bypass these limits]
 A Blob data role with read access, an account key or a shared access signature (SAS) can expose Azure backups directly, including secrets. Azure encrypts them at rest. TenuVault adds no encryption to new Azure backups. File permissions can let someone copy local backups and secondary copies. The matching key can unlock encrypted files.
 
-Anyone with bucket read access can read S3 JSON copies, including secrets, regardless of TenuVault roles. For restricted users, limit bucket access or use the encrypted format and keep the recovery key separate.
+New S3 destinations use TenuVault encryption by default. Existing formats stay unchanged on update. Anyone with bucket read access can read opt-in S3 JSON copies, including secrets, regardless of TenuVault roles. For restricted users, limit bucket access or use the encrypted format and keep the recovery key separate.
 :::
 
 Windows administrators, SYSTEM and anyone who can replace the app or service control the computer. Microsoft admin roles still work in the portal and through Microsoft Graph. Roles here apply only to this tenant on this computer. They cannot control a separate installation elsewhere.
@@ -275,7 +285,7 @@ You can cancel a scan and start another one. The desktop retries busy reads and 
 
 Shared retention applies to the service account. Cleanup waits if the desktop cannot verify the setting.
 
-In roles mode, an Administrator can approve a service destination, save its recovery index and check desktop bucket settings. To save a desktop recovery index, open an index, verify a copy or import it locally, grant **Export raw files and unredacted values** for both workloads. Importing or exporting a recovery key requires **Export recovery key**.
+On a computer governed by roles, entering the source tenant ID without signing in still requires both workloads for raw recovery. In roles mode, an Administrator can approve each service destination, save its recovery index and check desktop bucket settings. To save a desktop recovery index, open an index, verify a copy or import it locally, grant **Export raw files and unredacted values** for both workloads. Importing or exporting a recovery key requires **Export recovery key**.
 
 ## Recover Administrator access
 
@@ -295,8 +305,9 @@ Save the service recovery key in a secure place before the license expires. You 
 
 ## Recover a retained service snapshot
 
-The installer names a `switch-…` or `install-…` folder under `%ProgramData%\TenuVaultBackup-<tenant ID>`. Treat it as secret. It can contain the service key state in `state.bin`, the database and deployment settings. The folder inherits access from the service data directory. Local Administrators, SYSTEM and the tenant’s service account can read it. A TenuVault role alone gives no file access. Keep it on the original host with those permissions and never attach it to a support request.
+The installer names a `switch-…`, `install-…` or `failed-…` folder under `%ProgramData%\TenuVaultBackup-<tenant ID>`. Treat it as secret. It can contain the protected service key in `service.key`, encrypted state in `state.bin`, the database with queued copies, SQLite sidecars and deployment settings. The folder inherits access from the service data directory. Local Administrators, SYSTEM and the tenant’s service account can read it. A TenuVault role alone gives no file access. Keep it on the original host with those permissions and never attach it to a support request.
 
+- **Failed worker state** — A `failed-…` folder preserves changes made during a startup that was rolled back. Check for new queued copies before removing it. Keep this generation separate from the pre-change snapshot.
 - **Cleanup warning after success** — Check the service mode, access and backup history. Once the file lock clears, delete only the snapshot folder named in the warning. Leave the live files in place.
 - **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. For a complete pre-change snapshot, restore `deployment.json`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately. The snapshot does not contain them.
 - **New data preserved or incomplete snapshot** — The folder may hold the only copy of a newly created key or database. Keep both sets of files and get help identifying the matching set before restarting. Never combine a key and database from different installations.

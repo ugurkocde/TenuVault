@@ -208,7 +208,7 @@ const bridge: TenuVaultPreloadBridge = {
   updates: {
     status: () => invoke("updates:status"),
     check: () => invoke("updates:check"),
-    install: () => invoke("updates:install"),
+    install: (version) => invoke("updates:install", version),
     onChanged: (listener) => subscribe<UpdateStatus>("updates:changed", listener),
     whatsNew: () => invoke("updates:whatsNew"),
     markWhatsNewSeen: () => invoke("updates:markWhatsNewSeen"),
@@ -243,6 +243,7 @@ const bridge: TenuVaultPreloadBridge = {
   },
   documentation: {
     collect: (tenantId, workloads, job) => invoke("documentation:collect", tenantId, workloads, job),
+    searchSettings: (handle, query) => invoke("documentation:searchSettings", handle, query),
     onProgress: listener => subscribe("documentation:progress", listener),
     exportLive: (handle, indexes, format, job) => invoke("documentation:exportLive", handle, indexes, format, job),
     savedFile: (handle, job, action) => invoke("documentation:savedFile", handle, job, action),

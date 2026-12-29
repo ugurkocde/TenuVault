@@ -112,6 +112,8 @@ it("covers registered desktop channels, file routes, dynamic routes, feature han
   const read = (file: string) => readFileSync(file, "utf8")
   const main = read("src/main/index.ts")
   for (const [, name] of main.matchAll(/handleTrusted\("([^"]+)"/g)) expect(rules.has(name!), name).toBe(true)
+  expect(rules.get("documentation:searchSettings")).toBe("delegated")
+  for (const action of Object.keys(copyRules)) expect(rules.has("copies/" + action)).toBe(true)
   expectTypeOf<typeof SERVICE_ACTIONS[number]>().toEqualTypeOf<ManagedAction["action"]>()
   for (const action of SERVICE_ACTIONS) expect(rules.has("managed/" + action), action).toBe(true)
   for (const [, name] of read("src/main/mcp/tools.ts").matchAll(/register\("([^"]+)"/g)) expect(rules.has("mcp/" + name), name).toBe(true)
@@ -151,6 +153,15 @@ it.each(ROLES)("checks desktop copies and recovery for %s with and without sensi
       if (permission === "status" || (permission === "config.edit" ? config : raw)) await result
       else await expect(result).rejects.toThrow()
     }
+    for (const action of ["file", "openIndex", "recover"]) {
+      const result = gate.ipc("backups:copies", [target, { action, offline: true, source: location }])
+      if (raw) await result
+      else await expect(result).rejects.toThrow()
+      expect(options.mode).toHaveBeenCalledWith(target)
+    }
+    const multi = visibleCopyStatus({ pending: 2, failed: 2, destinations: [state, { ...state, destinationId: target }] }, rights)
+    expect(multi.destinations?.length).toBe(config || raw ? 2 : undefined)
+    if (!config) expect(JSON.stringify(multi)).not.toMatch(/private-kms|diagnostics/)
     const visible = visibleCopyStatus(state, rights)
     expect(visible.location?.kind).toBe(config || raw ? "s3" : undefined)
     if (visible.location?.kind === "s3") expect(visible.location.kmsKey).toBe(config ? location.kmsKey : undefined)

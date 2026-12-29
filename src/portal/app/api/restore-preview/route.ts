@@ -14,6 +14,8 @@ import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-avai
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
 import { sameSnapshot } from "../../../../shared/intune/compare"
 import { assignmentsUnread } from "../../../../shared/intune/read"
+import type { DriftRestoreReview } from "../../../../shared/intune/drift"
+import { liveStateHash } from "../../../../shared/intune/live-state-hash"
 import { checksRestorePermission, restorePermissionBlocker } from "../../../../shared/services/modules"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
@@ -31,6 +33,7 @@ export interface PreviewItem {
   replaceBlocker?: string
   readiness?: RecoveryReadiness
   snapshot?: Item
+  driftReview?: DriftRestoreReview
   /** The item in the tenant now, when `live` was requested: deleted, identical, or changed since the backup. */
   live?: "missing" | "same" | "changed" | "error"
   /** Only the assignments differ from the backup. */
@@ -141,12 +144,24 @@ async function readItems(request: NextRequest, history: boolean) {
       const details = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot) }
       const item: PreviewItem = { ...details, ...restoreCapabilities(type, snapshot) }
       if (ownership) item.replaceBlocker = ownership
+      if (body.driftReview === true) {
+        if (!owned.owned || paths.length !== 1 || typeof snapshot.id !== "string" || !type.assign || type.assign === "post" ||
+          !Array.isArray(snapshot.assignments) || assignmentsUnread(type, snapshot)) throw new Error("Review the saved policy again.")
+        item.driftReview = { path, sourceId: snapshot.id, sourceHash: liveStateHash(snapshot) }
+      }
       if (live !== true || typeof snapshot.id !== "string") return item
       try {
         // An object added again under a new ID (such as an Autopilot device imported again) is found by the type's locateBy property.
         const resolved = await resolveReplacement(graph, type, snapshot, !ownership)
-        if (!resolved) return { ...item, live: "missing" }
+        if (!resolved) {
+          if (item.driftReview) item.driftReview.liveHash = null
+          return { ...item, live: "missing" }
+        }
         const current = resolved.object
+        if (item.driftReview) {
+          if (!Array.isArray(current.assignments) || assignmentsUnread(type, current)) throw new Error("The current assignments could not be verified.")
+          item.driftReview.liveHash = liveStateHash(current)
+        }
         item.liveId = resolved.id
         Object.assign(item, restoreCapabilities(type, resolved.profileSource ?? snapshot, current))
         if (ownership) item.replaceBlocker = ownership

@@ -14,6 +14,7 @@ import * as contents from "../src/portal/app/api/list-backup-contents/route"
 import * as changes from "../src/portal/app/api/backup-changes/route"
 import * as drift from "../src/portal/app/api/detect-drifts/route"
 import * as preview from "../src/portal/app/api/restore-preview/route"
+import * as inventory from "../src/portal/app/api/large-backup-page/route"
 import * as download from "../src/portal/app/api/download-backup/route"
 
 const older = "backup-2026-03-01-010101", newer = "backup-2026-03-02-010101", folder = "DeviceConfigurations"
@@ -32,7 +33,7 @@ it.each(["azure", "local", "operators", "macOS", "lab"])("preserves direct %s ro
     mode: async () => mode === "operators" ? "operators" : "none", read: unexpected, selection: () => ({ services: ["intune"] }), jobTenant: () => undefined })
   const host = new ApiHost({ guard: (req, meta) => gate.guard(req, meta.trigger, meta),
     bindAccess: (req, body, meta) => gate.bindAccess(new URL(req.url).pathname, JSON.parse(body), meta), routes: { ...reports(deps), "/api/list-backups": list, "/api/list-backup-contents": contents,
-    "/api/backup-changes": changes, "/api/detect-drifts": drift, "/api/restore-preview": preview, "/api/download-backup": download } })
+    "/api/backup-changes": changes, "/api/detect-drifts": drift, "/api/restore-preview": preview, "/api/large-backup-page": inventory, "/api/download-backup": download } })
   const files = new Map<string, string>()
   for (const backup of [older, newer]) {
     const id = backup === older ? "old" : "new"
@@ -79,7 +80,7 @@ it.each(["azure", "local", "operators", "macOS", "lab"])("preserves direct %s ro
     result.push(await readDocument(source, newer, [folder], "2026-01-01", "1").then(doc => doc.sections[0]?.items.length, error => error.message))
     results.push(result)
   }
-  // Recorded against origin/main 5caaf92a7 with these same storage responses.
+  // Recorded against origin/main 1f190b6d1 with these same storage responses.
   const failed = "This snapshot could not be read or assessed."
   const missing = "The backup file could not be read."
   const expected = (snapshot: string, zip: boolean) => [
@@ -90,6 +91,12 @@ it.each(["azure", "local", "operators", "macOS", "lab"])("preserves direct %s ro
   ]
   expect(results).toEqual([expected("new", true), expected(failed, false), expected(failed, true), expected(missing, false), expected(missing, false)])
 
+  failure = ""
+  const review = await post("/api/restore-preview", { backupId: newer, paths: [newer + "/" + folder + "/new.json"], driftReview: true })
+  const membership = await post("/api/large-backup-page", { baseline: older, backupId: newer, folder: "Groups", groupId: tenantId })
+  const checked = await review.json()
+  const extra = [review.status, checked.items?.[0]?.error, membership.status, (await membership.json()).error]
+  expect(extra).toEqual([200, failed, 400, "Both backups must completely cover this inventory"])
   files.delete(older + "/metadata.json")
   files.set(older + "/.tenuvault-owner.json", JSON.stringify({ TenantId: tenantId, BackupFolder: older }))
   for (let i = 0; i < 2; i++) expect((await post("/api/list-backups", { summary: true })).status).toBe(200)

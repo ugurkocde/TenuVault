@@ -14,10 +14,12 @@ import { createHash, randomUUID } from "node:crypto"
 import { checkRestoreManifest, verifySnapshot, type ManifestEntry } from "~/lib/policies/backup-manifest"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
 import { validPolicyPath } from "~/lib/policies/restore"
-import { graphCaller, requesterContext, Restorer, ApprovalCompletionRefused, DependencyMappingError, RestoreReconcileRequired, type RestoreOutcome } from "~/lib/policies/graph-restore"
+import { graphCaller, requesterContext, resolveReplacement, Restorer, ApprovalCompletionRefused, DependencyMappingError, RestoreReconcileRequired, type RestoreOutcome } from "~/lib/policies/graph-restore"
 import { PROGRESS_ID, startProgress } from "~/lib/policies/restore-progress"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
-import { restoreOrder, type Item } from "../../../../shared/intune/registry"
+import { restoreOrder, typeForFolder, type Item } from "../../../../shared/intune/registry"
+import type { DriftRestoreReview } from "../../../../shared/intune/drift"
+import { assignmentsUnread } from "../../../../shared/intune/read"
 import { DRILL_PREFIX } from "../../../../shared/intune/drill"
 import { copyPrefixProblem, RESTORED_COPY_PREFIX } from "../../../../shared/intune/restore-plan"
 import { grantedPermissions } from "../../../../shared/services/token"
@@ -25,6 +27,9 @@ import { type NextRequest, NextResponse } from "next/server"
 import { liveStateHash, LiveDriftedError, MCP_LIVE_ABSENT } from "../../../../shared/intune/live-state-hash"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { assignmentBlocker, mcpGraphGrant, mcpMissingScopesForFolders } from "../../../../main/mcp/restore-guards"
+
+const staleDrift = () => NextResponse.json({ code: "DRIFT_REVIEW_CHANGED", error: "The backup or live policy could not be verified against the review. Review the restore again." }, { status: 409 })
+const fingerprint = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value)
 
 /** MCP TOCTOU hashes are honored only for main-process MCP dispatches, never renderer bodies. */
 export function mcpLiveStateHashes(body: { liveStateHashes?: unknown }): Record<string, string> | undefined {
@@ -82,10 +87,10 @@ async function readSnapshot(policyPath: string, storageAccountName: string, stor
   return snapshot
 }
 
-async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string, verifyCurrent?: (current: Item) => void): Promise<RestoreOutcome> {
+async function restoreSinglePolicy(restorer: Restorer, policyPath: string, storageAccountName: string, storageToken: string, expected?: ManifestEntry, repairToken?: string, verifyCurrent?: (current: Item) => void, reviewedSnapshot?: Item): Promise<RestoreOutcome> {
   try {
     if (repairToken) return await restorer.repair(policyPath, repairToken)
-    return await restorer.restore(policyPath, await readSnapshot(policyPath, storageAccountName, storageToken, expected), undefined, verifyCurrent)
+    return await restorer.restore(policyPath, reviewedSnapshot ?? await readSnapshot(policyPath, storageAccountName, storageToken, expected), undefined, verifyCurrent)
   } catch (error) {
     return { success: false, path: policyPath, error: error instanceof Error ? error.message : "Unknown error" }
   }
@@ -149,6 +154,19 @@ export async function POST(request: NextRequest) {
 
     const mcp = executionMetadata.getStore()?.trigger === "mcp"
     const mcpLiveHashes = mcpLiveStateHashes(body)
+    const driftReview: DriftRestoreReview | undefined = body.driftReview
+    if (driftReview !== undefined) {
+      if (!driftReview || mcp || targetTenants || restoreType !== "selective" || selectedPolicies.length !== 1 ||
+          selectedPolicies[0].repairToken !== undefined || driftReview.path !== selectedPolicies[0].path ||
+          typeof driftReview.sourceId !== "string" || !driftReview.sourceId || !fingerprint(driftReview.sourceHash)) return staleDrift()
+      const target = selectedPolicies[0].reviewedTarget
+      if (mode === "replace") {
+        if (target === null ? driftReview.liveHash !== null : typeof target !== "string" || !target || !fingerprint(driftReview.liveHash)) return staleDrift()
+      } else {
+        if (driftReview.liveHash !== undefined || target !== undefined) return staleDrift()
+        if (assignments && body.confirmAssignedCopy !== true) return NextResponse.json({ error: "Confirm the assigned copy before restoring." }, { status: 400 })
+      }
+    }
     if (mcp) {
       if (restoreType !== "selective" || selectedPolicies.length > 10 || body.groupResolutions || body.dependencyMappings ||
           selectedPolicies.some((item: { path: string; repairToken?: string }) => item.repairToken ||
@@ -279,7 +297,7 @@ export async function POST(request: NextRequest) {
     const readBlob = (name: string) => fetch(blobUrl(storageAccountName, name), { headers: storageHeaders(storageToken) })
     const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
-    if (!owned.owned && (mcp || mode === 'replace' || assignments)) return NextResponse.json({ error: UNTAGGED_BACKUP }, { status: 400 })
+    if (!owned.owned && (mcp || driftReview || mode === 'replace' || assignments)) return NextResponse.json({ error: UNTAGGED_BACKUP }, { status: 400 })
     const metadata = owned.metadata
 
     // Correlate the completed operation with its desktop audit event.
@@ -352,8 +370,31 @@ export async function POST(request: NextRequest) {
     }
 
     const checked = checkRestoreManifest(metadata, backupId, paths, restoreType !== 'selective')
-    if (!checked.ok) return NextResponse.json({ error: checked.error }, { status: 400 })
+    if (!checked.ok) return driftReview ? staleDrift() : NextResponse.json({ error: checked.error }, { status: 400 })
     const manifest = checked.manifest
+    // Pin the reviewed bytes across group resolution and policy execution. A fresh manifest
+    // alone does not establish that the admin reviewed the version now in storage.
+    let reviewedSnapshot: Item | undefined
+    const verifyDriftLive = driftReview && mode === "replace" ? (current: Item) => {
+      if (liveStateHash(current) !== driftReview.liveHash) throw new Error("The live policy or assignments changed after preview. Review the restore again.")
+    } : undefined
+    if (driftReview) {
+      const folder = driftReview.path.split("/")[1]!
+      const type = typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
+      if (!type?.assign || type.assign === "post") return staleDrift()
+      try {
+        reviewedSnapshot = await readSnapshot(driftReview.path, storageAccountName, storageToken, manifest?.get(driftReview.path))
+        if (reviewedSnapshot.id !== driftReview.sourceId || liveStateHash(reviewedSnapshot) !== driftReview.sourceHash ||
+            !Array.isArray(reviewedSnapshot.assignments) || assignmentsUnread(type, reviewedSnapshot)) return staleDrift()
+        // Check before any group write. Restorer resolves and checks the live target again
+        // after group changes, immediately before deciding whether to update or recreate.
+        if (verifyDriftLive) {
+          const target = await resolveReplacement(graph, type, reviewedSnapshot)
+          if ((target?.id ?? null) !== reviewedTargets.get(driftReview.path)) return staleDrift()
+          if (target) verifyDriftLive(target.object)
+        }
+      } catch { return staleDrift() }
+    }
     if (mcp) {
       // The current backup must match the one the admin reviewed, even if a different
       // manifest and its matching files have replaced it in the meantime.
@@ -382,7 +423,7 @@ export async function POST(request: NextRequest) {
         const referenced = new Set<string>()
         await mapLimit(paths, 6, async path => {
           try {
-            const snapshot = await readSnapshot(path, storageAccountName, storageToken, manifest?.get(path))
+            const snapshot = reviewedSnapshot ?? await readSnapshot(path, storageAccountName, storageToken, manifest?.get(path))
             for (const id of extractAssignmentGroupIds(snapshot)) referenced.add(id)
           } catch { /* The regular restore loop reports the unreadable snapshot. */ }
         })
@@ -437,7 +478,7 @@ export async function POST(request: NextRequest) {
             const result: RestoreOutcome = backupOnly.get(path) ?? (groupsFailed
               ? { path, success: false, retryable: false, auditUncertain: false, error: "No policies or apps were written. Review the failed Entra group changes and start a new restore." }
               : await restoreSinglePolicy(restorer, path, storageAccountName, storageToken, manifest?.get(path), eligibleRepairs.find((p: any) => p.path === path)?.repairToken,
-                  mode === "replace" && typeof mcpExpectedHash === "string" ? mcpVerifyCurrentFor(mcpExpectedHash) : undefined))
+                  mode === "replace" && typeof mcpExpectedHash === "string" ? mcpVerifyCurrentFor(mcpExpectedHash) : verifyDriftLive, reviewedSnapshot))
             auditProgress.save(result)
             auditProgress.save = undefined
             auditProgress.submitted = undefined

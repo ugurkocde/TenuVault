@@ -16,15 +16,26 @@ faq:
 
 A configuration backup captures the selected Entra ID and Intune policies and settings that TenuVault can read at run time. Use **Backup & Restore** to choose what to back up, follow the run and check its coverage before relying on it for recovery.
 
+## Set up backups and practice recovery
+
+Open **Set up backups and practice recovery** in **Backup & Restore**. Each step opens the controls for the selected tenant. Opening the guide makes no changes.
+
+1. In **Services and permissions**, check **Intune**, **Conditional Access** and **Entra ID** separately. Turn on the optional **Groups** inventory for [group recovery](/restore/identity/#groups) and membership comparisons. A snapshot of a group referenced in a policy covers only that assignment target.
+2. On Pro or Enterprise, add a second copy in a [folder or Amazon S3](/settings/#secondary-copies). You can use both. Keep the recovery key separate and save a recovery index after the first verified copy.
+3. Select **Run Backup** and review the scope. Check **Backup History** for unread types, incomplete items and missing permissions.
+4. Choose who runs the [schedule](/backups/schedules/). If several admins share a tenant, [coordinate schedules and retention](/getting-started/multiple-admins/) before enabling cleanup.
+5. After two complete backups with the same scope, open [Drift Detection](/drift/). Check for changes and any types omitted from the comparison.
+6. On Pro or Enterprise, use a [recovery drill](/restore/recovery-drill/) to test supported Intune policies. Review the unassigned copies and remove them when finished.
+
 ## How a backup works
 
-TenuVault uses your signed-in account for manual backups. It saves each supported object as its own file, with assignment references where supported, in a new backup folder named after the start time in UTC, for example `backup-2026-09-28-020000`. When all objects are read, it writes a summary with the item counts, the result and a fingerprint of every item, which later lets TenuVault [compare backups](/backups/compare/).
+Manual backups use your signed-in account by default. With [app sign-in](/getting-started/app-sign-in/), the Backup Reader also handles manual backups. TenuVault saves each supported object as its own file, with assignment references where supported, in a new backup folder named after the start time in UTC, for example `backup-2026-09-28-020000`. When all objects are read, it writes a summary with the item counts, the result and a fingerprint of every item, which later lets TenuVault [compare backups](/backups/compare/).
 
 Backups go to the storage you chose for the tenant: encrypted on this device, or in your own Azure storage account, which every admin with access shares. See [Backup storage and retention](/backups/storage/).
 
 For the full list of object types, see [What gets backed up](/backups/coverage/).
 
-To retrieve supported Win32 installer content from Intune, use [free App Backup](/apps/app-backup/) on an enrolled Windows PC. Its encrypted installer store is separate from configuration backup storage and remains accessible while signed out. Capture requires no local installer file.
+Use [App Backup](/apps/app-backup/) to capture supported Win32, macOS PKG or DMG installers. Check the preview requirements for your platform. Its encrypted installer store is separate from configuration backup storage and remains accessible while signed out.
 
 ## Browse backups by service
 
@@ -72,6 +83,8 @@ The **Back up** dialog offers three choices:
 | **Everything except apps** | Every enabled type except Intune app details. App categories, policy sets, app configuration and app protection policies are still included. |
 | **Everything** | "Also app details and assignments. Installer files are never included." Every supported type of the services and opt-in areas that are on. |
 | **Custom** | "Choose areas and individual types." |
+
+**Everything** respects service switches and opt-in areas. Review **Off in Services and permissions** before starting. If the verified [Backup Reader](/backups/backup-reader/) lacks permissions for selected types, expand the warning to see which types it skips. A reader configured only for scheduled runs affects this computer’s schedule. With app sign-in, the same exclusions apply to manual runs. Always check the completed run for new access errors.
 
 <figure class="docs-screenshot" data-focus="66.8 35 13 8.3">
   <a href="/images/screenshots/backup-scope.webp" aria-label="Open full-size screenshot of the Back up dialog">

@@ -57,7 +57,9 @@ The dashboard card appears only on an installation without a saved license key, 
 
 During setup, open **Plan details** on **Storage** to see the newly started trial's end date and optional email form. On the Dashboard, the **Pro trial** or **Trial** line shows the days remaining. **What's included** opens the trial features and explains what happens at the end. **Get trial reminders** opens the optional email form. The address is sent only when you select **Email me setup tips, trial reminders and how to keep Pro** or its Enterprise equivalent. Close the line with **Dismiss Pro trial message** or **Dismiss trial message** to hide it for this tenant.
 
-In the last five days, or up to fourteen days after expiry, choose **Need more time? Extend your trial** on the License page. This extension is available once per tenant. After expiry, the extension starts from the time you request it.
+When eligible, select **Extend trial** on the License page. The usual window is the last five days of the trial and up to fourteen days after expiry. The licensing service determines eligibility and the extension length. You can extend once per tenant. After expiry, the extension starts from the time you request it.
+
+Check the confirmed end date and local time on the tenant’s trial card. If you are waiting for purchase approval, contact [support@tenuvault.com](mailto:support@tenuvault.com) for help with the trial or an Enterprise quote or invoice. An email request leaves the trial end date unchanged.
 
 After you dismiss the trial line, the app can show separate reminders starting five days and one day before the end, with the changes that apply to your setup. Afterwards, one tenant continues on Community Free. Backups and settings are kept, and Community keeps thirty days of backup history. Saved daily schedules run weekly, Azure backups pause, and paid automation pauses. With several trial tenants, you choose which continues on Community and can defer that choice. See [When paid coverage ends](#when-paid-coverage-ends).
 
@@ -88,6 +90,8 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | [Cloud backups](/backups/cloud/): scheduled backups that run in your own Azure Automation account | | Yes | Yes |
 | Backups encrypted on this device | Yes | Yes | Yes |
 | Backups in your own Azure storage account | | Yes | Yes |
+| Send or retry [secondary copies](/settings/#secondary-copies) from desktop backups | | Yes | Yes |
+| Recover existing secondary copies | Yes | Yes | Yes |
 | Backup history | Up to 30 days | 7 days to 365 days, or forever | 7 days to 365 days, or forever |
 | Compare backups and detect drift | Yes | Yes | Yes |
 | [Local MCP](/mcp/) | | Yes | Yes |

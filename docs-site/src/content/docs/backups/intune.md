@@ -20,7 +20,11 @@ Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly 
 
 The [eleven Intune areas](/backups/coverage/#intune) include device configuration, compliance, endpoint security, scripts, Windows updates, apps and app protection, enrollment and tenant administration. The optional Windows 365 and Cloud PKI areas require TenuVault 0.7 or later. Supported assignment references are stored with the policies. Desktop and Azure Automation backups accept documented response wrappers for supported Intune policies and check the enclosed policy ID before saving.
 
-The default scope leaves out app details. Choose **Everything** to include them, or use **Custom** to choose types. Use [App Backup](/apps/app-backup/) to capture supported Win32 installers separately.
+### App details and installers
+
+The default scope leaves out app details. Choose **Everything** or include **Apps** in **Custom** to save the settings and supported assignment references that Graph returns for each app. Check the backup result for any failed reads. Configuration backups do not download installer binaries.
+
+Use [App Backup](/apps/app-backup/) for supported Win32, macOS PKG and DMG installer captures. Review the platform requirements and app settings before restoring. A macOS PKG can include pre-install and post-install scripts. A Win32 app can reference separate Intune-hosted install or uninstall scripts. App Backup can display readable scripts, but cannot restore those Win32 script references. A supported installer restore creates a new, unassigned app.
 
 ## Permissions and verification
 

@@ -7,6 +7,33 @@ if ($errors) { throw $errors[0] }
 foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+& {
+    $primary = 'C:\ProgramData\TenuVaultBackup-Test\Backups'
+    if (@(Get-CopyDestinations $primary).Count) { throw 'Unexpected copy destination' }
+    $SecondaryFolder = 'E:\Offsite'
+    if (@(Get-CopyDestinations $primary).Count -ne 1) { throw 'Missing single copy folder' }
+    foreach ($AdditionalFolder in @('relative', 'E:\OFFSITE\', 'e:\offsite\archive', 'E:\', $primary, "$primary\test")) {
+        $rejected = $false
+        try { $null = Get-CopyDestinations $primary }
+        catch { $rejected = $_.Exception.Message -like 'Choose *folder*' }
+        if (!$rejected) { throw "Accepted an invalid destination $AdditionalFolder" }
+    }
+    $AdditionalFolder = '\\server\backup\tenant'
+    $S3Bucket = 'example-archive'
+    $S3Region = 'eu-west-1'
+    $S3Prefix = 'secondary'
+    $S3AccountId = '123456789012'
+    $S3Format = 'encrypted'
+    $AzureStorageAccount = 'examplestorage'
+    $config = @{ account=$AzureStorageAccount; destinations=@(Get-CopyDestinations $primary) } |
+        ConvertTo-Json -Compress -Depth 4 | ConvertFrom-Json
+    if ($config.account -ne $AzureStorageAccount -or $config.destinations.Count -ne 3 -or
+        $config.destinations[0].root -cne $SecondaryFolder -or $config.destinations[1].root -cne $AdditionalFolder -or
+        $config.destinations[2].bucket -ne $S3Bucket -or $config.destinations[2].format -ne 'encrypted') {
+        throw 'Missing a copy destination from the service deployment'
+    }
+    Write-Output 'PASS Windows folder validation, Azure primary, two copy folders and S3'
+}
 function Get-CimInstance([string]$ClassName, [string]$Filter) {
     if ($ClassName -ne 'Win32_Group') { throw 'Expected a group check' }
     if ($Filter -ne "SID='S-1-5-21-10-20-30-1001'") { return @{ Name='Operators' } }
@@ -105,7 +132,7 @@ function Get-AuthenticodeSignature([string]$LiteralPath) {
 function Set-TestPackage([string]$Desktop, [string]$Image, [string]$Value) {
     $assembly = Join-Path $root "$Value.dll"
     if (!(Test-Path -LiteralPath $assembly)) {
-        Add-Type -TypeDefinition ('static class BuildInfo { public const string Handshake = "TVS1 ' + $Value + ' 1 2"; }') -OutputAssembly $assembly
+        Add-Type -TypeDefinition ('static class BuildInfo { public const string Handshake = "TVS1 ' + $Value + ' 2 2"; }') -OutputAssembly $assembly
     }
     Copy-Item -LiteralPath $assembly -Destination $Image -Force
     [IO.File]::WriteAllText($Desktop,($Value -split '[-+]')[0])
@@ -202,13 +229,13 @@ foreach ($suffix in @(' extra',' roles extra',' roles roles')) {
 try {
     $header = [byte[]]::new(64)
     [Text.Encoding]::ASCII.GetBytes("SQLite format 3`0").CopyTo($header,0)
-    foreach ($schema in @(2,3)) {
+    foreach ($schema in @(2,3,4,5,6)) {
         $header[63] = $schema
         [IO.File]::WriteAllBytes((Join-Path $root 'managed.sqlite'),$header)
-        Assert-DatabaseMode $root $true
+        if ($schema -lt 6 -and (Assert-DatabaseMode $root $true) -ne ($schema -in @(3,5))) { throw "Incorrect access mode" }
         $refused = $false
         try { Assert-DatabaseMode $root $false } catch { $refused = $true }
-        if ($refused -ne ($schema -eq 3)) { throw 'Incorrect database downgrade check' }
+        if ($refused -ne ($schema -in @(3,5,6))) { throw 'Incorrect database downgrade check' }
     }
     if ($env:OS -eq 'Windows_NT') {
         $deployment = Join-Path $root 'deployment.json'
@@ -303,7 +330,7 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy',
         $preference = if ($case -in @('low','silent')) { 'Low' } else { 'High' }
         $expected = if ($case -in @('silent','whatif')) { 0 } else { 1 }
         $state = @{ Image=$original; Read=$true; Running=$true; Stops=0; Changes=0 }
-        $files = @{'state.bin'='key';'deployment.json'='config';'managed.sqlite'='database';'managed.sqlite-shm'='shm'}
+        $files = @{'service.key'='protected';'state.bin'='key';'deployment.json'='config';'managed.sqlite'='database';'managed.sqlite-shm'='shm'}
         foreach ($file in $files.Keys) { [IO.File]::WriteAllText("$root/$file",$files[$file]) }
         $vars = @{ params=$params; original=$original; state=$state; fault=$case; root=$root; preference=$preference }
         $failure = $null
@@ -316,6 +343,11 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy',
         if ($case -eq 'disk' -and $failure -notlike '*disk full*') { throw "Missed disk error: $failure" }
         if ($case -eq 'acl' -and $failure -notlike '*still has read access*') { throw "Missed ACL error: $failure" }
         if ($case -eq 'mode' -and $failure -notlike '*roles mode*') { throw "Missed registration error: $failure" }
+        if ($case -in @('start','reset','acl')) {
+            $attempt = Get-ChildItem -LiteralPath $root -Directory -Filter 'failed-*'
+            if (!$attempt -or [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite") -ne 'migrated' -or
+                [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite-wal") -ne 'created') { throw 'Lost failed worker queue' }
+        }
         if ($unchanged -and $state.Stops) { throw "$case stopped service" }
         if ($case -in @('skip','copy','short','hash') -and $state.Changes) { throw "$case changed access before snapshot" }
         $saved = Get-ChildItem -LiteralPath $root -Directory -Filter 'switch-*'
@@ -340,10 +372,10 @@ try {
     [void][IO.Directory]::CreateDirectory($root)
     $snapshot = Join-Path $root 'install-test'
     $entries = Save-ServiceData $root $snapshot
-    foreach ($file in @('state.bin','managed.sqlite','deployment.json')) { [IO.File]::WriteAllText("$root/$file",$file) }
+    foreach ($file in @('service.key','state.bin','managed.sqlite','managed.sqlite-wal','deployment.json')) { [IO.File]::WriteAllText("$root/$file",$file) }
     Restore-ServiceData $entries
     if (Test-Path "$root/deployment.json") { throw 'New deployment survived rollback' }
-    foreach ($file in @('state.bin','managed.sqlite')) {
+    foreach ($file in @('service.key','state.bin','managed.sqlite','managed.sqlite-wal')) {
         if ([IO.File]::ReadAllText("$snapshot/$file") -ne $file) { throw "Lost first installation $file" }
     }
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }

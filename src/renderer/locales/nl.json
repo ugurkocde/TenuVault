@@ -1954,7 +1954,7 @@
     "exportTitle": "Uw document",
     "failed": "Rapport maken mislukt. Controleer de toegang en probeer opnieuw.",
     "fileUnavailable": "Het opgeslagen bestand is gewijzigd of niet meer beschikbaar. Maak het document opnieuw.",
-    "find": "Secties en configuraties doorzoeken",
+    "find": "Namen, secties en instellingen doorzoeken",
     "folder": "Map kiezen en inschakelen",
     "hub": "Documentatie",
     "intune": "Microsoft Intune",
@@ -1972,7 +1972,7 @@
     "noMatches": "Geen configuraties komen overeen met uw zoekopdracht.",
     "noneFound": "Geen configuraties gevonden. Controleer de geselecteerde services en uw leesrechten.",
     "openDocument": "Document openen",
-    "openFailed": "Het document kan niet worden geopend. Probeer het opnieuw.",
+    "openFailed": "Kan het document niet openen. Kies Weergeven in map om een andere app te kiezen.",
     "outlookDraft": "Verzenden opent een concept in de klassieke versie van Outlook. Het standaardpostvak kan de bijlage synchroniseren.",
     "outlookUnconfirmed": "Outlook opent mogelijk nog een concept. Controleer of het er al is voordat u het opnieuw probeert. Als er geen concept verschijnt, voegt u het opgeslagen bestand handmatig toe als bijlage.",
     "package": "Verzamel technisch bewijs in een ZIP-bestand per tenant.",
@@ -1998,7 +1998,23 @@
     "showMore": "Meer weergeven",
     "start": "Begindatum",
     "twoPoints": "Alleen verschillen tussen de twee momentopnamen worden getoond. Tussentijdse wijzigingen kunnen ontbreken.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "addResults": "Resultaten aan selectie toevoegen",
+    "chooseDestination": "Kies waar u het document wilt opslaan",
+    "onlyResults": "Alleen resultaten selecteren",
+    "openRequested": "Doorgestuurd naar de standaardapp. Kies Weergeven in map als het bestand niet wordt geopend.",
+    "openUnconfirmed": "De app kan nog openen. Kies Weergeven in map om het bestand te vinden.",
+    "opening": "Openen in de standaardapp…",
+    "outsideResults": "Uw selectie bevat {{hidden}} items buiten deze resultaten.",
+    "packaging": "Word-bestand maken",
+    "preparingExport": "Configuraties voorbereiden",
+    "printing": "Pdf-pagina’s maken",
+    "revealFailed": "Kan de map niet openen. Controleer de opslaglocatie en probeer het opnieuw.",
+    "searchFailed": "Kan instellingen niet doorzoeken. Wis de zoekopdracht of vernieuw de configuraties.",
+    "settingMatch": "Gevonden in een instelling",
+    "sharing": "Delen starten…",
+    "showFile": "Weergeven in map",
+    "verifying": "Opgeslagen bestand controleren…"
   },
   "drift": {
     "aChosenBackupCompletedWith": "Een gekozen back-up is voltooid met waarschuwingen. Items die niet konden worden gelezen, kunnen als verwijderd of toegevoegd worden weergegeven.",
@@ -2128,7 +2144,10 @@
     "useLatestCategoryBaselines": "Nieuwste basislijnen per categorie gebruiken",
     "useTheLatestTwoBackups": "De twee nieuwste back-ups gebruiken",
     "viewInCenter": "Weergeven in {{center}}",
-    "yourPreviousResultIsKept": "Uw vorige resultaat blijft behouden als deze scan niet wordt voltooid. De scan gaat door als u een andere pagina opent."
+    "yourPreviousResultIsKept": "Uw vorige resultaat blijft behouden als deze scan niet wordt voltooid. De scan gaat door als u een andere pagina opent.",
+    "reviewChanged": "De back-up of het huidige beleid is sinds de controle gewijzigd of kon niet worden geverifieerd. Er zijn geen wijzigingen aangebracht. Controleer het herstel opnieuw.",
+    "reviewUnavailable": "Het opgeslagen beleid kon niet worden gecontroleerd. Vergelijk de back-ups opnieuw.",
+    "reviewWithAssignments": "Herstel met toewijzingen controleren"
   },
   "driftAttribution": {
     "driftAttributionRequestFailed": "De aanvraag voor drifttoeschrijving is mislukt.",
@@ -2243,14 +2262,14 @@
     "hubIncomplete": "De volledige wijziging of het toewijzingsbereik kon niet worden getoond. Controleer dit eerst in Intune.",
     "hubConflict": "Afwijkende waarden in {{policies}} kunnen bij overlappende toewijzingen een Intune-conflict veroorzaken.",
     "hubNoPolicy": "Vervangen is niet mogelijk. Geen bestaand beleid bevat deze instelling.",
-    "hubReplace": "Vervang de instelling in elk afwijkend beleid en behoud de toewijzingen.",
+    "hubReplace": "Behoud de toewijzingen en werk de instelling bij in de geselecteerde beleidsregels.",
     "hubNew": "Nieuw beleid maken met de geselecteerde instellingen, aanvankelijk zonder toewijzingen.",
     "hubFix": "Herstellen",
     "hubRemediate": "Herstellen",
     "hubUnderstand": "Begrijpen",
     "hubAssess": "Beoordelen",
     "hubRecheck": "Pas de aanbevolen configuratie hierboven toe op {{setting}}. Controleer toewijzingen, uitsluitingen en filters voordat u opslaat. Herhaal de beoordeling en controleer de apparaatstatus in Intune.",
-    "hubEdit": "Open in Intune Apparaten en vervolgens Configuratie. Bewerk elk hierboven als afwijkend gemarkeerd beleid.",
+    "hubEdit": "Open in Intune Apparaten en vervolgens Configuratie. Controleer op bewuste uitzonderingen voordat u een beleidsregel bewerkt.",
     "hubCreate": "Open in Intune Apparaten en vervolgens Configuratie. Maak een beleid uit de instellingencatalogus voor het getoonde platform.",
     "hubReview": "Controleer de alternatieve waarden met de beleidseigenaar voordat u een profiel kiest.",
     "hubManual": "Handmatige stappen",
@@ -3206,7 +3225,6 @@
       "comparisonFailed": "Vergelijking mislukt: {{1}}",
       "comparisonReady": "Vergelijking gereed: {{1}}",
       "confirmTurningOffNewManual": "Bevestig het uitschakelen van {{label1}}: nieuwe handmatige en geplande back-ups bevatten deze service niet meer.",
-      "connectATenantFirst": "Verbind eerst een tenant.",
       "connectItAsAnEmpty": "Verbind deze als lege map, of annuleer en selecteer de bewaarde back-upmap. Bestaande mappen blijven waar ze zijn.",
       "continueOnlyIfYouVerified": "Ga alleen door als u hebt geverifieerd dat de app nooit is gemaakt. Een eerdere aanvraag kan nog worden voltooid en een duplicaat maken.",
       "copiesAreFailingRetentionIs": "Kopieën mislukken, bewaring is onderbroken",
@@ -3226,7 +3244,6 @@
       "enterAValidEmailAddress": "Voer een geldig e-mailadres in.",
       "enterAValidLicenseKey": "Voer een geldige licentiesleutel in.",
       "enterTheSharedWindowsTenant": "Voer de tenant-id van de gedeelde Windows-installatie in.",
-      "existingCopiesWillBeKept": "Bestaande kopieën blijven behouden.",
       "exportBackup": "Back-up exporteren",
       "exportBackupToANew": "Back-up exporteren naar een nieuw bestand",
       "exportInstallerChooseANew": "Installatieprogramma exporteren, kies een nieuwe bestandsnaam",
@@ -3387,6 +3404,7 @@
       "pdfDocument": "PDF-document",
       "saveTenantReport": "Tenantrapport opslaan",
       "wordDocument": "Word-document",
+      "chooseASecondaryDestination": "Kies een secundaire bestemming.",
       "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis."
     },
     "appBackup": {
@@ -4309,7 +4327,9 @@
       "wasNotPartOfThe": "{{1}} maakte geen deel uit van het geregistreerde verwijderingsplan voor {{2}}",
       "windows365WasNotRead": "Windows 365 is niet gelezen. Voeg CloudPC.Read.All toe onder Services en machtigingen in de instellingen.",
       "youDoNotHaveWrite": "U hebt geen schrijftoegang tot opslagaccount {{1}} ({{2}}). Vraag een Azure-beheerder om de rol \"Storage Blob Data Contributor\" voor dit account. Het kan enkele minuten duren voordat nieuwe roltoewijzingen van kracht zijn.",
-      "yourComputersClockDiffersFrom": "De klok van uw computer wijkt ongeveer {{1}} uur af van de tijd van Microsoft. Oude back-ups worden bewaard totdat dit is gecorrigeerd."
+      "yourComputersClockDiffersFrom": "De klok van uw computer wijkt ongeveer {{1}} uur af van de tijd van Microsoft. Oude back-ups worden bewaard totdat dit is gecorrigeerd.",
+      "chooseAGroupInA": "Kies een groep uit een volledige inventaris.",
+      "theGroupIsMissingFrom": "De groep ontbreekt in deze inventaris."
     },
     "backupApi": {
       "invalidPage": "Ongeldige pagina",
@@ -4735,6 +4755,13 @@
       "withdrawRefused": "Intrekken geweigerd",
       "writeOutcomeUnknownCheckBefore": "Resultaat van schrijfbewerking onbekend: {{message1}}. Controleer {{2}} voordat u het opnieuw probeert.",
       "yourAccountCannotReadBackups": "Uw account kan geen back-ups lezen in opslagaccount {{1}}. Vraag een Azure-beheerder om de rol \"Storage Blob Data Contributor\" voor dit account. Het kan enkele minuten duren voordat nieuwe roltoewijzingen van kracht zijn.",
+      "chooseAGroupAndTwo": "Kies een groep en twee inventarissen van deze tenant.",
+      "chooseTwoGroupInventoriesOf": "Kies twee groepsinventarissen van deze tenant.",
+      "confirmTheAssignedCopyBefore": "Bevestig de toegewezen kopie voordat u herstelt.",
+      "reviewTheSavedPolicyAgain": "Controleer het opgeslagen beleid opnieuw.",
+      "theBackupOrLivePolicy": "De back-up of het actieve beleid kon niet worden vergeleken met het voorbeeld. Controleer het herstel opnieuw.",
+      "theCurrentAssignmentsCouldNot": "De huidige toewijzingen konden niet worden geverifieerd.",
+      "theLivePolicyOrAssignments": "Het actieve beleid of de toewijzingen zijn sinds het voorbeeld gewijzigd. Controleer het herstel opnieuw.",
       "redactedValuesWereNotCompared": "Verborgen waarden zijn niet vergeleken.",
       "desktopSubmissionReceivedUtc": "Desktopmelding ontvangen (UTC)",
       "verifiedWindowsSid": "Geverifieerde Windows-SID"
@@ -5122,7 +5149,8 @@
       "thisPreviewIsAnOffline": "De planning gebruikt de opgeslagen beoordeling en leest het huidige tenantbeleid. Bij goedkeuring en toepassing wordt het opnieuw gecontroleerd. Een wijziging stopt de implementatie. Apparaatgedrag wordt niet gesimuleerd.",
       "thisSelectionNeedsChangesAnd": "Voor deze selectie zijn {{1}} wijzigingen nodig en één implementatie bevat er maximaal {{2}}. Selecteer minder bevindingen of beleidsregels.",
       "updatedInPlaceAssignmentsAre": "Ter plaatse bijgewerkt. Toewijzingen worden door deze procedure niet gewijzigd.",
-      "updatedInPlaceThisPolicy": "Ter plaatse bijgewerkt. Dit beleid heeft {{1}} toewijzing(en); als u het ter plaatse bewerkt, blijft dat brede bereik behouden. Toewijzingen worden door deze procedure niet gewijzigd."
+      "updatedInPlaceThisPolicy": "Ter plaatse bijgewerkt. Dit beleid heeft {{1}} toewijzing(en); als u het ter plaatse bewerkt, blijft dat brede bereik behouden. Toewijzingen worden door deze procedure niet gewijzigd.",
+      "anActiveCisExceptionProtects": "Een actieve CIS-uitzondering beschermt deze selectie. Controleer de uitsluitingen en maak een nieuw plan."
     },
     "cloudBackup": {
       "invalidBackupProfileName": "Ongeldige naam van back-upprofiel"
@@ -5955,7 +5983,8 @@
       "theDocumentedPatchPolicyApplication": "Voor het gedocumenteerde patchbeleid, updates van toepassingen en firmware en de werkelijke installatieduur van updates is afzonderlijk bewijs nodig.",
       "theEncryptionRulesCoverData": "De versleutelingsregels gelden voor opgeslagen gegevens. Dit wordt hier ondersteund door verplichte schijf- en opslagversleuteling op beheerde apparaten.",
       "titlesParaphrasedOnlyTheOfficial": "De titels zijn geparafraseerd. Alleen de tekst in het Publicatieblad is authentiek.",
-      "trainingPersonnelSecuritySecuredCommunications": "Voor training, personeelsbeveiliging, beveiligde communicatie en andere organisatorische verplichtingen is afzonderlijk bewijs nodig."
+      "trainingPersonnelSecuritySecuredCommunications": "Voor training, personeelsbeveiliging, beveiligde communicatie en andere organisatorische verplichtingen is afzonderlijk bewijs nodig.",
+      "assignmentReview": "Toewijzingen controleren"
     },
     "connectionHealth": {
       "chooseAConnectionHealthReport": "Kies een statusrapport van de verbinding om te bevestigen.",
@@ -6542,7 +6571,14 @@
       "supportingConfigurationEvidenceForSelected": "Ondersteunend bewijs uit de configuratie voor geselecteerde risicobeheersmaatregelen uit artikel 21, lid 2.",
       "supportingConfigurationEvidenceForSelectedIct": "Ondersteunend bewijs uit de configuratie voor geselecteerde maatregelen ter beheersing van ICT-risico’s uit de artikelen 9 en 10 en de gedelegeerde verordening.",
       "technicalEvidenceOnlyGovernanceTesting": "Alleen technisch bewijs. Governance, tests, incidentmelding, risico’s van derden en daadwerkelijke afdwinging moeten afzonderlijk worden beoordeeld.",
-      "technicalEvidenceOnlyOrganisationalMeasures": "Alleen technisch bewijs. Organisatorische maatregelen, nationale uitvoering en daadwerkelijke afdwinging moeten afzonderlijk worden beoordeeld."
+      "technicalEvidenceOnlyOrganisationalMeasures": "Alleen technisch bewijs. Organisatorische maatregelen, nationale uitvoering en daadwerkelijke afdwinging moeten afzonderlijk worden beoordeeld.",
+      "cisComparesSettingsCatalogValues": "CIS vergelijkt de waarden uit de instellingencatalogus, ook in niet-toegewezen beleidsregels. Het bereik en de afdwinging op apparaten worden niet gemeten.",
+      "differentValuesTargetTheSame": "Verschillende waarden zijn gericht op dezelfde doelgroep. Controleer de toewijzingen in Intune voordat u wijzigingen aanbrengt.",
+      "onePolicyExcludesTheGroups": "De ene beleidsregel sluit de doelgroepen van de andere uit. Controleer of dit een bewuste uitzondering is voordat u waarden vervangt.",
+      "selectTheDifferingPoliciesTo": "Selecteer de afwijkende beleidsregels die u wilt bijwerken. Andere beleidsregels behouden hun waarden.",
+      "theAssignmentEvidenceCannotEstablish": "Uit de toewijzingen blijkt niet of de verschillende waarden dezelfde apparaten bereiken. Controleer groepen, uitsluitingen en filters.",
+      "theConflictingValuesIncludeUnassigned": "De conflicterende waarden komen ook uit niet-toegewezen beleidsregels. Controleer welke waarden moeten worden toegewezen.",
+      "waitForTheTenantChange": "Wacht tot de tenantwijziging is voltooid voordat u CIS-uitzonderingen bewerkt."
     },
     "graphContinuation": {
       "invalidGraphContinuationLink": "Ongeldige vervolgkoppeling van Graph ({{message1}})"
@@ -7533,6 +7569,9 @@
       "waitForTheCurrentTransfer": "Wacht op de huidige overdracht.",
       "windowsInstallationRequired": "Windows-installatie vereist",
       "workerInitializationFailed": "Initialisatie van werkproces mislukt",
+      "enterTheSourceTenantId": "Voer de ID van de brontenant in.",
+      "chooseOneS3DestinationAnd": "Kies één S3-bestemming en maximaal twee afzonderlijke mappen. De ene map mag niet in de andere staan.",
+      "chooseSeparateFoldersForThe": "Kies afzonderlijke mappen voor de primaire back-up en elke kopie.",
       "aBackupOperatorAssignmentIs": "Voor elke workload in deze back-up is de rol Back-upoperator vereist.",
       "cannotVerifyWindowsServiceAccess": "Toegang tot de Windows-service kan niet worden geverifieerd. Controleer de service en probeer het opnieuw.",
       "checkSecondaryCopiesInThe": "Controleer de secundaire kopieën in de Windows-back-upservice.",
@@ -10141,7 +10180,8 @@
       "windowsFeatureUpdates": "Windows-onderdelenupdates",
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows-kwaliteitsupdates",
-      "windowsScriptSettings": "Scriptinstellingen voor Windows"
+      "windowsScriptSettings": "Scriptinstellingen voor Windows",
+      "reportExceeds5000Pdf": "Het rapport bevat meer dan 5.000 PDF-pagina’s. Selecteer minder secties."
     },
     "managedAccess": {
       "aBackupIsAlreadyRunning": "Er wordt al een back-up gemaakt.",
@@ -10185,7 +10225,11 @@
     "readingObjects": "Objecten lezen...",
     "savedObjects": "Opgeslagen objecten",
     "searchByNameOrId": "Zoeken op naam of object-ID",
-    "showMoreMatches": "Meer overeenkomsten tonen"
+    "showMoreMatches": "Meer overeenkomsten tonen",
+    "addedMembers": "ID’s van toegevoegde leden",
+    "compareMembers": "Leden vergelijken",
+    "membershipCounts": "Leden toegevoegd {{added}} · Verwijderd {{removed}}",
+    "removedMembers": "ID’s van verwijderde leden"
   },
   "legacySealedBackupsNotice": {
     "anOlderAzureBackupNeeds": "Voor een oudere Azure-back-up is een herstelsleutel nodig",
@@ -12368,7 +12412,7 @@
     "privacyPolicy": "Privacybeleid",
     "proAddsDailyBackupsFull": "Pro voegt dagelijkse back-ups, volledig herstel, het vervangen van bestaande items, het terugzetten van drift, Azure-opslag en white-label PDF-rapporten toe. Aan Community verandert niets.",
     "proRestoresABackupInto": "Pro herstelt een back-up naar de andere tenant van uw Pro-licentie, als niet-toegewezen kopieën, zodra beide tenants hier een licentie hebben. Herstellen naar een onbeperkt aantal tenants is inbegrepen in Enterprise.",
-    "questionsOrNeedAQuote": "Hebt u vragen of wilt u een offerte of factuur voor Enterprise? Schrijf naar <a>{{email}}</a>.",
+    "questionsOrNeedAQuote": "Hebt u vragen of wacht u op goedkeuring van de aankoop? Mail voor hulp met de proefperiode of voor een offerte of factuur voor Enterprise naar <a>{{email}}</a>.",
     "readyToBuy": "Klaar om te kopen?",
     "reasonEnterTheKeyOn": "{{reason}} Voer de sleutel in op de pagina Licentie.",
     "removeTheSavedEmailAddress": "Het opgeslagen e-mailadres voor deze proefperiode verwijderen",
@@ -12400,7 +12444,6 @@
     "thisTenantUsesName": "Deze tenant gebruikt {{name}}.",
     "thisTenantUsesNameThrough": "Deze tenant gebruikt {{name}} via de licentie die uw organisatie ermee deelt.",
     "thisTenantUsesYourPlan": "Deze tenant gebruikt uw {{plan}}.",
-    "trialExtended": "Proefperiode verlengd.",
     "trialExtendedEndsOnEnd": "Proefperiode verlengd. Eindigt op {{end}}.",
     "tryProFree": "Pro gratis proberen",
     "tryProFreeForUp_one": "Probeer Pro maximaal {{count}} dag gratis op deze tenant",
@@ -12436,7 +12479,10 @@
     "yourSavedKeyIsNotActive": "Uw opgeslagen sleutel is niet actief. Controleer het licentiebericht en de tenants hieronder.",
     "yourSavedScheduleRunsWeekly": "Uw opgeslagen planning wordt met Community wekelijks uitgevoerd.",
     "yourSignedInTenantsAre": "De tenants waarbij u bent aangemeld, hebben een licentie via uw organisatie. Deze sleutel is daarom op deze computer niet nodig. De sleutel blijft opgeslagen en wordt geactiveerd voor een tenant die nog geen licentie heeft.",
-    "yourTrialIncludesAllPro": "Uw proefperiode omvat alle Pro-functies plus het Enterprise-dashboard, het auditlogboek, bulkacties, portfolioweergaven en gouden standaarden."
+    "yourTrialIncludesAllPro": "Uw proefperiode omvat alle Pro-functies plus het Enterprise-dashboard, het auditlogboek, bulkacties, portfolioweergaven en gouden standaarden.",
+    "cisAndCopiesAssessOnly": "Deze tenant kan secundaire kopieën verzenden, CIS Benchmarks beoordelen en rapporten exporteren. Voor het toepassen van CIS-correcties is Enterprise vereist.",
+    "cisAndCopiesWithRemediation": "Deze tenant kan secundaire kopieën verzenden, CIS Benchmarks beoordelen, rapporten exporteren en CIS-correcties toepassen.",
+    "extensionNotConfirmed": "TenuVault kon een latere einddatum van de proefperiode niet bevestigen. Controleer de einddatum op de licentiepagina of neem contact op met de ondersteuning."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Een terugdraaiing maakt u ongedaan met een nieuwe gecontroleerde promotie, niet door een terugdraaiing terug te draaien.",
@@ -12814,6 +12860,7 @@
     "countExists": "{{count}} aanwezig",
     "countItemsCompleted_one": "{{count}} item voltooid",
     "countItemsCompleted_other": "{{count}} items voltooid",
+    "confirmAssignedCopies": "kopieën in {{tenantName}} krijgen de gecontroleerde toewijzingen",
     "countItemsDeletedFromTenant_one": "{{count}} uit {{tenantName}} verwijderd item wordt opnieuw gemaakt",
     "countItemsDeletedFromTenant_other": "{{count}} uit {{tenantName}} verwijderde items worden opnieuw gemaakt",
     "countItemsInTenantNameWill_one": "{{count}} item in {{tenantName}} wordt overschreven, inclusief toewijzingen",
@@ -13230,7 +13277,7 @@
     "applicationId": "Toepassings-id",
     "applyCountSettings_one": "{{count}} instelling toepassen",
     "applyCountSettings_other": "{{count}} instellingen toepassen",
-    "appsAreSavedAsTheir": "Van apps worden de Intune-details en toewijzingen opgeslagen. Daardoor is dit het type waarvan een back-up het langst duurt. Installatiebestanden worden nooit gedownload. Win32- en Line-Of-Business-apps kunnen daarom niet opnieuw worden gemaakt vanuit een back-up; Store-, web- en Microsoft 365-apps wel. Gebruik <a>App-back-up</a> om een back-up te maken van afzonderlijke Win32-apps met hun installatieprogramma's.",
+    "appsAreSavedAsTheir": "De app-details en toewijzingen die Intune retourneert worden opgeslagen. Scriptinhoud hangt af van het app-type en het antwoord van Intune. Gebruik <a>App-back-up</a> voor ondersteunde Win32-, macOS PKG- en DMG-installatiebestanden.",
     "areasAndAccess": "Gebieden en toegang",
     "areasAndAccessCount": "Gebieden en toegang ({{count}})",
     "asOfEvaluatedAt": "Stand op {{evaluatedAt}}",
@@ -13574,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Weglaten wie elke wijziging heeft aangebracht",
     "licenceVerifiedThroughExpires": "Licentie geverifieerd tot en met {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Beheer deze Windows-host met afzonderlijke beheerdersaccounts. Installeer eerst de tenantservice vanuit de installatie voor de hele computer.",
+    "manageThisWindowsHostWith": "Gebruik afzonderlijke Windows-accounts. Een installatie voor alle gebruikers houdt persoonlijke instellingen gescheiden. Installeer de tenantservice om een schema te delen. Laat alleen vertrouwde beheerders deelnemen, want ze kunnen de herstelsleutel van de service exporteren.",
     "managedIdentity": "Beheerde identiteit",
     "managedIdentityOfThisComputer": "Beheerde identiteit van deze computer",
     "microsoftGraphSignIn": "Aanmelding bij Microsoft Graph",
@@ -13681,7 +13728,7 @@
     "preparedBy": "Opgesteld door",
     "previewOfTheCoverBranded": "Voorbeeld van het voorblad. Rapporten in uw huisstijl bevatten geen TenuVault-huisstijl.",
     "primaryColor": "Primaire kleur",
-    "proAndMspCanSend": "Pro en Enterprise kunnen na elke geslaagde desktopback-up een secundaire kopie verzenden. Uitvoeringen met waarschuwingen, nieuwe pogingen en uitvoeringen in Azure Automation zijn uitgesloten.",
+    "proAndMspCanSend": "Pro en Enterprise kunnen geslaagde desktopback-ups naar Amazon S3 en maximaal twee mappen of netwerkshares kopiëren. Uitvoeringen met waarschuwingen, nieuwe pogingen en Azure Automation zijn uitgesloten.",
     "proxyAsUsername": "<span>{{proxy}}</span> als {{username}}",
     "proxySignIn": "Proxyaanmelding",
     "proxySignInForgottenTenuvault": "Proxyaanmelding vergeten. TenuVault vraagt er opnieuw om wanneer de proxy dit de volgende keer vereist.",
@@ -13947,7 +13994,7 @@
     "verifyHint": "Bij de verificatie wordt de volledige back-up gedownload en gecontroleerd zonder deze te importeren. Voor de gegevensoverdracht kunnen kosten in rekening worden gebracht.",
     "verifyRecoverability": "Herstelbaarheid verifiëren",
     "verifyWithMicrosoft": "Verifiëren bij Microsoft",
-    "versionVersionIsReadyTo": "Versie {{version}} is klaar om te worden geïnstalleerd.",
+    "versionVersionIsReadyTo": "Versie {{version}} is klaar. Na opnieuw starten en bijwerken opent TenuVault automatisch. Afsluiten installeert de update zonder opnieuw te openen. In het systeemvak blijft de huidige versie actief.",
     "viewServiceLabelBackupContents": "Back-upinhoud van {{serviceLabel}} weergeven",
     "websiteAndSupport": "Website en ondersteuning",
     "weekly": "Wekelijks",
@@ -13987,7 +14034,24 @@
     "yourSavedChoiceIsSaved": "Uw opgeslagen keuze is {{savedDays}} dagen. Met Community geldt in plaats daarvan {{effectiveDays}} dagen, totdat een tenant Pro of Enterprise heeft.",
     "yourSavedMonthlyAndYearly": "Uw ingestelde maand- en jaarkopieën worden nog steeds bewaard. Voor wijzigen is Pro of Enterprise nodig.",
     "yourSignInHasThe": "Uw aanmelding heeft de machtigingen die deze services nodig hebben.",
-    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer."
+    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer.",
+    "catalogRetained": "Catalogus bewaren tot {{date}}",
+    "copyImported": "{{backup}} is geïmporteerd in de versleutelde lokale opslag. Verbind de oorspronkelijke tenant met lokale opslag om de back-up in de back-upgeschiedenis te bekijken.",
+    "downloadUpdateFailed": "De update kon niet worden gedownload. {{message}}",
+    "enterSourceTenantId": "Voer een geldige ID van de brontenant in.",
+    "indexSaved": "Herstelindex opgeslagen en gecontroleerd. Bewaar deze apart van de sleutel.",
+    "installOnQuit": "Versie {{version}} wordt bij afsluiten geïnstalleerd. TenuVault blijft gesloten.",
+    "installUpdateFailed": "De update kon niet worden geïnstalleerd. {{message}}",
+    "offlineRecovery": "Herstellen zonder aanmelding bij Microsoft",
+    "offlineRecoveryHelp": "Voer de oorspronkelijke tenant-ID in en importeer de herstelsleutel voor versleutelde kopieën. Controleer een kopie of importeer deze in de versleutelde lokale opslag. Voor herstel naar Microsoft moet u zich aanmelden.",
+    "restartingForUpdate": "Versie {{version}} wordt geïnstalleerd. Wacht tot TenuVault automatisch weer opent.",
+    "s3ReadAccess": "Sta s3:GetObject toe voor de catalogus en alle onderdelen en kms:Decrypt voor SSE-KMS.",
+    "s3Retention": "Object Lock alleen garandeert geen bewaring. Stel in S3 een bewaartermijn in voor elke catalogus en alle onderdelen.",
+    "s3WriteAccess": "Sta s3:PutObject, s3:GetObject en s3:AbortMultipartUpload toe voor dit voorvoegsel. SSE-KMS vereist ook kms:GenerateDataKey en kms:Decrypt.",
+    "secondaryCopiesPlan": "Voor het verzenden of opnieuw proberen van secundaire kopieën heeft deze tenant Pro of Enterprise nodig. U kunt bestaande kopieën nog steeds herstellen.",
+    "sourceTenantId": "ID van brontenant",
+    "stillRunningAfterQuit": "De update naar {{version}} bij afsluiten is niet doorgevoerd. U gebruikt nog steeds {{runningVersion}}. Controleer op updates en kies opnieuw starten en bijwerken.",
+    "stillRunningAfterRestart": "U hebt {{version}} aangevraagd, maar TenuVault opende met {{runningVersion}}. Laat de installatie voltooien. Blijft deze versie open, controleer dan op updates en kies opnieuw voor opnieuw starten en bijwerken."
   },
   "settingsExplorer": {
     "allCategories": "Alle categorieën",
@@ -14735,11 +14799,12 @@
   "updateSidebarLabel": {
     "couldNotInstallTheUpdate": "Kan de update niet installeren.",
     "downloadingPercent": "Downloaden: {{percent}}%",
-    "downloadingPercentPercentTenuvaultVersion": "Downloaden: {{percent}} procent. TenuVault {{version}} wordt geïnstalleerd zodra de download is voltooid.",
+    "downloadingPercentPercentTenuvaultVersion": "Downloaden, {{percent}} procent. Na het downloaden start TenuVault opnieuw op om {{version}} te installeren.",
     "installingUpdate": "Update installeren",
     "installingUpdateTenuvaultVersion": "Update installeren: TenuVault {{version}}",
-    "updateAvailableDownloadAndInstall": "Update beschikbaar: TenuVault {{version}} downloaden en installeren",
-    "updateFailedMessage": "Update mislukt: {{message}}"
+    "updateFailedMessage": "Update mislukt: {{message}}",
+    "restartAfterDownload": "Herstarten na download",
+    "reviewUpdate": "Update controleren in Instellingen"
   },
   "whatsNewDialog": {
     "allReleasesOnGithub": "Alle releases op GitHub",
@@ -14751,6 +14816,19 @@
     "versionVersion": "Versie {{version}}",
     "whatChangedInRecentTenuvault": "Wat er is gewijzigd in recente TenuVault-releases.",
     "youreOnVersionVersion": "U gebruikt versie {{version}}."
+  },
+  "scopeGuide": {
+    "capture": "Controleer de selectie, maak een back-up en bekijk ongelezen items in de back-upgeschiedenis.",
+    "compare": "Vergelijk twee back-ups en controleer de overgeslagen typen.",
+    "copies": "Voeg met Pro of Enterprise vóór de eerste back-up een map of S3 toe. Bewaar de herstelsleutel apart.",
+    "disabled": "Uitgeschakeld bij Services en machtigingen",
+    "drill": "Met Pro en Enterprise kunt u niet-toegewezen Intune-kopieën maken. Controleer de resultaten en verwijder de oefenkopieën.",
+    "readerAll": "Typen die Backup Reader op deze computer overslaat · {{total}}",
+    "readerScheduled": "Typen die Backup Reader bij geplande back-ups op deze computer overslaat · {{total}}",
+    "schedule": "Kies één planner voor deze tenant. Controleer de leesrechten van de gebruikte identiteit.",
+    "select": "Kies Intune, Voorwaardelijke toegang en Entra ID. Schakel Groepen apart in voor mapherstel.",
+    "title": "Back-ups instellen en herstel oefenen",
+    "two": "Maak twee volledige back-ups met hetzelfde bereik om wijzigingen te vergelijken."
   },
   "roles": {
     "viewer": "Lezer",

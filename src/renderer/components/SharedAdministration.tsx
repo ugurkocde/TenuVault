@@ -10,7 +10,7 @@ import { Users } from "lucide-react"
 import { useTenants } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
-import { SERVICE_BUSY, type ManagedAction, type ManagedStatus, type SharedDraft } from "../../shared/managed-backup"
+import { copyDestinations, copyLabel, destinationSelection, selectedDestinations, unfinishedCopies, SERVICE_BUSY, type ManagedAction, type ManagedStatus, type SharedDraft } from "../../shared/managed-backup"
 import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { DEFAULT_SCOPE } from "../../shared/intune/scope"
 import { allowsAuditLog } from "../../shared/plans"
@@ -66,9 +66,13 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         // Reconnecting after a busy service must not throw away edits made to an unchanged policy.
         const keepEdits = action.action === "read" && (offline || problem === SERVICE_BUSY) && !!status && result.revision === revision
         setRevision(result.revision)
-        if (result.policy && !keepEdits) setDraft({ ...result.policy, secondaryId: result.policy.secondaryId === result.secondaryId ? result.secondaryId : null })
+        if (result.policy && !keepEdits) {
+          const available = copyDestinations(result.copies).filter(c => c.location).map(c => c.destinationId ?? result.secondaryId)
+          setDraft({ ...result.policy, ...destinationSelection(selectedDestinations(result.policy).filter(id => available.includes(id))) })
+        }
         setReader(result.reader?.clientId ?? "")
       }
+      if (result.indexSaved) toast(ui("settings.indexSaved"), "success")
       if (action.action === "save") toast(ui("settings.sharedSettingsSaved"), "success")
     } catch (e) {
       if (status?.mode === "roles" && e instanceof Error && lostAccess(e.message)) setStatus(undefined)
@@ -92,6 +96,8 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const licensed = expires > Date.now()
   const licencePaused = status?.policy?.schedule.enabled && !licensed
   const lastSuccess = status?.lastSuccess ?? (status?.last?.status === "Completed" && status.last.backup ? status.last : undefined)
+  const destinations = copyDestinations(status?.copies)
+  const approved = selectedDestinations(draft)
   const schedule = draft.schedule
   const selection = draft.selection ?? DEFAULT_SELECTION
   const off = new Set(disabledFolders(selection))
@@ -207,17 +213,24 @@ function ServiceSettings({ tenant }: { tenant: string }) {
       </>}
       {show("configuration") && <fieldset className="min-w-0 space-y-3" disabled={roles && !licensed}>
         {config && <>
-        {status.destination && <p className="break-all">{status.destination} · {ui("settings.pendingCopiesCount", { count: status.copies?.pending ?? status.pending })}</p>}
-        {status.policy?.secondaryId && status.policy.secondaryId !== status.secondaryId && <p role="alert">{ui("settings.theApprovedDestinationChangedReview")}</p>}
-        {!!status.copies?.needsAttention && <p role="alert"><UiText id="settings.copiesAreFailingRetentionIs" values={{ needsAttention: status.copies.needsAttention }} components={{ strong: <strong /> }} /></p>}
-        {status.copies && <CopyDetails state={status.copies} />}
-        {status.copies?.problem ? <p role="alert">{uiKnown(status.copies.problem)}</p> : !!status.copies?.failed && <p role="alert">{ui("settings.checkPrimaryAndDestinationAccess")}</p>}
-        {status.copies?.lastObject && <p className="break-all">{ui("settings.newestVerifiedBackupLastBackup", { lastBackup: status.copies.lastBackup, lastObject: status.copies.lastObject })}</p>}
-        {(status.copies?.capturedAt || !!status.pending) && <div className="flex flex-wrap gap-2 pt-2">
-          {status.copies?.capturedAt && <Button size="sm" variant="outline" onClick={() => void run({ action: "index" })}>{ui("settings.saveServiceRecoveryIndex")}</Button>}
-          {!!status.pending && status.secondaryId && <Button size="sm" variant="outline" disabled={status.running || status.transferring} onClick={() => void run({ action: "retryCopies" })}>{ui("settings.retrySharedCopies")}</Button>}
-          {!!status.pending && <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending: status.pending })}>{ui("settings.discardPendingAndStopShared")}</Button>}
-        </div>}
+        {status.policy && selectedDestinations(status.policy).some(id => !destinations.some(c => c.location && c.destinationId === id)) &&
+          <p role="alert">{ui("settings.theApprovedDestinationChangedReview")}</p>}
+        {destinations.map(copy => {
+          const scope = copy.destinationId ? { destinationId: copy.destinationId } : {}
+          const pending = unfinishedCopies(copy)
+          return <div key={copy.destinationId ?? status.secondaryId} role="group" aria-label={copyLabel(copy)} className="space-y-1 border-t pt-2">
+            <p className="break-all font-medium">{copyLabel(copy)} · {ui("settings.pendingCopiesCount", { count: copy.pending })}</p>
+            {!!copy.needsAttention && <p role="alert"><UiText id="settings.copiesAreFailingRetentionIs" values={{ needsAttention: copy.needsAttention }} components={{ strong: <strong /> }} /></p>}
+            <CopyDetails state={copy} />
+            {copy.problem ? <p role="alert">{uiKnown(copy.problem)}</p> : !!copy.failed && <p role="alert">{ui("settings.checkPrimaryAndDestinationAccess")}</p>}
+            {copy.lastObject && <p className="break-all">{ui("settings.newestVerifiedBackupLastBackup", { lastBackup: copy.lastBackup, lastObject: copy.lastObject })}</p>}
+            {(copy.capturedAt || !!pending) && <div className="flex flex-wrap gap-2 pt-2">
+              {copy.location && copy.capturedAt && <Button size="sm" variant="outline" onClick={() => void run({ action: "index", ...scope })}>{ui("settings.saveServiceRecoveryIndex")}</Button>}
+              {!!pending && copy.location && <Button size="sm" variant="outline" disabled={status.running || copy.transferring} onClick={() => void run({ action: "retryCopies", ...scope })}>{ui("settings.retrySharedCopies")}</Button>}
+              {!!pending && <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending, ...scope })}>{ui("settings.discardPendingAndStopShared")}</Button>}
+            </div>}
+          </div>
+        })}
       <h3 className="font-medium">{ui("settings.serviceIdentity")}</h3>
       <p>{ui("settings.saveThePublicCertificateAnd")}</p>
       <div className="flex flex-wrap gap-2">
@@ -233,8 +246,17 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <Button size="sm" variant="outline" disabled={!reader} onClick={() => void run({ action: "verify", clientId: reader })}>{ui("settings.verifyWithMicrosoft")}</Button>
       </>}
       <label className="block">{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
-      {status.copies?.location?.kind === "s3" && status.copies.location.format === "json" && <p className="font-medium">{ui("settings.jsonAccess")}</p>}
-      {status.secondaryId && <label className="flex gap-2"><input type="checkbox" checked={!!draft.secondaryId} onChange={e => setDraft({ ...draft, secondaryId: e.target.checked ? status.secondaryId : null })} /> {ui("settings.sendCopiesToTheAdministrator")}</label>}
+      {destinations.map(copy => {
+        const id = copy.destinationId ?? status.secondaryId
+        if (!id || !copy.location) return null
+        return <div key={id} className="space-y-1">
+          {copy.location.kind === "s3" && copy.location.format === "json" && <p className="font-medium">{ui("settings.jsonAccess")}</p>}
+          <label className="flex gap-2 break-all"><input type="checkbox" checked={approved.includes(id)} onChange={e =>
+            setDraft({ ...draft, ...destinationSelection(e.target.checked ? [...approved, id] : approved.filter(other => other !== id)) })} />
+            {ui("settings.sendCopiesToTheAdministrator")} {copyLabel(copy)}
+          </label>
+        </div>
+      })}
       <details>
         <summary className="cursor-pointer">{ui("settings.backupScopeCountTypesExcluded", { count: draft.scope.excluded.length })}</summary>
         <p className="my-2">{ui("settings.onlyTypesCoveredByThe")}</p>

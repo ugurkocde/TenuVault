@@ -1954,7 +1954,7 @@
     "exportTitle": "Your document",
     "failed": "Could not prepare the report. Check access and try again.",
     "fileUnavailable": "The saved file has changed or is no longer available. Create the document again.",
-    "find": "Search sections and configurations",
+    "find": "Search names, sections and settings",
     "folder": "Choose folder and enable",
     "hub": "Documentation",
     "intune": "Microsoft Intune",
@@ -1972,7 +1972,7 @@
     "noMatches": "No configurations match your search.",
     "noneFound": "No configurations were found. Check the selected services and your read permissions.",
     "openDocument": "Open document",
-    "openFailed": "Could not open the document. Try again.",
+    "openFailed": "Could not open the document. Use Show in folder to choose another app.",
     "outlookDraft": "Send opens a draft in classic Outlook. The default mailbox may sync the attachment.",
     "outlookUnconfirmed": "Outlook may still open a draft. Check for it before trying again. If no draft appears, attach the saved file manually.",
     "package": "Collect technical evidence in a ZIP file for each tenant.",
@@ -1998,7 +1998,23 @@
     "showMore": "Show more",
     "start": "Start date",
     "twoPoints": "Only differences between the two captures are shown. Intermediate changes may be missing.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "addResults": "Add results to selection",
+    "chooseDestination": "Choose where to save the document",
+    "onlyResults": "Select only results",
+    "openRequested": "Sent to your default app. If the file does not open, choose Show in folder.",
+    "openUnconfirmed": "The app may still open. Use Show in folder to find the file.",
+    "opening": "Opening in your default app…",
+    "outsideResults": "Your selection includes {{hidden}} outside these results.",
+    "packaging": "Creating the Word file",
+    "preparingExport": "Preparing configurations",
+    "printing": "Creating PDF pages",
+    "revealFailed": "Could not open the folder. Check the save location and try again.",
+    "searchFailed": "Could not search settings. Clear the search or refresh configurations.",
+    "settingMatch": "Matches a setting",
+    "sharing": "Starting sharing…",
+    "showFile": "Show in folder",
+    "verifying": "Checking the saved file…"
   },
   "drift": {
     "aChosenBackupCompletedWith": "A chosen backup completed with warnings. Items it could not read may show up as deleted or added.",
@@ -2128,7 +2144,10 @@
     "useLatestCategoryBaselines": "Use latest category baselines",
     "useTheLatestTwoBackups": "Use the latest two backups",
     "viewInCenter": "View in {{center}}",
-    "yourPreviousResultIsKept": "Your previous result is kept if this scan does not finish. The scan keeps running if you open another page."
+    "yourPreviousResultIsKept": "Your previous result is kept if this scan does not finish. The scan keeps running if you open another page.",
+    "reviewChanged": "The backup or live policy no longer matches the review, or could not be verified. No changes were made. Review the restore again.",
+    "reviewUnavailable": "The saved policy could not be verified. Compare the backups again.",
+    "reviewWithAssignments": "Review restore with assignments"
   },
   "driftAttribution": {
     "driftAttributionRequestFailed": "Drift attribution request failed.",
@@ -2243,14 +2262,14 @@
     "hubIncomplete": "The full change or assignment scope could not be shown. Review it in Intune before proceeding.",
     "hubConflict": "Conflicting values in {{policies}} can cause an Intune conflict when assignments overlap.",
     "hubNoPolicy": "Replace unavailable. No existing policy contains this setting.",
-    "hubReplace": "Replace the setting in every differing policy and keep its assignments.",
+    "hubReplace": "Keep the assignments and update the setting in the selected policies.",
     "hubNew": "Create a new policy with the selected settings, initially unassigned.",
     "hubFix": "Fix",
     "hubRemediate": "Remediate",
     "hubUnderstand": "Understand",
     "hubAssess": "Assess",
     "hubRecheck": "Set {{setting}} to the recommended configuration above. Review assignments, exclusions and filters before saving. Run the assessment again and check device status in Intune.",
-    "hubEdit": "In Intune, open Devices, then Configuration. Edit each policy marked as different above.",
+    "hubEdit": "In Intune, open Devices, then Configuration. Check for intentional exceptions before editing a policy.",
     "hubCreate": "In Intune, open Devices, then Configuration. Create a Settings Catalog policy for the platform shown.",
     "hubReview": "Review the alternative values with the policy owner before choosing a profile.",
     "hubManual": "Manual steps",
@@ -3206,7 +3225,6 @@
       "comparisonFailed": "{{1}} comparison failed",
       "comparisonReady": "{{1}} comparison ready",
       "confirmTurningOffNewManual": "Confirm turning off {{label1}}: new manual and scheduled backups will leave out this service.",
-      "connectATenantFirst": "Connect a tenant first.",
       "connectItAsAnEmpty": "Connect it as an empty folder, or cancel and select the retained backup folder. Existing folders stay where they are.",
       "continueOnlyIfYouVerified": "Continue only if you verified the app was never created. An earlier request may still complete and create a duplicate.",
       "copiesAreFailingRetentionIs": "Copies are failing, retention is paused",
@@ -3226,7 +3244,6 @@
       "enterAValidEmailAddress": "Enter a valid email address.",
       "enterAValidLicenseKey": "Enter a valid license key.",
       "enterTheSharedWindowsTenant": "Enter the shared Windows tenant ID.",
-      "existingCopiesWillBeKept": "Existing copies will be kept.",
       "exportBackup": "Export backup",
       "exportBackupToANew": "Export backup to a new file",
       "exportInstallerChooseANew": "Export installer, choose a new file name",
@@ -3387,6 +3404,7 @@
       "pdfDocument": "PDF document",
       "saveTenantReport": "Save tenant report",
       "wordDocument": "Word document",
+      "chooseASecondaryDestination": "Choose a secondary destination.",
       "copyServiceHistoryIsUnavailable": "Copy service history is unavailable in roles mode. Open shared backups in History."
     },
     "appBackup": {
@@ -4309,7 +4327,9 @@
       "wasNotPartOfThe": "{{1}} was not part of the recorded deletion plan for {{2}}",
       "windows365WasNotRead": "Windows 365 was not read. Add CloudPC.Read.All under Services and permissions in Settings.",
       "youDoNotHaveWrite": "You do not have write access to storage account {{1}} ({{2}}). Ask an Azure administrator for the \"Storage Blob Data Contributor\" role on it. New role assignments can take a few minutes to apply.",
-      "yourComputersClockDiffersFrom": "Your computer's clock differs from Microsoft's time by about {{1}} hours. Old backups are kept until it is corrected."
+      "yourComputersClockDiffersFrom": "Your computer's clock differs from Microsoft's time by about {{1}} hours. Old backups are kept until it is corrected.",
+      "chooseAGroupInA": "Choose a group in a complete inventory.",
+      "theGroupIsMissingFrom": "The group is missing from this inventory."
     },
     "backupApi": {
       "invalidPage": "Invalid page",
@@ -4735,6 +4755,13 @@
       "withdrawRefused": "Withdraw refused",
       "writeOutcomeUnknownCheckBefore": "Write outcome unknown: {{message1}}. Check {{2}} before retrying.",
       "yourAccountCannotReadBackups": "Your account cannot read backups in storage account {{1}}. Ask an Azure administrator for the \"Storage Blob Data Contributor\" role on it. New role assignments can take a few minutes to apply.",
+      "chooseAGroupAndTwo": "Choose a group and two inventories of this tenant.",
+      "chooseTwoGroupInventoriesOf": "Choose two group inventories of this tenant.",
+      "confirmTheAssignedCopyBefore": "Confirm the assigned copy before restoring.",
+      "reviewTheSavedPolicyAgain": "Review the saved policy again.",
+      "theBackupOrLivePolicy": "The backup or live policy could not be verified against the review. Review the restore again.",
+      "theCurrentAssignmentsCouldNot": "The current assignments could not be verified.",
+      "theLivePolicyOrAssignments": "The live policy or assignments changed after preview. Review the restore again.",
       "redactedValuesWereNotCompared": "Redacted values were not compared.",
       "desktopSubmissionReceivedUtc": "Desktop submission received (UTC)",
       "verifiedWindowsSid": "Verified Windows SID"
@@ -5122,7 +5149,8 @@
       "thisPreviewIsAnOffline": "Planning uses the saved assessment and reads current tenant policies. Approval and apply check them again. A change stops deployment. Device behavior is not simulated.",
       "thisSelectionNeedsChangesAnd": "This selection needs {{1}} changes and one deployment holds at most {{2}}. Select fewer findings or policies.",
       "updatedInPlaceAssignmentsAre": "Updated in place. Assignments are not changed by this flow.",
-      "updatedInPlaceThisPolicy": "Updated in place. This policy has {{1}} assignment(s); editing it in place keeps that broad exposure. Assignments are not changed by this flow."
+      "updatedInPlaceThisPolicy": "Updated in place. This policy has {{1}} assignment(s); editing it in place keeps that broad exposure. Assignments are not changed by this flow.",
+      "anActiveCisExceptionProtects": "An active CIS exception protects this selection. Review exclusions and plan again."
     },
     "cloudBackup": {
       "invalidBackupProfileName": "Invalid backup profile name"
@@ -5955,7 +5983,8 @@
       "theDocumentedPatchPolicyApplication": "The documented patch policy, application and firmware updates and the time actually taken to install updates need separate evidence.",
       "theEncryptionRulesCoverData": "The encryption rules cover data at rest, supported here by required disk and storage encryption on managed devices.",
       "titlesParaphrasedOnlyTheOfficial": "Titles paraphrased; only the Official Journal text is authentic.",
-      "trainingPersonnelSecuritySecuredCommunications": "Training, personnel security, secured communications and other organisational obligations require separate evidence."
+      "trainingPersonnelSecuritySecuredCommunications": "Training, personnel security, secured communications and other organisational obligations require separate evidence.",
+      "assignmentReview": "Assignment review"
     },
     "connectionHealth": {
       "chooseAConnectionHealthReport": "Choose a connection health report to acknowledge.",
@@ -6542,7 +6571,14 @@
       "supportingConfigurationEvidenceForSelected": "Supporting configuration evidence for selected risk management measures in Article 21(2).",
       "supportingConfigurationEvidenceForSelectedIct": "Supporting configuration evidence for selected ICT risk controls in Articles 9 and 10 and the delegated regulation.",
       "technicalEvidenceOnlyGovernanceTesting": "Technical evidence only. Governance, testing, incident reporting, third-party risk and actual enforcement require separate review.",
-      "technicalEvidenceOnlyOrganisationalMeasures": "Technical evidence only. Organisational measures, national implementation and actual enforcement require separate review."
+      "technicalEvidenceOnlyOrganisationalMeasures": "Technical evidence only. Organisational measures, national implementation and actual enforcement require separate review.",
+      "cisComparesSettingsCatalogValues": "CIS compares Settings Catalog values, including those in unassigned policies. Device coverage and enforcement are not measured.",
+      "differentValuesTargetTheSame": "Different values target the same audience. Check the assignments in Intune before making changes.",
+      "onePolicyExcludesTheGroups": "One policy excludes the groups targeted by the other. Check for an intentional exception before replacing values.",
+      "selectTheDifferingPoliciesTo": "Select the differing policies to update. Other policies will keep their values.",
+      "theAssignmentEvidenceCannotEstablish": "The assignment evidence cannot establish whether the different values reach the same devices. Check groups, exclusions and filters.",
+      "theConflictingValuesIncludeUnassigned": "The conflicting values include unassigned policies. Check which values should be assigned.",
+      "waitForTheTenantChange": "Wait for the tenant change to finish before editing CIS exceptions."
     },
     "graphContinuation": {
       "invalidGraphContinuationLink": "Invalid Graph continuation link ({{message1}})"
@@ -7533,6 +7569,9 @@
       "waitForTheCurrentTransfer": "Wait for the current transfer.",
       "windowsInstallationRequired": "Windows installation required",
       "workerInitializationFailed": "Worker initialization failed",
+      "enterTheSourceTenantId": "Enter the source tenant ID.",
+      "chooseOneS3DestinationAnd": "Choose one S3 destination and up to two separate folders. Folders cannot contain each other.",
+      "chooseSeparateFoldersForThe": "Choose separate folders for the primary backup and each copy.",
       "aBackupOperatorAssignmentIs": "A Backup Operator assignment is required for every workload in this backup.",
       "cannotVerifyWindowsServiceAccess": "Cannot verify Windows service access. Check the service and try again.",
       "checkSecondaryCopiesInThe": "Check secondary copies in the Windows Backup Service.",
@@ -10141,7 +10180,8 @@
       "windowsFeatureUpdates": "Windows feature updates",
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows quality updates",
-      "windowsScriptSettings": "Windows script settings"
+      "windowsScriptSettings": "Windows script settings",
+      "reportExceeds5000Pdf": "Report exceeds 5,000 PDF pages. Select fewer sections."
     },
     "managedAccess": {
       "aBackupIsAlreadyRunning": "A backup is already running.",
@@ -10185,7 +10225,11 @@
     "readingObjects": "Reading objects...",
     "savedObjects": "Saved objects",
     "searchByNameOrId": "Search by name or object ID",
-    "showMoreMatches": "Show more matches"
+    "showMoreMatches": "Show more matches",
+    "addedMembers": "Added member IDs",
+    "compareMembers": "Compare members",
+    "membershipCounts": "Members added {{added}} · Removed {{removed}}",
+    "removedMembers": "Removed member IDs"
   },
   "legacySealedBackupsNotice": {
     "anOlderAzureBackupNeeds": "An older Azure backup needs a recovery key",
@@ -12368,7 +12412,7 @@
     "privacyPolicy": "Privacy policy",
     "proAddsDailyBackupsFull": "Pro adds daily backups, full restore, replace in place, drift revert, Azure storage and white-label PDF reports. Nothing in Community changes.",
     "proRestoresABackupInto": "Pro restores a backup into the other tenant of your Pro license, as unassigned copies, once both tenants are licensed here. Restoring into any number of tenants is included in Enterprise.",
-    "questionsOrNeedAQuote": "Questions, or need a quote or an invoice for Enterprise? Write to <a>{{email}}</a>.",
+    "questionsOrNeedAQuote": "Questions, or waiting for purchase approval? For help with your trial or an Enterprise quote or invoice, write to <a>{{email}}</a>.",
     "readyToBuy": "Ready to buy?",
     "reasonEnterTheKeyOn": "{{reason}} Enter the key on the License page.",
     "removeTheSavedEmailAddress": "Remove the saved email address for this trial",
@@ -12400,7 +12444,6 @@
     "thisTenantUsesName": "This tenant uses {{name}}.",
     "thisTenantUsesNameThrough": "This tenant uses {{name}}, through the license your organization shares with it.",
     "thisTenantUsesYourPlan": "This tenant uses your {{plan}}.",
-    "trialExtended": "Trial extended.",
     "trialExtendedEndsOnEnd": "Trial extended. Ends on {{end}}.",
     "tryProFree": "Try Pro free",
     "tryProFreeForUp_one": "Try Pro free for up to {{count}} day on this tenant",
@@ -12436,7 +12479,10 @@
     "yourSavedKeyIsNotActive": "Your saved key is not active. Check the license message and the tenants below.",
     "yourSavedScheduleRunsWeekly": "Your saved schedule runs weekly on Community.",
     "yourSignedInTenantsAre": "Your signed-in tenants are licensed through your organization, so this key is not needed on this computer. It stays saved and activates for a tenant that is not covered yet.",
-    "yourTrialIncludesAllPro": "Your trial includes all Pro features plus the Enterprise dashboard, the audit log, bulk actions, portfolio views and golden standards."
+    "yourTrialIncludesAllPro": "Your trial includes all Pro features plus the Enterprise dashboard, the audit log, bulk actions, portfolio views and golden standards.",
+    "cisAndCopiesAssessOnly": "This tenant can send secondary copies, run CIS Benchmarks assessments and export reports. Applying CIS fixes requires Enterprise.",
+    "cisAndCopiesWithRemediation": "This tenant can send secondary copies, run CIS Benchmarks assessments, export reports and apply CIS fixes.",
+    "extensionNotConfirmed": "TenuVault could not confirm a later trial end. Check the end date on the License page or contact support."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "A rollback is itself undone by a new reviewed promotion, not by a rollback of a rollback.",
@@ -12814,6 +12860,7 @@
     "countExists": "{{count}} exists",
     "countItemsCompleted_one": "{{count}} item completed",
     "countItemsCompleted_other": "{{count}} items completed",
+    "confirmAssignedCopies": "copies in {{tenantName}} will use the reviewed assignments",
     "countItemsDeletedFromTenant_one": "{{count}} item deleted from {{tenantName}} will be recreated",
     "countItemsDeletedFromTenant_other": "{{count}} items deleted from {{tenantName}} will be recreated",
     "countItemsInTenantNameWill_one": "{{count}} item in {{tenantName}} will be overwritten, including assignments",
@@ -13230,7 +13277,7 @@
     "applicationId": "Application ID",
     "applyCountSettings_one": "Apply {{count}} setting",
     "applyCountSettings_other": "Apply {{count}} settings",
-    "appsAreSavedAsTheir": "Apps are saved as their Intune details and assignments, which makes them the slowest type to back up. Installer files are never downloaded, so Win32 and line-of-business apps cannot be recreated from a backup; store, web and Microsoft 365 apps can. To back up individual Win32 apps with their installers, use <a>App Backup</a>.",
+    "appsAreSavedAsTheir": "Save app details and assignments returned by Intune. Script content depends on the app type and what Intune returns. Use <a>App Backup</a> for supported Win32, macOS PKG and DMG installers.",
     "areasAndAccess": "Areas and access",
     "areasAndAccessCount": "Areas and access ({{count}})",
     "asOfEvaluatedAt": "As of {{evaluatedAt}}",
@@ -13574,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Leave out who made each change",
     "licenceVerifiedThroughExpires": "Licence verified through {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Manage this Windows host with individual administrator accounts. Install the tenant service from the machine-wide installation first.",
+    "manageThisWindowsHostWith": "Use separate Windows accounts. An all-users installation keeps personal settings separate. Install the tenant service to share a schedule. Only trusted operators should join because they can export the service recovery key.",
     "managedIdentity": "Managed identity",
     "managedIdentityOfThisComputer": "Managed identity of this computer",
     "microsoftGraphSignIn": "Microsoft Graph sign-in",
@@ -13681,7 +13728,7 @@
     "preparedBy": "Prepared by",
     "previewOfTheCoverBranded": "Preview of the cover. Branded reports carry no TenuVault branding.",
     "primaryColor": "Primary color",
-    "proAndMspCanSend": "Pro and Enterprise can send a secondary copy after each successful desktop backup. Runs with warnings, retries and Azure Automation runs are excluded.",
+    "proAndMspCanSend": "Pro and Enterprise can copy successful desktop backups to Amazon S3 and up to two folders or network shares. Runs with warnings, retries and Azure Automation runs are excluded.",
     "proxyAsUsername": "<span>{{proxy}}</span> as {{username}}",
     "proxySignIn": "Proxy sign-in",
     "proxySignInForgottenTenuvault": "Proxy sign-in forgotten. TenuVault asks again the next time the proxy requires it.",
@@ -13947,7 +13994,7 @@
     "verifyHint": "Verification downloads and checks the full backup without importing it. Transfer charges may apply.",
     "verifyRecoverability": "Verify recoverability",
     "verifyWithMicrosoft": "Verify with Microsoft",
-    "versionVersionIsReadyTo": "Version {{version}} is ready to install.",
+    "versionVersionIsReadyTo": "Version {{version}} is ready. Restart and update reopens TenuVault automatically. Quit installs it without reopening. Closing to the tray keeps this version running.",
     "viewServiceLabelBackupContents": "View {{serviceLabel}} backup contents",
     "websiteAndSupport": "Website and support",
     "weekly": "Weekly",
@@ -13987,7 +14034,24 @@
     "yourSavedChoiceIsSaved": "Your saved choice is {{savedDays}} days. On Community it takes effect as {{effectiveDays}} days until a tenant is on Pro or Enterprise.",
     "yourSavedMonthlyAndYearly": "Your saved monthly and yearly copies are still kept. Changing them needs Pro or Enterprise.",
     "yourSignInHasThe": "Your sign-in has the permissions these services need.",
-    "yourSignInLostAccess": "Your sign-in lost access."
+    "yourSignInLostAccess": "Your sign-in lost access.",
+    "catalogRetained": "Catalog retention until {{date}}",
+    "copyImported": "Imported {{backup}} into encrypted local storage. Connect the original tenant with local storage to view it in Backup History.",
+    "downloadUpdateFailed": "Could not download the update. {{message}}",
+    "enterSourceTenantId": "Enter a valid source tenant ID.",
+    "indexSaved": "Recovery index saved and verified. Keep it separate from the key.",
+    "installOnQuit": "Installing {{version}} on quit. TenuVault will stay closed.",
+    "installUpdateFailed": "Could not install the update. {{message}}",
+    "offlineRecovery": "Recover without Microsoft sign-in",
+    "offlineRecoveryHelp": "Enter the original tenant ID and import the recovery key for encrypted copies. Verify a copy or import it into encrypted local storage. Restoring to Microsoft requires sign-in.",
+    "restartingForUpdate": "Installing {{version}}. Wait for TenuVault to reopen automatically.",
+    "s3ReadAccess": "Allow s3:GetObject on the catalog and its parts, plus kms:Decrypt for SSE-KMS.",
+    "s3Retention": "Object Lock alone does not guarantee retention. Set a retention period for every catalog and all its parts in S3.",
+    "s3WriteAccess": "Allow s3:PutObject, s3:GetObject and s3:AbortMultipartUpload on this prefix. SSE-KMS also needs kms:GenerateDataKey and kms:Decrypt.",
+    "secondaryCopiesPlan": "Sending or retrying secondary copies requires Pro or Enterprise for this tenant. You can still recover existing copies.",
+    "sourceTenantId": "Source tenant ID",
+    "stillRunningAfterQuit": "The update to {{version}} on quit did not take effect. You are still running {{runningVersion}}. Check for updates and choose Restart and update.",
+    "stillRunningAfterRestart": "You requested {{version}}, but TenuVault reopened on {{runningVersion}}. Let any installer finish. If this version stays open, check for updates and choose Restart and update again."
   },
   "settingsExplorer": {
     "allCategories": "All categories",
@@ -14735,11 +14799,12 @@
   "updateSidebarLabel": {
     "couldNotInstallTheUpdate": "Could not install the update.",
     "downloadingPercent": "Downloading {{percent}}%",
-    "downloadingPercentPercentTenuvaultVersion": "Downloading {{percent}} percent. TenuVault {{version}} installs when the download finishes.",
+    "downloadingPercentPercentTenuvaultVersion": "Downloading {{percent}} percent. TenuVault will restart to install {{version}} when the download finishes.",
     "installingUpdate": "Installing update",
     "installingUpdateTenuvaultVersion": "Installing update: TenuVault {{version}}",
-    "updateAvailableDownloadAndInstall": "Update available: download and install TenuVault {{version}}",
-    "updateFailedMessage": "Update failed: {{message}}"
+    "updateFailedMessage": "Update failed: {{message}}",
+    "restartAfterDownload": "Restart after download",
+    "reviewUpdate": "Review update in Settings"
   },
   "whatsNewDialog": {
     "allReleasesOnGithub": "All releases on GitHub",
@@ -14751,6 +14816,19 @@
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "What changed in recent TenuVault releases.",
     "youreOnVersionVersion": "You're on version {{version}}."
+  },
+  "scopeGuide": {
+    "capture": "Check the selected types, run a backup and review any unread items in Backup History.",
+    "compare": "Compare two backups and check which types were left out.",
+    "copies": "On Pro or Enterprise, add a folder or S3 before the first run. Store the recovery key separately.",
+    "disabled": "Off in Services and permissions",
+    "drill": "Pro and Enterprise can create unassigned Intune copies. Review the results and delete the drill copies.",
+    "readerAll": "Types skipped by Backup Reader on this computer · {{total}}",
+    "readerScheduled": "Types skipped on this computer’s Backup Reader schedule · {{total}}",
+    "schedule": "Choose one scheduler for this tenant. Check what its identity can read.",
+    "select": "Choose Intune, Conditional Access and Entra ID. Enable Groups separately for directory recovery.",
+    "title": "Set up backups and practice recovery",
+    "two": "Take two complete backups with the same scope to compare changes."
   },
   "roles": {
     "viewer": "Viewer",

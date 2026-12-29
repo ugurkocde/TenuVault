@@ -10,12 +10,13 @@ param(
     [string]$OperatorGroup,
     [string]$AzureStorageAccount,
     [string]$SecondaryFolder,
+    [string]$AdditionalFolder,
     [string]$S3Bucket,
     [string]$S3Region,
     [string]$S3Prefix,
     [string]$S3AccountId,
     [string]$S3KmsKey,
-    [ValidateSet("json", "encrypted")][string]$S3Format = "json",
+    [ValidateSet("json", "encrypted")][string]$S3Format = "encrypted",
     [string]$AwsProfile,
     [string]$AwsConfigFile,
     [Parameter(ParameterSetName='Tenant')][switch]$Update,
@@ -34,7 +35,9 @@ if (($EnableRoles -and $ResetAccess) -or ($KeepOperatorAccess -and !$EnableRoles
     (($EnableRoles -or $ResetAccess) -ne [bool]$AdministratorGroup) -or ($Remove -and ($EnableRoles -or $ResetAccess))) {
     throw 'Choose -EnableRoles or -ResetAccess with -AdministratorGroup. Only -EnableRoles accepts -KeepOperatorAccess.'
 }
-$deploymentArguments = @($PSBoundParameters.Keys | Where-Object { $_ -in @('OperatorGroup','AzureStorageAccount','SecondaryFolder','S3Bucket','S3Region','S3Prefix','S3AccountId','S3KmsKey','S3Format','AwsProfile','AwsConfigFile') })
+$deploymentArguments = @($PSBoundParameters.Keys | Where-Object { $_ -in @('OperatorGroup','AzureStorageAccount','SecondaryFolder','AdditionalFolder','S3Bucket','S3Region','S3Prefix','S3AccountId','S3KmsKey','S3Format','AwsProfile','AwsConfigFile') })
+if (($UpdateAll -or $Remove) -and $deploymentArguments.Count) { throw 'Change deployment options only during installation.' }
+if ($EnableRoles -and $OperatorGroup) { throw 'Specify only the administrator group when installing with roles.' }
 $programFiles = [Environment]::GetFolderPath('ProgramFiles')
 $taskName = 'TenuVault Backup Service Updates'
 $source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
@@ -428,8 +431,9 @@ function Assert-DatabaseMode([string]$Root, [bool]$Roles) {
         if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,16) -cne "SQLite format 3`0") {
             throw 'Cannot determine the saved service database version.'
         }
-        $savedRoles = ($header[60] -or $header[61] -or $header[62] -or $header[63] -ge 3)
-        if (!$Roles -and ($header[60] -or $header[61] -or $header[62] -or $header[63] -ge 3 -or
+        if ($header[60] -or $header[61] -or $header[62] -or $header[63] -gt 5) { throw 'Unsupported service database.' }
+        $savedRoles = $header[63] -in @(3,5)
+        if (!$Roles -and ($savedRoles -or
             (Test-Path -LiteralPath "$file-wal") -or (Test-Path -LiteralPath "$file-journal"))) {
             throw 'Saved access data requires -EnableRoles and -AdministratorGroup.'
         }
@@ -500,7 +504,7 @@ function Assert-ServiceCopy($Entry, [string]$Path) {
 function Save-ServiceData([string]$Root, [string]$Snapshot) {
     [void](New-Item $Snapshot -ItemType Directory)
     $entries = @()
-    foreach ($file in @('deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','state.bin')) {
+    foreach ($file in @('deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','service.key','state.bin')) {
         $path = Join-Path $Root $file
         $saved = Join-Path $Snapshot $file
         try { $attributes = [IO.File]::GetAttributes($path) }
@@ -523,10 +527,28 @@ function Restore-ServiceData($Entries) {
     foreach ($entry in $Entries) {
         if (!$entry.Absent) { Assert-ServiceCopy $entry $entry.Saved }
     }
+    # A worker can stage new copies before a subsequent health or ACL check
+    # fails. Keep a verified set of that generation before replacing its queue.
+    $database = $Entries | Where-Object { $_.Path -match '[\\/]managed\.sqlite$' }
+    if (!$database.Absent -and (Test-Path -LiteralPath $database.Path)) {
+        $changed = (Get-ServiceFileHash $database.Path) -cne $database.Hash
+        foreach ($entry in $Entries) {
+            if ($entry.Path -notmatch '[\\/](managed\.sqlite-(wal|journal)|service\.key|state\.bin)$') { continue }
+            if ((Test-Path -LiteralPath $entry.Path) -and ($entry.Absent -or (Get-ServiceFileHash $entry.Path) -cne $entry.Hash)) {
+                $changed = $true
+            }
+        }
+        if ($changed) {
+            $directory = Split-Path $database.Path -Parent
+            $retained = Join-Path $directory ('failed-' + [Guid]::NewGuid())
+            $null = Save-ServiceData $directory $retained
+            Write-Warning "Kept the failed worker's state at $retained. Check for new queued copies before deleting it." -WarningAction Continue
+        }
+    }
     foreach ($entry in $Entries) {
         if ($entry.Absent) {
             # A first start can create the only copy of a key or database.
-            if ($entry.Path -match '[\\/](state\.bin|managed\.sqlite)$' -and (Test-Path -LiteralPath $entry.Path)) {
+            if (($entry.Path -match '[\\/](service\.key|state\.bin|managed\.sqlite)$' -or ($database.Absent -and $entry.Path -match 'managed\.sqlite-')) -and (Test-Path -LiteralPath $entry.Path)) {
                 Invoke-ServiceFile { [IO.File]::Move($entry.Path,$entry.Saved) }
                 $entry.Retained = $true
             } else { Invoke-ServiceFile { [IO.File]::Delete($entry.Path) } }
@@ -604,6 +626,31 @@ function Set-RoleAccess([string]$Administrator) {
     Remove-ServiceSnapshot $snapshot
 }
 
+function Get-CopyDestinations([string]$PrimaryFolder) {
+    # Check spelling without connecting to a share. The service checks aliases and access on enrollment.
+    $paths = @()
+    if (!$AzureStorageAccount) { $paths += [IO.Path]::GetFullPath($PrimaryFolder).TrimEnd('\') + '\' }
+    foreach ($directory in @($SecondaryFolder,$AdditionalFolder)) {
+        if (!$directory) { continue }
+        if ($directory -notmatch '^(?:[A-Za-z]:\\|\\\\[^\\/?]+\\[^\\/?]+(?:\\|$))') { throw 'Choose an absolute secondary folder.' }
+        $path = [IO.Path]::GetFullPath($directory).TrimEnd('\') + '\'
+        foreach ($other in $paths) {
+            if ($path.StartsWith($other,[StringComparison]::OrdinalIgnoreCase) -or $other.StartsWith($path,[StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Choose separate folders for the primary backup and each copy.'
+            }
+        }
+        $paths += $path
+        # Preserve the configured spelling because it is part of the destination ID.
+        @{ kind='folder'; root=$directory }
+    }
+    if ($S3Bucket) {
+        if (!$S3Region -or !$S3Prefix -or !$S3AccountId) { throw 'Specify the region, prefix and AWS account.' }
+        if ($S3Format -eq "json") {
+            Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
+        }
+        @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() }
+    }
+}
 function Install-OrRemoveService {
     $name = "TenuVaultBackup-$TenantId"
     $root = Join-Path $env:ProgramData $name
@@ -640,12 +687,7 @@ function Install-OrRemoveService {
         }
     }
     if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
-    if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
-    if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
-    if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-    if ($S3Bucket -and $S3Format -eq "json") {
-        Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
-    }
+    $targets = @(Get-CopyDestinations (Join-Path $root 'Backups'))
     $sid = if ($OperatorGroup) { Resolve-OperatorGroupSid $OperatorGroup } else { $administrator }
     Assert-OperatorGroup $sid
     if ($existing) { throw 'Remove the existing service before changing its deployment settings.' }
@@ -703,10 +745,7 @@ function Install-OrRemoveService {
             $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
         }
         Set-Acl -LiteralPath $history -AclObject $historyAcl
-        $target = $null
-        if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
-        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() } }
-        $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
+        $config = @{ account=$AzureStorageAccount; destinations=$targets; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress -Depth 4
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
         if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' ([bool]$savedRoles) }
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null

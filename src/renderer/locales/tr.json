@@ -1954,7 +1954,7 @@
     "exportTitle": "Belgeniz",
     "failed": "Rapor hazırlanamadı. Erişimi kontrol edip yeniden deneyin.",
     "fileUnavailable": "Kaydedilen dosya değiştirildi veya artık kullanılamıyor. Belgeyi yeniden oluşturun.",
-    "find": "Bölümlerde ve yapılandırmalarda ara",
+    "find": "Adlarda, bölümlerde ve ayarlarda ara",
     "folder": "Klasör seç ve etkinleştir",
     "hub": "Belgelendirme",
     "intune": "Microsoft Intune",
@@ -1972,7 +1972,7 @@
     "noMatches": "Aramanızla eşleşen yapılandırma yok.",
     "noneFound": "Yapılandırma bulunamadı. Seçili hizmetleri ve okuma izinlerinizi kontrol edin.",
     "openDocument": "Belgeyi aç",
-    "openFailed": "Belge açılamadı. Yeniden deneyin.",
+    "openFailed": "Belge açılamadı. Başka bir uygulama seçmek için Klasörde göster’i kullanın.",
     "outlookDraft": "Gönder seçeneği klasik Outlook’ta bir taslak açar. Varsayılan posta kutusu eki eşitleyebilir.",
     "outlookUnconfirmed": "Outlook hâlâ bir taslak açabilir. Yeniden denemeden önce taslağın açılıp açılmadığını kontrol edin. Taslak açılmazsa kaydettiğiniz dosyayı elle ekleyin.",
     "package": "Her kiracının teknik kanıtlarını ayrı bir ZIP dosyasında toplayın.",
@@ -1998,7 +1998,23 @@
     "showMore": "Daha fazla göster",
     "start": "Başlangıç tarihi",
     "twoPoints": "Yalnızca iki kayıt arasındaki farklar gösterilir. Ara değişiklikler eksik olabilir.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "addResults": "Sonuçları seçime ekle",
+    "chooseDestination": "Belgenin kaydedileceği konumu seçin",
+    "onlyResults": "Yalnızca sonuçları seç",
+    "openRequested": "Varsayılan uygulamanıza gönderildi. Dosya açılmazsa Klasörde göster’i seçin.",
+    "openUnconfirmed": "Uygulama hâlâ açılabilir. Dosyayı bulmak için Klasörde göster’i seçin.",
+    "opening": "Varsayılan uygulamada açılıyor…",
+    "outsideResults": "Seçiminizde bu sonuçların dışında kalan {{hidden}} öğe var.",
+    "packaging": "Word dosyası oluşturuluyor",
+    "preparingExport": "Yapılandırmalar hazırlanıyor",
+    "printing": "PDF sayfaları oluşturuluyor",
+    "revealFailed": "Klasör açılamadı. Kayıt konumunu kontrol edip yeniden deneyin.",
+    "searchFailed": "Ayarlarda arama yapılamadı. Aramayı temizleyin veya yapılandırmaları yenileyin.",
+    "settingMatch": "Ayarda eşleşme var",
+    "sharing": "Paylaşım başlatılıyor…",
+    "showFile": "Klasörde göster",
+    "verifying": "Kaydedilen dosya denetleniyor…"
   },
   "drift": {
     "aChosenBackupCompletedWith": "Seçilen yedeklerden biri uyarılarla tamamlandı. Okunamayan öğeler silinmiş veya eklenmiş olarak görünebilir.",
@@ -2128,7 +2144,10 @@
     "useLatestCategoryBaselines": "En son kategori temellerini kullan",
     "useTheLatestTwoBackups": "En son iki yedeği kullan",
     "viewInCenter": "Görüntüle: {{center}}",
-    "yourPreviousResultIsKept": "Bu tarama tamamlanmazsa önceki sonucunuz korunur. Başka bir sayfa açsanız da tarama çalışmaya devam eder."
+    "yourPreviousResultIsKept": "Bu tarama tamamlanmazsa önceki sonucunuz korunur. Başka bir sayfa açsanız da tarama çalışmaya devam eder.",
+    "reviewChanged": "Yedek veya geçerli ilke incelemeden sonra değişti ya da doğrulanamadı. Hiçbir değişiklik yapılmadı. Geri yüklemeyi yeniden gözden geçirin.",
+    "reviewUnavailable": "Kaydedilen ilke doğrulanamadı. Yedekleri yeniden karşılaştırın.",
+    "reviewWithAssignments": "Atamalarla geri yüklemeyi gözden geçir"
   },
   "driftAttribution": {
     "driftAttributionRequestFailed": "Kayma ilişkilendirme isteği başarısız oldu.",
@@ -2243,14 +2262,14 @@
     "hubIncomplete": "Değişikliğin veya atama kapsamının tamamı gösterilemedi. Devam etmeden önce Intune’da inceleyin.",
     "hubConflict": "{{policies}} içindeki farklı değerler, atamalar örtüştüğünde Intune’da çakışmaya neden olabilir.",
     "hubNoPolicy": "Değiştirilemiyor. Mevcut ilkelerde bu ayar yok.",
-    "hubReplace": "Farklı olan her ilkedeki ayarı değiştirin ve atamalarını koruyun.",
+    "hubReplace": "Atamaları koruyun ve seçilen ilkelerdeki ayarı güncelleyin.",
     "hubNew": "Seçili ayarlarla başlangıçta atanmamış yeni bir ilke oluşturun.",
     "hubFix": "Düzelt",
     "hubRemediate": "Düzelt",
     "hubUnderstand": "Anla",
     "hubAssess": "Değerlendir",
     "hubRecheck": "{{setting}} için yukarıdaki önerilen yapılandırmayı uygulayın. Kaydetmeden önce atamaları, dışlamaları ve filtreleri inceleyin. Değerlendirmeyi yeniden çalıştırın ve Intune’da cihaz durumunu kontrol edin.",
-    "hubEdit": "Intune’da Cihazlar ve ardından Yapılandırma bölümünü açın. Yukarıda farklı olarak işaretlenen her ilkeyi düzenleyin.",
+    "hubEdit": "Intune’da Cihazlar, ardından Yapılandırma bölümünü açın. İlkeyi düzenlemeden önce bilinçli olarak tanımlanan özel durumları kontrol edin.",
     "hubCreate": "Intune’da Cihazlar ve ardından Yapılandırma bölümünü açın. Gösterilen platform için ayarlar kataloğu ilkesi oluşturun.",
     "hubReview": "Profil seçmeden önce alternatif değerleri ilke sahibiyle gözden geçirin.",
     "hubManual": "El ile uygulama adımları",
@@ -3206,7 +3225,6 @@
       "comparisonFailed": "{{1}} karşılaştırması başarısız oldu",
       "comparisonReady": "{{1}} karşılaştırması hazır",
       "confirmTurningOffNewManual": "Kapatmayı onaylayın: {{label1}}. Yeni el ile ve zamanlanmış yedeklemeler bu hizmeti içermeyecek.",
-      "connectATenantFirst": "Önce bir kiracı bağlayın.",
       "connectItAsAnEmpty": "Boş klasör olarak bağlayın veya iptal edip saklanan yedekleme klasörünü seçin. Mevcut klasörler bulundukları yerde kalır.",
       "continueOnlyIfYouVerified": "Yalnızca uygulamanın hiç oluşturulmadığını doğruladıysanız devam edin. Önceki bir istek hâlâ tamamlanıp yinelenen bir uygulama oluşturabilir.",
       "copiesAreFailingRetentionIs": "Kopyalar başarısız oluyor, saklama duraklatıldı",
@@ -3226,7 +3244,6 @@
       "enterAValidEmailAddress": "Geçerli bir e-posta adresi girin.",
       "enterAValidLicenseKey": "Geçerli bir lisans anahtarı girin.",
       "enterTheSharedWindowsTenant": "Paylaşılan Windows kiracı kimliğini girin.",
-      "existingCopiesWillBeKept": "Mevcut kopyalar korunacak.",
       "exportBackup": "Yedeği dışarı aktar",
       "exportBackupToANew": "Yedeği yeni bir dosyaya aktar",
       "exportInstallerChooseANew": "Yükleyiciyi dışarı aktar, yeni bir dosya adı seçin",
@@ -3387,6 +3404,7 @@
       "pdfDocument": "PDF belgesi",
       "saveTenantReport": "Kiracı raporunu kaydet",
       "wordDocument": "Word belgesi",
+      "chooseASecondaryDestination": "İkincil bir hedef seçin.",
       "copyServiceHistoryIsUnavailable": "Rol modunda hizmet geçmişi kopyalanamaz. Paylaşılan yedekleri Geçmiş bölümünde açın."
     },
     "appBackup": {
@@ -4309,7 +4327,9 @@
       "wasNotPartOfThe": "{{1}}, {{2}} için kaydedilen silme planının parçası değildi",
       "windows365WasNotRead": "Windows 365 okunmadı. Ayarlar'daki Hizmetler ve izinler altında CloudPC.Read.All ekleyin.",
       "youDoNotHaveWrite": "{{1}} depolama hesabına yazma erişiminiz yok ({{2}}). Bir Azure yöneticisinden bu hesapta \"Storage Blob Data Contributor\" rolünü isteyin. Yeni rol atamalarının geçerli olması birkaç dakika sürebilir.",
-      "yourComputersClockDiffersFrom": "Bilgisayarınızın saati ile Microsoft'un saati arasında yaklaşık {{1}} saat fark var. Bu düzeltilene kadar eski yedekler tutulur."
+      "yourComputersClockDiffersFrom": "Bilgisayarınızın saati ile Microsoft'un saati arasında yaklaşık {{1}} saat fark var. Bu düzeltilene kadar eski yedekler tutulur.",
+      "chooseAGroupInA": "Eksiksiz bir envanterden bir grup seçin.",
+      "theGroupIsMissingFrom": "Bu envanterde grup bulunamadı."
     },
     "backupApi": {
       "invalidPage": "Geçersiz sayfa",
@@ -4735,6 +4755,13 @@
       "withdrawRefused": "Geri çekme reddedildi",
       "writeOutcomeUnknownCheckBefore": "Yazma işleminin sonucu bilinmiyor: {{message1}}. Yeniden denemeden önce şurayı denetleyin: {{2}}.",
       "yourAccountCannotReadBackups": "Hesabınız {{1}} depolama hesabındaki yedekleri okuyamıyor. Bir Azure yöneticisinden bu hesapta \"Storage Blob Data Contributor\" rolünü isteyin. Yeni rol atamalarının geçerli olması birkaç dakika sürebilir.",
+      "chooseAGroupAndTwo": "Bu kiracıya ait bir grup ve iki envanter seçin.",
+      "chooseTwoGroupInventoriesOf": "Bu kiracıya ait iki grup envanteri seçin.",
+      "confirmTheAssignedCopyBefore": "Geri yüklemeden önce atanan kopyayı onaylayın.",
+      "reviewTheSavedPolicyAgain": "Kaydedilen ilkeyi yeniden inceleyin.",
+      "theBackupOrLivePolicy": "Yedekleme veya etkin ilke önizlemeyle karşılaştırılarak doğrulanamadı. Geri yüklemeyi yeniden inceleyin.",
+      "theCurrentAssignmentsCouldNot": "Geçerli atamalar doğrulanamadı.",
+      "theLivePolicyOrAssignments": "Önizlemeden sonra etkin ilke veya atamalar değişti. Geri yüklemeyi yeniden inceleyin.",
       "redactedValuesWereNotCompared": "Gizlenen değerler karşılaştırılmadı.",
       "desktopSubmissionReceivedUtc": "Masaüstü gönderimi alındı (UTC)",
       "verifiedWindowsSid": "Doğrulanmış Windows SID"
@@ -5122,7 +5149,8 @@
       "thisPreviewIsAnOffline": "Planlama kayıtlı değerlendirmeyi kullanır ve geçerli kiracı ilkelerini okur. Onay ve uygulama sırasında ilkeler yeniden kontrol edilir. Değişiklik dağıtımı durdurur. Cihaz davranışı simüle edilmez.",
       "thisSelectionNeedsChangesAnd": "Bu seçim için {{1}} değişiklik gerekir ve bir dağıtım en fazla {{2}} değişiklik içerebilir. Daha az bulgu veya ilke seçin.",
       "updatedInPlaceAssignmentsAre": "Yerinde güncelleştirildi. Bu akış atamaları değiştirmez.",
-      "updatedInPlaceThisPolicy": "Yerinde güncelleştirildi. Bu ilkenin {{1}} ataması var; yerinde düzenlemek bu geniş etkiyi korur. Bu akış atamaları değiştirmez."
+      "updatedInPlaceThisPolicy": "Yerinde güncelleştirildi. Bu ilkenin {{1}} ataması var; yerinde düzenlemek bu geniş etkiyi korur. Bu akış atamaları değiştirmez.",
+      "anActiveCisExceptionProtects": "Bu seçimi etkin bir CIS özel durumu koruyor. Dışlamaları gözden geçirin ve yeniden planlayın."
     },
     "cloudBackup": {
       "invalidBackupProfileName": "Geçersiz yedekleme profili adı"
@@ -5955,7 +5983,8 @@
       "theDocumentedPatchPolicyApplication": "Belgelenmiş yama ilkesi, uygulama ve üretici yazılımı güncelleştirmeleri ve güncelleştirmelerin yüklenmesi için geçen gerçek süre için ayrı kanıt gerekir.",
       "theEncryptionRulesCoverData": "Şifreleme kuralları bekleyen verileri kapsar. Burada bu kurallar, yönetilen cihazlarda disk ve depolama alanı şifrelemesinin zorunlu tutulmasıyla desteklenir.",
       "titlesParaphrasedOnlyTheOfficial": "Başlıklar farklı sözcüklerle ifade edilmiştir. Yalnızca Avrupa Birliği Resmî Gazetesi'ndeki metin geçerlidir.",
-      "trainingPersonnelSecuritySecuredCommunications": "Eğitim, personel güvenliği, güvenli iletişim ve diğer kurumsal yükümlülükler için ayrı kanıt gerekir."
+      "trainingPersonnelSecuritySecuredCommunications": "Eğitim, personel güvenliği, güvenli iletişim ve diğer kurumsal yükümlülükler için ayrı kanıt gerekir.",
+      "assignmentReview": "Atama incelemesi"
     },
     "connectionHealth": {
       "chooseAConnectionHealthReport": "Kabul edilecek bir bağlantı durumu raporu seçin.",
@@ -6542,7 +6571,14 @@
       "supportingConfigurationEvidenceForSelected": "Madde 21(2) kapsamındaki seçili risk yönetimi önlemlerini destekleyen yapılandırma kanıtları.",
       "supportingConfigurationEvidenceForSelectedIct": "9. ve 10. maddeler ile yetki devrine dayanan tüzükte yer alan seçili BİT risk denetimlerini destekleyen yapılandırma kanıtları.",
       "technicalEvidenceOnlyGovernanceTesting": "Yalnızca teknik kanıtlar sunulur. Yönetişim, testler, olay bildirimi, üçüncü taraf riski ve önlemlerin fiilen uygulanması ayrı ayrı incelenmelidir.",
-      "technicalEvidenceOnlyOrganisationalMeasures": "Yalnızca teknik kanıtlar sunulur. Kurumsal önlemler, ulusal düzeyde uygulama ve önlemlerin fiilen uygulanması ayrı ayrı incelenmelidir."
+      "technicalEvidenceOnlyOrganisationalMeasures": "Yalnızca teknik kanıtlar sunulur. Kurumsal önlemler, ulusal düzeyde uygulama ve önlemlerin fiilen uygulanması ayrı ayrı incelenmelidir.",
+      "cisComparesSettingsCatalogValues": "CIS, atanmamış ilkeler de dahil olmak üzere Ayarlar Kataloğu değerlerini karşılaştırır. Cihaz kapsamı ve ayarların cihazlarda uygulanması ölçülmez.",
+      "differentValuesTargetTheSame": "Farklı değerler aynı kitleyi hedefliyor. Değişiklik yapmadan önce Intune’daki atamaları kontrol edin.",
+      "onePolicyExcludesTheGroups": "Bir ilke, diğerinin hedeflediği grupları dışlıyor. Değerleri değiştirmeden önce bunun bilinçli bir özel durum olup olmadığını kontrol edin.",
+      "selectTheDifferingPoliciesTo": "Güncellenecek farklı ilke değerlerini seçin. Diğer ilkelerin değerleri korunur.",
+      "theAssignmentEvidenceCannotEstablish": "Atama verileri farklı değerlerin aynı cihazlara ulaşıp ulaşmadığını göstermiyor. Grupları, dışlamaları ve filtreleri kontrol edin.",
+      "theConflictingValuesIncludeUnassigned": "Çakışan değerler arasında atanmamış ilkeler de var. Hangi değerlerin atanması gerektiğini kontrol edin.",
+      "waitForTheTenantChange": "CIS özel durumlarını düzenlemeden önce kiracı değişikliğinin tamamlanmasını bekleyin."
     },
     "graphContinuation": {
       "invalidGraphContinuationLink": "Geçersiz Graph devam bağlantısı ({{message1}})"
@@ -7533,6 +7569,9 @@
       "waitForTheCurrentTransfer": "Geçerli aktarımı bekleyin.",
       "windowsInstallationRequired": "Windows yüklemesi gerekli",
       "workerInitializationFailed": "Çalışan işlemi başlatılamadı",
+      "enterTheSourceTenantId": "Kaynak kiracının kimliğini girin.",
+      "chooseOneS3DestinationAnd": "Bir S3 hedefi ve en fazla iki ayrı klasör seçin. Klasörler iç içe olamaz.",
+      "chooseSeparateFoldersForThe": "Birincil yedekleme ve her kopya için ayrı klasörler seçin.",
       "aBackupOperatorAssignmentIs": "Bu yedekteki her iş yükü için Yedekleme Operatörü rolü gerekir.",
       "cannotVerifyWindowsServiceAccess": "Windows hizmetine erişim doğrulanamıyor. Hizmeti denetleyip yeniden deneyin.",
       "checkSecondaryCopiesInThe": "Windows Yedekleme Hizmeti’nde ikincil kopyaları denetleyin.",
@@ -10141,7 +10180,8 @@
       "windowsFeatureUpdates": "Windows özellik güncelleştirmeleri",
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows kalite güncelleştirmeleri",
-      "windowsScriptSettings": "Windows betik ayarları"
+      "windowsScriptSettings": "Windows betik ayarları",
+      "reportExceeds5000Pdf": "Rapor 5.000 PDF sayfasını aşıyor. Daha az bölüm seçin."
     },
     "managedAccess": {
       "aBackupIsAlreadyRunning": "Bir yedekleme zaten çalışıyor.",
@@ -10185,7 +10225,11 @@
     "readingObjects": "Nesneler okunuyor...",
     "savedObjects": "Kaydedilen nesneler",
     "searchByNameOrId": "Ada veya nesne kimliğine göre ara",
-    "showMoreMatches": "Daha fazla eşleşme göster"
+    "showMoreMatches": "Daha fazla eşleşme göster",
+    "addedMembers": "Eklenen üyelerin kimlikleri",
+    "compareMembers": "Üyeleri karşılaştır",
+    "membershipCounts": "Eklenen üyeler {{added}} · Çıkarılan üyeler {{removed}}",
+    "removedMembers": "Çıkarılan üyelerin kimlikleri"
   },
   "legacySealedBackupsNotice": {
     "anOlderAzureBackupNeeds": "Eski bir Azure yedeği için kurtarma anahtarı gerekiyor",
@@ -12368,7 +12412,7 @@
     "privacyPolicy": "Gizlilik ilkesi",
     "proAddsDailyBackupsFull": "Pro; günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, Azure depolama ve kendi markanızla PDF raporları ekler. Community planında hiçbir şey değişmez.",
     "proRestoresABackupInto": "Pro, her iki kiracı da burada lisanslandığında bir yedeği Pro lisansınızdaki diğer kiracıya atanmamış kopyalar olarak geri yükler. İstenen sayıda kiracıya geri yükleme Enterprise planına dahildir.",
-    "questionsOrNeedAQuote": "Sorularınız mı var veya Enterprise için teklif ya da fatura mı gerekiyor? Şu adrese yazın: <a>{{email}}</a>.",
+    "questionsOrNeedAQuote": "Sorunuz mu var veya satın alma onayı mı bekliyorsunuz? Deneme sürümüyle ilgili yardım ya da Enterprise için teklif veya fatura almak için <a>{{email}}</a> adresine yazın.",
     "readyToBuy": "Satın almaya hazır mısınız?",
     "reasonEnterTheKeyOn": "{{reason}} Anahtarı Lisans sayfasında girin.",
     "removeTheSavedEmailAddress": "Bu deneme sürümü için kaydedilen e-posta adresini kaldır",
@@ -12400,7 +12444,6 @@
     "thisTenantUsesName": "Bu kiracıda geçerli plan: {{name}}.",
     "thisTenantUsesNameThrough": "Bu kiracıda, kuruluşunuzun kiracıyla paylaştığı lisans üzerinden geçerli plan: {{name}}.",
     "thisTenantUsesYourPlan": "Bu kiracıda kullandığınız plan: {{plan}}.",
-    "trialExtended": "Deneme sürümü uzatıldı.",
     "trialExtendedEndsOnEnd": "Deneme sürümü uzatıldı. Bitiş tarihi: {{end}}.",
     "tryProFree": "Pro'yu ücretsiz dene",
     "tryProFreeForUp_one": "Pro'yu bu kiracıda en fazla {{count}} gün ücretsiz deneyin",
@@ -12436,7 +12479,10 @@
     "yourSavedKeyIsNotActive": "Kayıtlı anahtarınız etkin değil. Lisans iletisini ve aşağıdaki kiracıları denetleyin.",
     "yourSavedScheduleRunsWeekly": "Kayıtlı zamanlamanız Community ile haftalık çalışır.",
     "yourSignedInTenantsAre": "Oturum açtığınız kiracılar kuruluşunuz üzerinden lisanslı olduğundan bu anahtar bu bilgisayarda gerekli değildir. Kayıtlı kalır ve henüz kapsanmayan bir kiracı için etkinleşir.",
-    "yourTrialIncludesAllPro": "Deneme sürümünüz tüm Pro özelliklerinin yanı sıra Enterprise panosunu, denetim günlüğünü, toplu eylemleri, portföy görünümlerini ve altın standartları içerir."
+    "yourTrialIncludesAllPro": "Deneme sürümünüz tüm Pro özelliklerinin yanı sıra Enterprise panosunu, denetim günlüğünü, toplu eylemleri, portföy görünümlerini ve altın standartları içerir.",
+    "cisAndCopiesAssessOnly": "Bu kiracı ikincil kopyalar gönderebilir, CIS Benchmarks değerlendirmeleri çalıştırabilir ve raporları dışarı aktarabilir. CIS düzeltmelerini uygulamak için Enterprise gerekir.",
+    "cisAndCopiesWithRemediation": "Bu kiracı ikincil kopyalar gönderebilir, CIS Benchmarks değerlendirmeleri çalıştırabilir, raporları dışarı aktarabilir ve CIS düzeltmelerini uygulayabilir.",
+    "extensionNotConfirmed": "TenuVault deneme süresinin uzatıldığını doğrulayamadı. Lisans sayfasındaki bitiş tarihini kontrol edin veya destek ekibiyle iletişime geçin."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Bir geri alma işlemi, geri almanın geri alınmasıyla değil, incelenmiş yeni bir üretime taşımayla geri alınır.",
@@ -12814,6 +12860,7 @@
     "countExists": "{{count}} mevcut",
     "countItemsCompleted_one": "{{count}} öğe tamamlandı",
     "countItemsCompleted_other": "{{count}} öğe tamamlandı",
+    "confirmAssignedCopies": "{{tenantName}} kiracısındaki kopyalarda incelenen atamalar kullanılacak",
     "countItemsDeletedFromTenant_one": "{{tenantName}} kiracısından silinen {{count}} öğe yeniden oluşturulacak",
     "countItemsDeletedFromTenant_other": "{{tenantName}} kiracısından silinen {{count}} öğe yeniden oluşturulacak",
     "countItemsInTenantNameWill_one": "{{tenantName}} kiracısındaki {{count}} öğenin, atamalar dahil, üzerine yazılacak",
@@ -13230,7 +13277,7 @@
     "applicationId": "Uygulama kimliği",
     "applyCountSettings_one": "{{count}} ayarı uygula",
     "applyCountSettings_other": "{{count}} ayarı uygula",
-    "appsAreSavedAsTheir": "Uygulamalar Intune ayrıntıları ve atamalarıyla kaydedilir; bu nedenle yedeklenmesi en yavaş türdür. Yükleyici dosyaları hiçbir zaman indirilmez, bu yüzden Win32 ve iş kolu uygulamaları bir yedekten yeniden oluşturulamaz; mağaza, web ve Microsoft 365 uygulamaları oluşturulabilir. Win32 uygulamalarını yükleyicileriyle birlikte tek tek yedeklemek için <a>Uygulama Yedekleme</a> özelliğini kullanın.",
+    "appsAreSavedAsTheir": "Intune’dan dönen uygulama ayrıntıları ve atamalar kaydedilir. Betik içeriği uygulama türüne ve Intune’un yanıtına bağlıdır. Desteklenen Win32, macOS PKG ve DMG yükleyicileri için <a>Uygulama Yedekleme</a> özelliğini kullanın.",
     "areasAndAccess": "Alanlar ve erişim",
     "areasAndAccessCount": "Alanlar ve erişim ({{count}})",
     "asOfEvaluatedAt": "Değerlendirme zamanı: {{evaluatedAt}}",
@@ -13574,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Değişiklikleri kimin yaptığını dahil etme",
     "licenceVerifiedThroughExpires": "Lisansın doğrulandığı son tarih: {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Bu Windows ana bilgisayarını bireysel yönetici hesaplarıyla yönetin. Önce kiracı hizmetini makine genelindeki yüklemeden yükleyin.",
+    "manageThisWindowsHostWith": "Ayrı Windows hesapları kullanın. Tüm kullanıcılar için kurulum yapılsa da kişisel ayarlar ayrı tutulur. Zamanlamayı paylaşmak için kiracı hizmetini yükleyin. Hizmet kurtarma anahtarını dışarı aktarabildikleri için yalnızca güvenilir operatörler katılmalıdır.",
     "managedIdentity": "Yönetilen kimlik",
     "managedIdentityOfThisComputer": "Bu bilgisayarın yönetilen kimliği",
     "microsoftGraphSignIn": "Microsoft Graph oturum açma",
@@ -13681,7 +13728,7 @@
     "preparedBy": "Hazırlayan",
     "previewOfTheCoverBranded": "Kapağın önizlemesi. Markalı raporlarda TenuVault markası bulunmaz.",
     "primaryColor": "Ana renk",
-    "proAndMspCanSend": "Pro ve Enterprise, her başarılı masaüstü yedeklemesinden sonra ikincil bir kopya gönderebilir. Uyarı içeren çalıştırmalar, yeniden denemeler ve Azure Automation çalıştırmaları hariçtir.",
+    "proAndMspCanSend": "Pro ve Enterprise, başarılı masaüstü yedeklemelerini Amazon S3’e ve en fazla iki klasöre veya ağ paylaşımına kopyalayabilir. Uyarı içeren çalıştırmalar, yeniden denemeler ve Azure Automation çalıştırmaları hariçtir.",
     "proxyAsUsername": "<span>{{proxy}}</span>, kullanıcı adı: {{username}}",
     "proxySignIn": "Ara sunucu oturum açma",
     "proxySignInForgottenTenuvault": "Ara sunucu oturum açma bilgileri unutuldu. Ara sunucu bir daha gerektirdiğinde TenuVault yeniden sorar.",
@@ -13947,7 +13994,7 @@
     "verifyHint": "Doğrulama sırasında yedeğin tamamı indirilip denetlenir. Yedek içeri aktarılmaz. Veri aktarımı ücrete tabi olabilir.",
     "verifyRecoverability": "Yedeğin kurtarılabilirliğini doğrula",
     "verifyWithMicrosoft": "Microsoft ile doğrula",
-    "versionVersionIsReadyTo": "Sürüm {{version}} yüklenmeye hazır.",
+    "versionVersionIsReadyTo": "{{version}} sürümü hazır. Yeniden başlatıp güncellediğinizde TenuVault otomatik olarak açılır. Çıkış yaparsanız güncelleme yüklenir ve uygulama yeniden açılmaz. Sistem tepsisine küçültürseniz mevcut sürüm çalışmaya devam eder.",
     "viewServiceLabelBackupContents": "Yedek içeriğini görüntüle: {{serviceLabel}}",
     "websiteAndSupport": "Web sitesi ve destek",
     "weekly": "Haftalık",
@@ -13987,7 +14034,24 @@
     "yourSavedChoiceIsSaved": "Kayıtlı seçiminiz: {{savedDays}} gün. Bir kiracı Pro veya Enterprise planına geçene kadar Community planında {{effectiveDays}} gün olarak uygulanır.",
     "yourSavedMonthlyAndYearly": "Kaydettiğiniz aylık ve yıllık kopyalar tutulmaya devam eder. Değiştirmek için Pro veya Enterprise gerekir.",
     "yourSignInHasThe": "Oturumunuz bu hizmetlerin gerektirdiği izinlere sahip.",
-    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti."
+    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti.",
+    "catalogRetained": "Katalog {{date}} tarihine kadar saklanır",
+    "copyImported": "{{backup}} şifreli yerel depolama alanına aktarıldı. Yedekleme geçmişinde görmek için özgün kiracıyı yerel depolama ile bağlayın.",
+    "downloadUpdateFailed": "Güncelleştirme indirilemedi. {{message}}",
+    "enterSourceTenantId": "Geçerli bir kaynak kiracı kimliği girin.",
+    "indexSaved": "Kurtarma dizini kaydedildi ve doğrulandı. Anahtardan ayrı tutun.",
+    "installOnQuit": "Çıkışta {{version}} yükleniyor. TenuVault kapalı kalacak.",
+    "installUpdateFailed": "Güncelleştirme yüklenemedi. {{message}}",
+    "offlineRecovery": "Microsoft’ta oturum açmadan kurtar",
+    "offlineRecoveryHelp": "Özgün kiracı kimliğini girin ve şifreli kopyalar için kurtarma anahtarını içeri aktarın. Bir kopyayı doğrulayın veya şifreli yerel depolama alanına aktarın. Microsoft’a geri yüklemek için oturum açmanız gerekir.",
+    "restartingForUpdate": "{{version}} yükleniyor. TenuVault otomatik olarak yeniden açılana kadar bekleyin.",
+    "s3ReadAccess": "Katalog ve parçaları için s3:GetObject, SSE-KMS için de kms:Decrypt izni verin.",
+    "s3Retention": "Object Lock tek başına saklamayı garanti etmez. S3’te her katalog ve tüm parçaları için bir saklama süresi belirleyin.",
+    "s3WriteAccess": "Bu ön ek için s3:PutObject, s3:GetObject ve s3:AbortMultipartUpload izinlerini verin. SSE-KMS için ayrıca kms:GenerateDataKey ve kms:Decrypt gerekir.",
+    "secondaryCopiesPlan": "Bu kiracı için ikincil kopyaları göndermek veya yeniden denemek Pro ya da Enterprise gerektirir. Mevcut kopyaları kurtarmaya devam edebilirsiniz.",
+    "sourceTenantId": "Kaynak kiracı kimliği",
+    "stillRunningAfterQuit": "Çıkışta {{version}} sürümüne güncelleme uygulanmadı. Hâlâ {{runningVersion}} sürümünü kullanıyorsunuz. Güncelleştirmeleri denetleyip yeniden başlat ve güncelle seçeneğini belirleyin.",
+    "stillRunningAfterRestart": "{{version}} sürümünü istediniz ancak TenuVault {{runningVersion}} sürümüyle açıldı. Yükleyicinin bitmesini bekleyin. Bu sürüm açık kalırsa güncelleştirmeleri denetleyip yeniden başlat ve güncelle seçeneğini tekrar belirleyin."
   },
   "settingsExplorer": {
     "allCategories": "Tüm kategoriler",
@@ -14735,11 +14799,12 @@
   "updateSidebarLabel": {
     "couldNotInstallTheUpdate": "Güncelleştirme yüklenemedi.",
     "downloadingPercent": "İndiriliyor: %{{percent}}",
-    "downloadingPercentPercentTenuvaultVersion": "İndiriliyor: yüzde {{percent}}. TenuVault {{version}}, indirme bittiğinde yüklenir.",
+    "downloadingPercentPercentTenuvaultVersion": "Yüzde {{percent}} indirildi. İndirme tamamlandığında TenuVault {{version}} sürümünü yüklemek için yeniden başlayacak.",
     "installingUpdate": "Güncelleştirme yükleniyor",
     "installingUpdateTenuvaultVersion": "Güncelleştirme yükleniyor: TenuVault {{version}}",
-    "updateAvailableDownloadAndInstall": "Güncelleştirme var: TenuVault {{version}} sürümünü indir ve yükle",
-    "updateFailedMessage": "Güncelleştirme başarısız oldu: {{message}}"
+    "updateFailedMessage": "Güncelleştirme başarısız oldu: {{message}}",
+    "restartAfterDownload": "İndirince yeniden başlat",
+    "reviewUpdate": "Güncelleştirmeyi Ayarlar’da inceleyin"
   },
   "whatsNewDialog": {
     "allReleasesOnGithub": "GitHub'daki tüm sürümler",
@@ -14751,6 +14816,19 @@
     "versionVersion": "Sürüm {{version}}",
     "whatChangedInRecentTenuvault": "Son TenuVault sürümlerinde neler değişti.",
     "youreOnVersionVersion": "Kullandığınız sürüm: {{version}}."
+  },
+  "scopeGuide": {
+    "capture": "Seçili türleri kontrol edin, yedekleme başlatın ve okunamayan öğeleri yedekleme geçmişinde inceleyin.",
+    "compare": "İki yedeği karşılaştırın ve atlanan türleri inceleyin.",
+    "copies": "Pro veya Enterprise ile ilk yedeklemeden önce klasör veya S3 ekleyin. Kurtarma anahtarını ayrı saklayın.",
+    "disabled": "Hizmetler ve izinler bölümünde kapalı",
+    "drill": "Pro ve Enterprise ile atanmamış Intune kopyaları oluşturabilirsiniz. Sonuçları inceleyin ve tatbikat kopyalarını silin.",
+    "readerAll": "Backup Reader’ın bu bilgisayarda atladığı türler · {{total}}",
+    "readerScheduled": "Backup Reader’ın bu bilgisayardaki zamanlanmış yedeklemelerde atladığı türler · {{total}}",
+    "schedule": "Bu kiracı için tek bir zamanlayıcı seçin. Kullandığı kimliğin okuma izinlerini kontrol edin.",
+    "select": "Intune, Koşullu Erişim ve Entra ID’yi seçin. Dizin kurtarma için Gruplar’ı ayrıca etkinleştirin.",
+    "title": "Yedeklemeleri ayarlayın ve kurtarmayı deneyin",
+    "two": "Değişiklikleri karşılaştırmak için aynı kapsamda iki tam yedek alın."
   },
   "roles": {
     "viewer": "Görüntüleyici",

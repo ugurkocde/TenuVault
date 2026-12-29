@@ -7,7 +7,7 @@ import { join } from 'node:path'
 export async function captureWindows({ main, send, evaluate, go, click, assertText, scrollAll, screenshot, sleep }) {
   const bundle = buildSync({ stdin: { contents: `export * from './src/shared/managed-access'; export * from './src/shared/managed-backup'`,
     resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
-  const { effectiveRights, MANAGED_PROTOCOL, MANAGED_SCHEMA, ROLES_SCHEMA } =
+  const { effectiveRights, MANAGED_PROTOCOL, SERVICE_SCHEMAS } =
     await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'))
   const projection = buildSync({ stdin: { contents: `export * from './src/main/managed-backup/status'; export * from './scripts/docs-shared-history'`,
     resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'iife', globalName: 'projection', write: false })
@@ -73,10 +73,14 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
       const offset = days => new Date(Date.now() + days * 86400000).toISOString()
       const status = {
         policyUnreadable:m.policyUnreadable, account:'tvlocal-' + tenantId, serviceVersion:version, desktopVersion:version, protocolVersion:${MANAGED_PROTOCOL},
-        schemaVersion:m.access.governed ? ${ROLES_SCHEMA} : ${MANAGED_SCHEMA},
+        schemaVersion:m.access.governed ? ${SERVICE_SCHEMAS.roles.multiple} : ${SERVICE_SCHEMAS.operators.multiple},
         mode:m.access.mode, caller:m.caller, callerName:names[m.caller]?.name, rights:m.access.governed ? m.access.rights : undefined, workloads:['intune','entra'],
         retentionDays:m.policyUnreadable ? undefined : 90,
         revision:m.revision, policy:m.policy ?? { schedule, selection:{services:["intune","entra","conditionalAccess"]}, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:null },
+        copies:{pending:0, failed:0, destinations:[
+          {destinationId:'folder', pending:0, failed:0, location:{kind:'folder', root:'D:/Backup copies'}},
+          {destinationId:'archive', pending:0, failed:0, location:{kind:'s3', bucket:'contoso-backups', prefix:'archive', format:'encrypted'}}
+        ]},
         expires:m.license.tenants[0].expiresAt, savedKey:true, secondaryId:null, pending:0,
         running:false, stagingPending:false, transferring:false, interrupted:false, lastTick:new Date().toISOString(),
         last:{ time:backup.timestamp, backup:backup.id, status:'Completed' },

@@ -18,17 +18,19 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, ROLES_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { copySummary, destinationSelection, selectedDestinations, unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, SERVICE_SCHEMAS, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
+import { isStableBackupFolder } from "../backup/lab-folder"
 import { decodeToken, entitlementCurrent } from "../license/service"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../storage/blob-emulator"
 import { LocalBlobStore } from "../storage/local-blob-store"
 import { SecureStore } from "../storage/secure-store"
 import { CopyQueue, recoveryLocation } from "./copies"
+import { validCopyLocations } from "./locations"
 import { SharedPolicies } from "./policy"
 import { recordRequestError, type RequestStep, type WorkerPhase } from "./startup"
-import { managedResult, runManagedTick } from "./runner"
+import { deliverManaged, managedResult, runManagedTick } from "./runner"
 import { checkDestination, folderTarget, s3ErrorMessage, s3Target } from "./targets"
 
 export { managedResult }
@@ -58,22 +60,31 @@ export function readServiceUpdate(executable: string): ManagedStatus["lastUpdate
 
 export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer, mode: AccessMode = "operators") {
   const trusted = publicKeys.map(key => createPublicKey(key))
-  const deployment: { access?: Bootstrap; account?: string; secondary?: CopyLocation; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
+  const deployment: { access?: Bootstrap; account?: string; secondary?: CopyLocation; destinations?: CopyLocation[]; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
   if (deployment.awsProfile) process.env.AWS_PROFILE = deployment.awsProfile
   if (deployment.awsConfigFile) process.env.AWS_CONFIG_FILE = deployment.awsConfigFile
   const local = localStorageAccountName(tenant)
   const account = deployment.account || local
   assertStorageAccountName(account)
   if (account.startsWith("tvlocal-") && account !== local) throw new Error("Unexpected local account")
-  const location = deployment.secondary
-  const json = location?.kind === "s3" && location.format === "json"
-  // The original S3 deployment schema always meant encrypted. Keep its identity
-  // when the installer names that mode explicitly, but never redirect it to JSON.
-  const binding = location?.kind === "s3" && location.format === "encrypted" ? { ...location, format: undefined } : location
-  // A downgraded worker can parse this deployment but cannot write JSON. Isolate
-  // its calculated destination ID so it cannot append .tvc files to this index.
-  const destinationId = binding ? createHash("sha256").update((json ? "json:" : "") + tenant + JSON.stringify(binding, Object.keys(binding).sort())).digest("hex")
-    .slice(0, 32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5") : null
+  const locations = deployment.destinations ?? (deployment.secondary ? [deployment.secondary] : [])
+  // Avoid network I/O on startup. A temporarily offline share must not stop scheduled backups.
+  if (!validCopyLocations(locations)) throw new Error("Review deployment")
+  const destinations = new Map<string, CopyLocation>()
+  for (const location of locations) {
+    // Preserve legacy encrypted destination IDs. JSON and encrypted queues never overlap.
+    const json = location.kind === "s3" && location.format === "json"
+    const binding = location.kind === "s3" && location.format === "encrypted" ? { ...location, format: undefined } : location
+    const id = createHash("sha256").update((json ? "json:" : "") + tenant + JSON.stringify(binding, Object.keys(binding).sort())).digest("hex")
+      .slice(0, 32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5")
+    destinations.set(id, location)
+  }
+  const firstId = destinations.keys().next().value ?? null
+  const destinationFor = (id?: string) => {
+    const selected = id ?? (destinations.size === 1 ? firstId : null)
+    if (!selected || !destinations.has(selected)) throw new Error("Destination unavailable.")
+    return { id: selected, location: destinations.get(selected)! }
+  }
   if (master.length !== 32) throw new Error("Service key unavailable")
   const state = new SecureStore(join(root, "state.bin"), {
     encrypt(text) {
@@ -88,10 +99,16 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
     },
   })
-  const schema = mode === "roles" ? ROLES_SCHEMA : MANAGED_SCHEMA
   const db = new DatabaseSync(join(root, "managed.sqlite"))
-  const priorSchema = Number(db.prepare("PRAGMA user_version").get()?.user_version)
-  if (priorSchema > schema || (mode === "operators" && db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get())) {
+  const savedSchema = Number(db.prepare("PRAGMA user_version").get()?.user_version)
+  // The destinations array opts into the multi-destination queue even with one target.
+  const legacySingleDestination = deployment.destinations === undefined
+  const schema = SERVICE_SCHEMAS[mode][legacySingleDestination ? "single" : "multiple"]
+  const savedRoles = Object.values(SERVICE_SCHEMAS.roles).some(version => version === savedSchema)
+  if (savedSchema < 0 || savedSchema > SERVICE_SCHEMAS.roles.multiple ||
+      (legacySingleDestination && savedSchema >= SERVICE_SCHEMAS.operators.multiple) ||
+      (mode === "operators" && ("access" in deployment || savedRoles ||
+        db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get()))) {
     db.close()
     throw new Error("Unsupported service database")
   }
@@ -105,22 +122,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const previousAccount = state.get("primary") ?? (previous?.storage?.kind === "local" ? local : previous?.storage?.storageAccountName)
   const keys = new BackupKeys(state)
   const store = new LocalBlobStore(join(root, "Backups"), keys.keyring())
-  const queue = new CopyQueue(db)
-  db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
-  let transferProblem: string | undefined
-  // Reinstallation may replace the configured location. Old work stays bound to its destination.
-  const copyStatus = () => {
-    const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0, needsAttention: 0 }
-    const problem = current.failed ? transferProblem : undefined
-    for (const id of queue.pendingDestinations(tenant)) {
-      if (id === destinationId) continue
-      const old = queue.status(id, tenant)
-      current.needsAttention += old.needsAttention
-      current.failed += old.pending
-      current.pending += old.pending
-    }
-    return { ...current, ...(location && { location: recoveryLocation(location) }), ...(problem && { problem }) }
-  }
   const proof = (token?: string) => {
     const payload = decodeToken(token ?? state.get("entitlement") ?? "", trusted)
     const now = Date.now()
@@ -134,10 +135,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       return actor
     },
     plan: () => proof()?.plan ?? null,
-    enrolled: (_, id) => id === destinationId,
+    enrolled: (_, id) => destinations.has(id),
   })
   const policies = access("service", true)
-  if (mode === "operators") db.exec(`PRAGMA user_version=${MANAGED_SCHEMA}`)
   if (previousAccount !== account) {
     // Pause before publishing the new binding so a crash cannot enable an unattended run.
     policies.pauseForStorageChange(tenant)
@@ -149,8 +149,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     if (last?.status === "Completed" && last.backup) state.set("lastSuccess", JSON.stringify(last))
   }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
-  const requireSavedKey = (secondaryId: string | null) => {
-    if ((local === account || (secondaryId && !json)) && !keySaved()) throw new Error("Save the service recovery key first.")
+  const requireSavedKey = (ids: string[]) => {
+    if ((local === account || ids.some(id => {
+      const location = destinations.get(id)
+      return location?.kind !== "s3" || location.format !== "json"
+    })) && !keySaved()) throw new Error("Save the service recovery key first.")
   }
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
   // Never replay an ambiguous commit. Retire only that slot and allow later occurrences.
@@ -160,7 +163,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   let interrupted = !!state.get("interrupted")
   let running = false
   let lastTick: string | undefined
-  let transfer: Promise<void> | undefined
   const shutdown = new AbortController()
   const serviceReader = (id: string) => {
     const status = reader.status(id)
@@ -188,7 +190,22 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const roles = mode === "roles" ? new ServiceAccess(db, deployment.access, event => {
     const task = audit.activity(event).finally(() => publishing.delete(task))
     publishing.add(task)
-  }) : undefined
+  }, schema) : undefined
+  // Publish the version before changing the queue key, even when a previous
+  // roles bootstrap already exists and no new assignment was necessary.
+  if (savedSchema !== schema) db.exec(`PRAGMA user_version=${schema}`)
+  const queue = new CopyQueue(db, { legacySingleDestination })
+  db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
+  const transferProblems = new Map<string, string>()
+  const transfers = new Map<string, { controller: AbortController; task: Promise<void> }>()
+  // A removed destination keeps its own pending work. It may be discarded, never redirected.
+  const copyStatuses = () => [...new Set([...destinations.keys(), ...queue.pendingDestinations(tenant)])].map(id => {
+    const current = queue.status(id, tenant)
+    const location = destinations.get(id)
+    return { ...current, destinationId: id, transferring: transfers.has(id),
+      location: location && recoveryLocation(location), failed: location ? current.failed : current.pending,
+      problem: current.failed ? transferProblems.get(id) : undefined }
+  })
   const auditReader = roles && account === local
     ? LocalBlobStore.sharedAuditReader(join(root, "Backups"), keys.keyring()) : undefined
   const brokerFetch: typeof fetch = (input, init) => auditReader && String(input).startsWith(`https://${local}.blob.core.windows.net/audit-logs`)
@@ -196,7 +213,29 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const broker = historyBroker(tenant, account, brokerFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
     createHmac("sha256", master).update("history projection v1:" + tenant).digest(), shutdown.signal)
   const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
-  let controller = new AbortController()
+  const background = (id: string, work: (signal: AbortSignal) => Promise<void>) => {
+    if (transfers.has(id)) return
+    const controller = new AbortController()
+    const task = work(AbortSignal.any([controller.signal, shutdown.signal])).finally(() => transfers.delete(id))
+    transfers.set(id, { controller, task })
+  }
+  const runner: Parameters<typeof runManagedTick>[0] = {
+    policies, account, store, queue, signal: shutdown.signal, keys: () => keys.existingKeyring(),
+    key: () => keys.keyring()[0]!, background,
+    onDelivery: (id, error) => {
+      if (error) alerts.copyFailed()
+      const problem = destinations.get(id)?.kind === "s3" && serviceS3Error(error)
+      if (problem) transferProblems.set(id, problem)
+      else transferProblems.delete(id)
+    },
+    reader: serviceReader, fetch: serviceFetch,
+    audit: audit.callbacks,
+    destination: (_, id, signal) => {
+      const { location } = destinationFor(id)
+      const target = location.kind === "folder" ? folderTarget(id, location.root) : s3Target({ ...location, id }, undefined, signal)
+      return { target, key: keys.keyring()[0]! }
+    },
+  }
   let delivery: Promise<void> | undefined
   const tick = async (claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>) => {
     if (running) return
@@ -214,26 +253,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       const identity = reader.status(tenant)
       if (identity) alerts.certificate(identity.notAfter, identity.renewalPending)
       if (now - Number(state.get("seen") ?? 0) > 3600_000) state.set("seen", String(now))
-      if (!transfer) controller = new AbortController()
-      const signal = AbortSignal.any([controller.signal, shutdown.signal])
       handedOff = true
       const result = await runManagedTick({
-        policies, account, store, queue, signal, claim, copyFailed: alerts.copyFailed, keys: () => keys.existingKeyring(),
-        key: () => keys.keyring()[0]!,
-        background: work => {
-          if (!transfer) transfer = work().finally(() => { transfer = undefined })
-        },
-        onDelivery: error => {
-          if (location?.kind === "s3") transferProblem = serviceS3Error(error)
-        },
-        reader: serviceReader, fetch: serviceFetch,
-        audit: audit.callbacks,
-        archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
-        destination: (_, id) => {
-          if (!location || id !== destinationId) throw new Error("Review deployment")
-          const target = location.kind === "folder" ? folderTarget(id, location.root) : s3Target({ ...location, id }, undefined, signal)
-          return { target, key: keys.keyring()[0]! }
-        },
+        ...runner, claim, archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
       delivery ??= audit.retry().finally(() => { delivery = undefined })
@@ -263,12 +285,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     clearInterval(timer)
     shutdown.abort()
     while (running) await new Promise(resolve => setTimeout(resolve, 100))
-    await transfer
+    await Promise.all([...transfers.values()].map(item => item.task))
     await delivery
     await Promise.allSettled(publishing)
     db.close()
   }
-  type Input = { token?: string; request: ManagedAction }
+  type Input = { protocolVersion?: number; token?: string; request: ManagedAction }
   // One desktop retry pass sends up to 100 outbox entries. Leave room for
   // interactive activity and return a retryable failure before accepting more.
   const auditWindows = new Map<string, { until: number; count: number }>()
@@ -297,6 +319,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
           requireRight("backup.run", workloads); break
         case "save": {
           if (!can(rights, "config.edit") && !can(rights, "schedule.edit", workloads)) throw new ServiceError("denied")
+          if (policy && !can(rights, "config.edit")) {
+            // A schedule editor receives no destination IDs. Only the worker
+            // can carry forward the approved set from this policy revision.
+            if (selectedDestinations(request.policy).length) throw new ServiceError("denied")
+            request = { ...request, policy: { ...request.policy, ...destinationSelection(selectedDestinations(policy)) } }
+          }
           const next = operator.validate(tenant, request.policy, true)
           if (request.expected !== (operator.read(tenant)?.revision ?? 0)) throw new ServiceError("stalePolicy")
           const connectionChanged = request.connection !== undefined && !isDeepStrictEqual(request.connection, JSON.parse(state.get("connection") ?? "null"))
@@ -366,13 +394,13 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       if (running) throw new ServiceError("busy")
       if (!policy) throw new ServiceError("invalid")
       if (reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
-      requireSavedKey(policy.secondaryId)
+      requireSavedKey(selectedDestinations(policy))
       const claim = policies.claim(tenant, new Date(), true)
       if (!claim) throw new ServiceError("busy")
       void tick(claim).catch(() => undefined)
     } else if (action === "index") {
-      if (!location || !destinationId) throw new Error("Destination unavailable.")
-      index = queue.recoveryPage(destinationId, tenant, location, request.before)
+      const { id, location } = destinationFor(request.destinationId)
+      index = queue.recoveryPage(id, tenant, location, request.before)
     } else if (action === "certificate") {
       file = reader.prepare(tenant, hostname()).certificatePem
     } else if (action === "cancelRenewal") {
@@ -392,39 +420,71 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       await delivery
       recoveryFailed = (await audit.recoverToCurrent()).failed
     } else if (action === "retryCopies") {
-      if (!destinationId || transfer || running) throw new Error("Wait for the current transfer.")
-      queue.retry(destinationId, tenant)
-      void tick().catch(() => undefined)
+      const { id } = destinationFor(request.destinationId)
+      if (!policies.deliveryDestinations(tenant).includes(id)) throw new Error("Destination unavailable.")
+      if (transfers.has(id) || running) throw new Error("Wait for the current transfer.")
+      queue.retry(id, tenant)
+      background(id, async signal => { await deliverManaged({ ...runner, signal }, tenant, id, new Date()) })
     } else if (action === "discard") {
       const current = operator.read(tenant)
-      if (!running && transfer && current?.revision === request.expected && request.pending === unfinishedCopies(copyStatus())) {
-        controller.abort()
-        await transfer
+      const statuses = copyStatuses()
+      const id = request.destinationId ?? (statuses.length === 1 ? statuses[0]?.destinationId : undefined)
+      if (!current || current.revision !== request.expected || !id || !statuses.some(c => c.destinationId === id) ||
+          running || request.pending !== unfinishedCopies(queue.status(id, tenant))) throw new Error("Policy changed. Reload before discarding.")
+      const active = transfers.get(id)
+      if (active) {
+        active.controller.abort()
+        await active.task
       }
-      if (!current || current.revision !== request.expected || running || transfer ||
-          request.pending !== unfinishedCopies(copyStatus())) throw new Error("Policy changed. Reload before discarding.")
+      if (running || transfers.has(id) || request.pending !== unfinishedCopies(queue.status(id, tenant))) throw new Error("Policy changed. Reload before discarding.")
       db.exec("BEGIN IMMEDIATE")
       try {
-        operator.save(tenant, current.revision, { ...current.policy, secondaryId: null })
-        for (const id of queue.pendingDestinations(tenant)) queue.abandon(id, tenant, false)
+        operator.save(tenant, current.revision, { ...current.policy, ...destinationSelection(current.available.filter(other => other !== id)) })
+        queue.abandon(id, tenant, false)
         db.exec("COMMIT")
-        transferProblem = undefined
+        transferProblems.delete(id)
       } catch (error) { db.exec("ROLLBACK"); throw error }
     } else if (action === "save") {
-      if (running) throw new Error("Policy changed. Reload after the run finishes.")
-      if (queue.pendingDestinations(tenant).some(id => id !== request.policy.secondaryId)) throw new Error("Destination unavailable. Finish or discard pending transfers first.")
+      const ids = selectedDestinations(request.policy)
+      const checkIdle = () => {
+        if (running) throw new Error("Policy changed. Reload after the run finishes.")
+        if (ids.some(id => !destinations.has(id)) || queue.pendingDestinations(tenant).some(id => !ids.includes(id))) {
+          throw new Error("Destination unavailable. Finish or discard pending transfers first.")
+        }
+      }
+      checkIdle()
       if (request.policy.schedule.enabled && reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
-      if (request.policy.schedule.enabled) requireSavedKey(request.policy.secondaryId)
-      if (location && destinationId && request.policy.secondaryId === destinationId && operator.read(tenant)?.policy.secondaryId !== destinationId) {
+      if (request.policy.schedule.enabled) requireSavedKey(ids)
+      const approved = operator.read(tenant)?.available ?? []
+      // Resolve junctions and alternate names only when adding folders. An offline
+      // share must not prevent an operator pausing the schedule or removing a target.
+      if (ids.some(id => !approved.includes(id) && destinations.get(id)?.kind === "folder")) {
+        const selected = ids.map(id => destinations.get(id)!)
+        const primary = join(root, "Backups")
         try {
-          const target = location.kind === "folder" ? folderTarget(destinationId, location.root) : s3Target({ ...location, id: destinationId }, undefined, AbortSignal.timeout(45_000))
+          if (!validCopyLocations(selected, true) || (local === account && selected.some(item => item.kind === "folder" &&
+            (isStableBackupFolder(item.root, primary) || isStableBackupFolder(primary, item.root))))) {
+            throw new DestinationError("Choose separate folders for the primary backup and each copy.")
+          }
+        } catch (error) {
+          if (error instanceof DestinationError) throw error
+          throw new DestinationError("Destination unavailable. Check access for the Windows service identity.")
+        }
+      }
+      for (const id of ids) {
+        if (approved.includes(id)) continue
+        const { location } = destinationFor(id)
+        try {
+          const target = location.kind === "folder" ? folderTarget(id, location.root) : s3Target({ ...location, id }, undefined, AbortSignal.timeout(45_000))
           try { await checkDestination(target) } finally { target.close?.() }
         } catch (error) {
           const reason = location.kind === "s3" ? serviceS3Error(error) : undefined
           throw new DestinationError(reason ?? "Destination unavailable. Check access for the Windows service identity.")
         }
-        if (running) throw new Error("Policy changed. Reload after the run finishes.")
       }
+      // A scheduled run may have started and finished during an asynchronous destination probe.
+      // Keep this check and the revision-guarded write synchronous with respect to the runner.
+      checkIdle()
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
@@ -446,7 +506,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     mark?.("license")
     const license = proof()
     mark?.("copies")
-    const copies = copyStatus()
+    const copies = copySummary(copyStatuses())
+    const location = locations[0]
     mark?.("staging")
     const stagingPending = queue.waiting(tenant)
     mark?.("key")
@@ -463,11 +524,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
         actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
       })),
-      savedKey, secondaryId: destinationId,
+      savedKey, secondaryId: firstId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
       auditInstance, auditLatest: state.get("audit.latest") ?? undefined, auditFailures: audit.failures(), auditGaps: audit.gaps(),
       recoveryFailed, auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
-      transferring: !!transfer, copies, pending: unfinishedCopies(copies),
+      transferring: transfers.size > 0, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
@@ -540,6 +601,9 @@ export async function serveWorker(tenant: string, root: string, version: string,
         const input = JSON.parse(text)
         action = input?.request?.action
         const data = await dispatch.dispatch(actor, input, phase => { step = phase }, groups)
+        // Old desktops send no protocol field. Only operator deployments can
+        // answer them, using the schema their respective desktops understand.
+        if (mode === "operators" && input.protocolVersion === undefined) data.status.protocolVersion = 1
         step = "serialize"
         const response = JSON.stringify(data)
         step = "reply"

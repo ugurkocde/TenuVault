@@ -10,10 +10,13 @@ export function projectStatus(status: ManagedStatus, channels: () => ChannelStat
     delete status.reader
     delete status.destination
     delete status.copies
+    delete status.indexSaved
+    if (status.last) delete status.last.staging
     status.secondaryId = null
     status.pending = 0
     status.transferring = false
     if (!can(rights, "schedule.edit", status.workloads)) delete status.policy
+    else if (status.policy) status.policy = { ...status.policy, secondaryId: null, additionalId: undefined, thirdId: undefined }
     if (!can(rights, "recovery.key")) status.savedKey = false
   }
   if (roles && !can(rights, "audit.read")) {

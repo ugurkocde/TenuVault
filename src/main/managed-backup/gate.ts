@@ -70,6 +70,8 @@ const pathFolder = (path: unknown) => {
 }
 export function requestWorkloads(body: Body): readonly Workload[] {
   const folders: string[] = []
+  if (Array.isArray(body.groupResolutions) && body.groupResolutions.some(choice => choice?.action !== "skip")) folders.push("Groups")
+  if (body.driftReview && typeof body.driftReview === "object") folders.push(pathFolder((body.driftReview as Body).path))
   for (const key of ["folder", "largeFolder", "policyType"]) if (key in body) folders.push(typeof body[key] === "string" ? body[key] : "")
   for (const key of ["path", "backupPath"]) if (key in body) folders.push(pathFolder(body[key]))
   for (const key of ["folders", "paths", "items", "selectedPolicies"]) {

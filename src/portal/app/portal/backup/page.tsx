@@ -22,6 +22,7 @@ import { Alert, AlertDescription } from "~/components/ui/alert"
 import { BackupProgressModal } from "~/components/tenants/backup-progress-modal"
 import { BackupChangesDialog } from "~/components/backup/backup-changes-dialog"
 import { CoverageDialog } from "~/components/backup/coverage-dialog"
+import { BackupGuide } from "~/components/backup/backup-guide"
 import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/backup/unknown-comparison-types"
 import { PendingDirectoryRestores } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
@@ -456,6 +457,9 @@ export default function BackupRestorePage() {
 
       {tenants.length === 0 && <TenantPrompt />}
 
+      {activeTab === "backup" && tenant && <BackupGuide key={listIdentity} tenantId={tenant.credentials.tenantId}
+        captures={blockingError ? null : backupList.backups} run={() => setRunOpen(true)} />}
+
       {activeTab !== "schedule" && selectedTenant && isLoading && (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-8 w-8 animate-spin text-gray-400" />
@@ -647,7 +651,7 @@ export default function BackupRestorePage() {
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}
 
       <CoverageDialog open={coverageOpen} onOpenChange={setCoverageOpen} />
-      <RunBackupDialog open={runOpen} onOpenChange={setRunOpen} tenant={tenant} counts={latest?.counts} uncounted={latest ? [...(latest.scope?.excluded ?? []), ...(latest.skippedTypes ?? [])] : undefined} onStarted={backupStarted} />
+      <RunBackupDialog open={runOpen} onOpenChange={setRunOpen} tenant={tenant} counts={latest?.counts} uncounted={latest ? [...(latest.scope?.excluded ?? []), ...(latest.skippedTypes ?? []), ...(latest.failedTypes ?? []), ...(latest.notRead ?? []), ...(latest.signedInOnly ?? [])] : undefined} onStarted={backupStarted} />
 
       {job && (
         <BackupProgressModal

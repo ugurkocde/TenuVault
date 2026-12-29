@@ -5,7 +5,7 @@ import { ACCESS_ERRORS, type HistoryRequest, type AccessSnapshot, type ActivityP
 import type { RecoveryPage } from "./copies"
 import { execFile, spawn } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
-import { compatibleService, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { compatibleService, MANAGED_PROTOCOL, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 
 export interface ManagedResponse {
@@ -20,7 +20,7 @@ export interface ManagedResponse {
 export async function managedRequest(executable: string, tenant: string, request: ManagedAction, token: string | null) {
   if (!isGuid(tenant)) throw new Error("Connect this tenant first.")
   // Only the signed helper authenticates the pipe server and obtains the caller's Windows identity.
-  const body = JSON.stringify({ request, token })
+  const body = JSON.stringify({ request, token, protocolVersion: MANAGED_PROTOCOL })
   if (Buffer.byteLength(body) > 65536) throw new Error("Shared settings are too large")
   const line = await new Promise<string>((resolve, reject) => {
     const child = execFile(executable, ["client", tenant.toLowerCase()], { windowsHide: true, timeout: 65000, maxBuffer: 1048576 }, (error, output) => {

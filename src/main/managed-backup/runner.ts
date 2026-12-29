@@ -1,17 +1,17 @@
 import { BackupEngine, type BackupEngineDeps, type BackupJob, type RunTokens } from "../backup/engine"
+import { selectedDestinations } from "../../shared/managed-backup"
 import { scheduledResult } from "../backup/scheduler"
 import { copyableHalf, matchingCompanions } from "../../shared/backup-companion"
-import { localStorageAccountName } from "../../shared/constants"
+import { BACKUP_RUN_RECORD_FILE, COPY_READY, localStorageAccountName } from "../../shared/constants"
 import type { LocalBlobStore } from "../storage/local-blob-store"
 import type { CopyQueue, CopyTarget } from "./copies"
-import { BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
 import { isBackupName } from "../../shared/intune/backup-names"
 import type { PendingCommit, SharedPolicies } from "./policy"
 import { BlobWriter } from "../backup/blob-writer"
+import { writeStagingRecord } from "../backup/copy-staging"
 
 interface Runner {
   claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>
-  copyFailed?: () => void
   audit?: Pick<BackupEngineDeps, "onStarted" | "onFinished">
   archiveIntuneAudit?: BackupEngineDeps["archiveIntuneAudit"]
   policies: SharedPolicies
@@ -24,10 +24,10 @@ interface Runner {
   reader(tenant: string): RunTokens & { mode: "app-only"; registrationId: string }
   signal?: AbortSignal
   keys?: () => Buffer[]
-  background?: (work: () => Promise<void>) => void
-  onDelivery?(error?: unknown): void
+  background?: (id: string, work: (signal: AbortSignal) => Promise<void>) => void
+  onDelivery?(id: string, error?: unknown): void
   key?: () => Buffer
-  destination(tenant: string, id: string): { target: CopyTarget; key: Buffer }
+  destination(tenant: string, id: string, signal?: AbortSignal): { target: CopyTarget; key: Buffer }
 }
 
 interface TickResult {
@@ -100,9 +100,9 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
   if (claim) {
     const { policy, slot, token } = claim
     const account = host.account ?? localStorageAccountName(tenant)
-    const id = policy.secondaryId
+    const ids = selectedDestinations(policy)
     let pending = claim.pending
-    staging = claim.secondaryUnavailable ? "unavailable" : id ? "skipped" : "disabled"
+    staging = claim.secondaryUnavailable ? "unavailable" : ids.length ? "skipped" : "disabled"
     try {
       const reader = host.reader(tenant)
       if (reader.mode !== "app-only" || !reader.registrationId) throw new Error("Backup Reader required")
@@ -125,9 +125,14 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
           unattendedTokens: () => reader,
           retentionDays: () => policy.retentionDays,
           holdRetention: (tenant, job) => queue.waiting(tenant, job),
-          prepareCopy: id ? run => {
+          prepareCopy: ids.length ? run => {
             staging = "failed"
-            queue.prepare(id, run, host.key?.() ?? host.destination(tenant, id).key)
+            let failure: unknown
+            for (const id of ids) {
+              try { queue.prepare(id, run, host.key?.() ?? host.destination(tenant, id).key) }
+              catch (error) { failure = error }
+            }
+            if (failure) throw failure
             staging = "queued"
           } : undefined,
         })
@@ -153,23 +158,31 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
   }
 
   const result = { job, staging, reconciled }
-  if (host.background) {
-    host.background(async () => {
-      if ((await drain(host, tenant, now, result)).delivery === "failed") host.copyFailed?.()
+  // A previous tick may have finished staging or discarded the last destination.
+  if (host.keys && host.account !== localStorageAccountName(tenant)) {
+    await queue.releaseHolds(tenant, host.keys, async hold => {
+      if (hold.storageAccountName !== host.account || hold.auth !== "app-only") throw new Error("Primary changed")
+      const writer = new BlobWriter(host.fetch, hold.storageAccountName, async () => host.reader(tenant).storage())
+      await writeStagingRecord(writer, hold, COPY_READY)
     })
+  }
+  const ids = policies.deliveryDestinations(tenant)
+  if (!ids.length) return { ...result, delivery: "disabled" }
+  if (host.background) {
+    for (const id of ids) host.background(id, async signal => { await deliverManaged({ ...host, signal }, tenant, id, now) })
     return { ...result, delivery: "idle" }
   }
-  return drain(host, tenant, now, result)
+  const deliveries = await Promise.all(ids.map(id => deliverManaged(host, tenant, id, now)))
+  const delivery = deliveries.find(d => d.delivery === "failed") ?? deliveries.find(d => d.delivery === "verified") ?? deliveries[0]!
+  return { ...result, ...delivery }
 }
 
-async function drain(host: Runner, tenant: string, now: Date, result: Pick<TickResult, "job" | "staging" | "reconciled">): Promise<TickResult> {
-  const { policies, queue } = host
+export async function deliverManaged(host: Runner, tenant: string, id: string, now: Date): Promise<Pick<TickResult, "delivery" | "name">> {
+  const { queue } = host
   let destination: CopyTarget | undefined
   try {
-    const id = policies.deliveryDestination(tenant)
-    if (!id) return { ...result, delivery: "disabled" }
-    if (!queue.status(id, tenant).pending || host.signal?.aborted) return { ...result, delivery: "idle" }
-    const { target, key } = host.destination(tenant, id)
+    if (!queue.status(id, tenant).pending || host.signal?.aborted) return { delivery: "idle" }
+    const { target, key } = host.destination(tenant, id, host.signal)
     destination = target
     const keys = host.keys?.() ?? [key]
     if (target.id !== id) throw new Error("Destination changed")
@@ -181,10 +194,11 @@ async function drain(host: Runner, tenant: string, now: Date, result: Pick<TickR
       return path => writer.readArchiveBytes(path)
     }, now.getTime(), host.signal).catch(() => { failed = true })
     const name = await queue.deliverNext(target, tenant, now.getTime(), keys, host.signal)
-    if (name) host.onDelivery?.()
-    return { ...result, delivery: name ? "verified" : failed ? "failed" : "idle", name }
+    if (name) host.onDelivery?.(id)
+    else if (failed && !host.signal?.aborted) host.onDelivery?.(id, new Error("Destination unavailable."))
+    return { delivery: name ? "verified" : failed ? "failed" : "idle", name }
   } catch (error) {
-    if (destination && !host.signal?.aborted) host.onDelivery?.(error)
-    return { ...result, delivery: "failed" }
+    if (!host.signal?.aborted) host.onDelivery?.(id, error)
+    return { delivery: "failed" }
   } finally { destination?.close?.() }
 }

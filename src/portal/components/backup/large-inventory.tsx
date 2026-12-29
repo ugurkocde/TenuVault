@@ -9,6 +9,10 @@ import { backupDate } from "~/lib/backup-job-display"
 import { cn } from "~/lib/utils"
 import { typeForFolder } from "../../../shared/intune/registry"
 import { LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS } from "../../../shared/large-backup"
+import type { Plan } from "../../../shared/plans"
+import type { BackupTenant } from "./types"
+import { DirectoryRestore } from "./directory-restore"
+import { GatedButton } from "@desktop/components/PlanGate"
 
 interface SavedObject { id: string; name?: string }
 interface ObjectPage { count: number; items: SavedObject[]; next: number | null }
@@ -152,12 +156,49 @@ const CHANGES: Record<Change, { label: UiKey; tone: string; Icon: typeof Plus }>
   removed: { label: uiSource("common.deleted"), tone: "bg-red-50 text-red-700", Icon: Minus },
 }
 
+interface MemberChanges { added: string[]; removed: string[]; addedCount: number; removedCount: number }
+
+/** A page can show hundreds of changes. Subscribe to account changes only for reviews the admin opens. */
+function GroupReview({ tenant, baseline, id, plan }: { tenant: BackupTenant; baseline: string; id: string; plan: Plan | null }) {
+  const ui = useUiText()
+  const [opened, setOpened] = useState(false)
+  return opened
+    ? <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen />
+    : <GatedButton className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>
+}
+
+/** Member IDs are read on demand and kept only while this group is open. */
+function GroupMembers({ credentials, backupId, baseline, groupId }: { credentials: Record<string, unknown>; backupId: string; baseline: string; groupId: string }) {
+  const ui = useUiText()
+  const [members, setMembers] = useState<MemberChanges | null>(null)
+  const [error, setError] = useState("")
+  const connection = JSON.stringify(credentials)
+  useEffect(() => {
+    const controller = new AbortController()
+    void post<MemberChanges>("/api/large-backup-page", { ...credentials, backupId, baseline, folder: "Groups", groupId }, controller.signal, ui("largeInventory.inventoryCouldNotBeCompared"))
+      .then(result => { if (!controller.signal.aborted) setMembers(result) })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message) })
+    return () => controller.abort()
+  }, [connection, backupId, baseline, groupId])
+  if (error) return <NoticeCard tone="error" summary={uiKnown(error)} />
+  if (!members) return <p role="status">{ui("largeInventory.comparingObjects")}</p>
+  return <div className="space-y-2 rounded-xl bg-gray-50 p-3">
+    <p>{ui("largeInventory.membershipCounts", { added: number(members.addedCount), removed: number(members.removedCount) })}</p>
+    {(["added", "removed"] as const).map(kind => members[kind].length > 0 && <div key={kind}>
+      <p className="font-medium">{kind === "added" ? ui("largeInventory.addedMembers") : ui("largeInventory.removedMembers")}</p>
+      <ul className="break-all font-mono text-xs">{members[kind].map(id => <li key={id}>{id}</li>)}</ul>
+      {members[kind].length < members[kind === "added" ? "addedCount" : "removedCount"] && <p>{ui("largeInventory.firstCountMatches", { total: number(members[kind].length) })}</p>}
+    </div>)}
+  </div>
+}
+
 /** Inventory browsing reads one bounded window and replaces it on navigation. */
-export function LargeComparison({ credentials, backupId, baseline, baselineByFolder, folders }: { credentials: Record<string, unknown>; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[] }) {
+export function LargeComparison({ credentials, tenantName, plan = null, backupId, baseline, baselineByFolder, folders }: { credentials: BackupTenant["credentials"] & { storageAccountName: string }; tenantName?: string; plan?: Plan | null; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[] }) {
   const ui = useUiText()
   const [folder, setFolder] = useState(folders[0] ?? "")
   const [cursor, setCursor] = useState<[number, number]>([0, 0])
   const [page, setPage] = useState<ComparisonPage | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [error, setError] = useState("")
   const selectedBaseline = baselineByFolder?.[folder] ?? baseline
   const connection = JSON.stringify(credentials)
@@ -167,7 +208,7 @@ export function LargeComparison({ credentials, backupId, baseline, baselineByFol
   useEffect(() => {
     if (!folder) return
     const controller = new AbortController()
-    setPage(null); setError("")
+    setPage(null); setError(""); setExpanded(null)
     void post<ComparisonPage>("/api/large-backup-page", { ...credentials, backupId, baseline: selectedBaseline, folder, cursor }, controller.signal, ui("largeInventory.inventoryCouldNotBeCompared"))
       .then(result => { if (!controller.signal.aborted) setPage(result) })
       .catch(error => { if (!controller.signal.aborted) setError(error.message) })
@@ -189,9 +230,15 @@ export function LargeComparison({ credentials, backupId, baseline, baselineByFol
       : <ul className="max-h-96 divide-y divide-gray-100 overflow-y-auto rounded-2xl border border-gray-200">
         {page.changes.map(change => {
           const { label, tone, Icon } = CHANGES[change.change]
-          return <li className="flex items-center gap-3 px-4 py-2.5" key={change.id}>
-            <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", tone)} title={ui(label)}><Icon className="size-3.5" aria-hidden="true" /><span className="sr-only">{ui(label)}</span></span>
-            <ObjectName item={change} />
+          const reviewGroup = folder === "Groups" && change.change !== "added"
+          return <li className="space-y-2 px-4 py-2.5" key={change.id}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", tone)} title={ui(label)}><Icon className="size-3.5" aria-hidden="true" /><span className="sr-only">{ui(label)}</span></span>
+              <ObjectName item={change} />
+              {reviewGroup && change.change === "modified" && <Button variant="outline" size="sm" aria-expanded={expanded === change.id} onClick={() => setExpanded(expanded === change.id ? null : change.id)}>{ui("largeInventory.compareMembers")}</Button>}
+            </div>
+            {reviewGroup && expanded === change.id && <GroupMembers credentials={credentials} backupId={backupId} baseline={selectedBaseline} groupId={change.id} />}
+            {reviewGroup && <GroupReview tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} />}
           </li>
         })}
       </ul>)}

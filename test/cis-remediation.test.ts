@@ -164,6 +164,64 @@ describe("CIS remediation deploy", () => {
     expect(context.tenant.writeCount()).toBe(0)
   })
 
+  it("protects accepted settings in single, whole-policy, cached and previously approved plans", async () => {
+    const context = setup()
+    const old = loadWorkspace(TENANT_A, "cis-benchmarks")
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+    const pack = policies.map(policy => ({ ...policy, provenance: { benchmark: "synthetic", version: "1.0", level: "Level 1" } }))
+    const exception = { id: "exc-1", benchmark: "synthetic", version: "1.0", level: 1 as const, policyName: "Fakebook Alpha", settingId: DEF_A, owner: "Owner", reason: "Accepted", expiresOn: "2099-01-01", createdAt: "2026-01-01T00:00:00.000Z" }
+    const plan = (whole = false) => planCisRemediation(context.deps, TENANT_A, {
+      title: "Deploy", reference: "synthetic 1.0", policies: pack, findings,
+      ...(whole ? { selectedPolicyIndexes: [0] } : { selectedFindingKeys: ["0:0"] }),
+    }, "Admin")
+    try {
+      saveWorkspace({ ...old, exceptions: [{ ...exception, version: "2.0" }] })
+      const deployment = await plan()
+      const { preview } = await approveFlow(context, deployment.id)
+      const cached = await plan(true)
+      const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, cached.id)
+      saveWorkspace({ ...old, exceptions: [exception] })
+      await expect(plan()).rejects.toThrow("active CIS exception")
+      await expect(plan(true)).rejects.toThrow("active CIS exception")
+      await expect(approveChangeSet(context.deps, TENANT_A, cached.changeSetId!, { oneClick: true, contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint }, "Admin")).rejects.toThrow("active CIS exception")
+      expect((await previewChangeSet(context.deps, TENANT_A, deployment.changeSetId!)).blockers).toContainEqual(expect.stringContaining("active CIS exception"))
+      await expect(applyChangeSet(context.deps, TENANT_A, deployment.changeSetId!, { contentHash: preview.changeSet.contentHash, confirmed: true }, "Admin")).rejects.toThrow("active CIS exception")
+      expect(context.tenant.writeCount()).toBe(0)
+      expect(context.backups).toEqual([])
+      await withTenantWrite(TENANT_A, "Applying", async () => {
+        await expect(handleFramework({ action: "workspace-cis-exception-remove", frameworkId: "cis-benchmarks", tenantId: TENANT_A, exceptionId: exception.id })).rejects.toThrow("Wait for the tenant change")
+      })
+      saveWorkspace({ ...old, exceptions: [{ ...exception, expiresOn: "2026-01-02" }] })
+      expect((await plan()).status).toBe("in-review")
+    } finally { saveWorkspace(old) }
+  })
+
+  it("checks a legacy plan against its saved assessment and refuses an unverifiable source", async () => {
+    const { deps, tenant } = setup()
+    const old = loadWorkspace(TENANT_A, "cis-benchmarks")
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+    const pack = parsePolicies(policies.map(policy => ({ ...policy, provenance: { benchmark: "synthetic", version: "1.0", level: "Level 1" } })))
+    const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic 1.0", runId: "legacy", assessedAt: new Date().toISOString(), policyCount: 2, findings }
+    const exception = { id: "exc-1", benchmark: "synthetic", version: "1.0", level: 1 as const, policyName: "Fakebook Alpha", settingId: DEF_A, owner: "Owner", reason: "Accepted", expiresOn: "2099-01-01", createdAt: "2026-01-01T00:00:00.000Z" }
+    try {
+      const saved = { ...old, history: [{ assessment, policies: pack }] }
+      saveWorkspace(saved)
+      const deployment = await planCisRemediation(deps, TENANT_A, { title: "Test", ...assessment, policies: pack, selectedPolicyIndexes: [0] }, "Admin")
+      deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, TENANT_A, deployment.id, row => {
+        const { exceptionKeys: _legacy, ...record } = row
+        return record
+      }, { actor: "Admin", reason: "Simulate legacy review" })
+      const blockers = async () => (await previewChangeSet(deps, TENANT_A, deployment.changeSetId!)).blockers
+      saveWorkspace({ ...saved, exceptions: [{ ...exception, version: "2.0" }] })
+      expect(await blockers()).toEqual([])
+      saveWorkspace({ ...saved, exceptions: [exception] })
+      expect(await blockers()).toContainEqual(expect.stringContaining("active CIS exception"))
+      saveWorkspace({ ...saved, exceptions: [exception], history: [] })
+      expect(await blockers()).toContainEqual(expect.stringContaining("saved assessment"))
+      expect(tenant.writeCount()).toBe(0)
+    } finally { saveWorkspace(old) }
+  })
+
   it("blocks a restricted Pro tenant on the direct and generic routes after approval", async () => {
     const context = setup()
     const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
@@ -503,13 +561,17 @@ describe("CIS remediation deploy", () => {
     expect(context.audits.length).toBeGreaterThanOrEqual(2)
   })
 
-  it("updates every conflicting tenant policy that differs and leaves one already holding the value alone", async () => {
+  it("updates only explicitly chosen differing policies and leaves a matching policy alone", async () => {
     const context = setup()
     const matching = context.tenant.addPolicy({ name: "Tenant Matching", settings: [{ id: "0", ...policies[0]!.settings[0]! }] })
     const first = context.tenant.addPolicy({ name: "Tenant Conflict One", settings: [setting(DEF_A, "fake-off")] })
     const second = context.tenant.addPolicy({ name: "Tenant Conflict Two", settings: [setting(DEF_A, "fake-other")] })
-    const observed = [matching, first, second].map((policy) => ({ policyId: policy.id as string, policyName: policy.name as string, value: null }))
-    const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Deploy", reference: "synthetic 1.0", policies, findings: [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed })], selectedFindingKeys: ["0:0"] }, "Admin")
+    const observed = [matching, first, second].map((policy) => ({ policyId: policy.id as string, policyName: policy.name as string, value: (policy.settings as Item[])[0]!.settingInstance! }))
+    const input = { title: "Deploy", reference: "synthetic 1.0", policies, findings: [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed, recommended: policies[0]!.settings[0]!.settingInstance })], selectedFindingKeys: ["0:0"] }
+    for (const replaceTargets of [undefined, { "0:0": [] }, { "0:0": [matching.id as string] }, { "0:0": [first.id as string, first.id as string] }, { "0:0": [TENANT_B] }]) {
+      await expect(planCisRemediation(context.deps, TENANT_A, { ...input, replaceTargets }, "Admin")).rejects.toThrow("Select the differing policies")
+    }
+    const deployment = await planCisRemediation(context.deps, TENANT_A, { ...input, replaceTargets: { "0:0": [first.id as string, second.id as string] } }, "Admin")
     expect(deployment.items.map((item) => [item.action, item.targetId])).toEqual([["update", first.id], ["update", second.id]])
     const { preview } = await approveFlow(context, deployment.id)
     await applyCisRemediation(context.deps, TENANT_A, deployment.id, { contentHash: preview.changeSet.contentHash, confirmed: true }, "Admin")

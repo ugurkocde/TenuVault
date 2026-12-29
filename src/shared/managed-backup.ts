@@ -16,9 +16,15 @@ export interface RecoveryIndex { destination: CopyLocation; entries: RecoveryEnt
 export interface BucketStatus {
   versioning?: "enabled" | "suspended" | "disabled"
   objectLock?: boolean
+  retainUntil?: number
   expiresAt?: number
 }
 export interface CopyStatus {
+  destinationId?: string
+  destinations?: CopyStatus[]
+  transferring?: boolean
+  importedCopy?: string
+  indexSaved?: boolean
   lastUploaded?: number
   sizeBytes?: number
   segmentCount?: number
@@ -41,17 +47,45 @@ export function unfinishedCopies(status: CopyStatus) {
   return status.pending + (status.needsAttention ?? 0)
 }
 
-export type CopyAction = { action: "status" | "index" | "history" | "openIndex" | "inspect" | "abandon" | "disable" | "retry" | "folder" } |
+export function copySummary(destinations: CopyStatus[]): CopyStatus {
+  if (destinations.length === 1) return destinations[0]!
+  const total = (key: "pending" | "failed" | "needsAttention") => destinations.reduce((sum, item) => sum + (item[key] ?? 0), 0)
+  return { pending: total("pending"), failed: total("failed"), needsAttention: total("needsAttention"), destinations }
+}
+
+export function copyDestinations(status?: CopyStatus) {
+  return status?.destinations ?? (status ? [status] : [])
+}
+
+export function copyLabel(status: CopyStatus) {
+  const location = status.location
+  return !location ? status.destinationId : location.kind === "folder" ? location.root : "s3://" + location.bucket + "/" + location.prefix
+}
+
+export type CopyAction = ({ action: "status" | "index" | "history" | "openIndex" | "inspect" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
   { action: "file"; verifyOnly?: boolean; name?: string; backup?: string } |
-  { action: "recover"; name: string; backup: string; source?: S3Location; verifyOnly?: boolean }
+  { action: "recover"; name: string; backup: string; source?: S3Location; verifyOnly?: boolean }) &
+  { destinationId?: string; offline?: boolean }
 
 export interface SharedDraft {
   selection?: import("./services/modules").ServiceSelection
   schedule: import("./ipc").ScheduleInput
   scope: import("./intune/scope").BackupScope
   retentionDays: number
+  /** Stable destination IDs, in selection order. A legacy policy has only secondaryId. */
   secondaryId: string | null
+  additionalId?: string
+  thirdId?: string
+}
+
+export function selectedDestinations(policy: Pick<SharedDraft, "secondaryId" | "additionalId" | "thirdId">) {
+  return [policy.secondaryId, policy.additionalId, policy.thirdId].filter((id): id is string => id != null)
+}
+
+export function destinationSelection(ids: string[]) {
+  if (ids.length > 3) throw new Error("Destination unavailable")
+  return { secondaryId: ids[0] ?? null, additionalId: ids[1], thirdId: ids[2] }
 }
 export interface SharedConnection {
   clientId: string
@@ -67,9 +101,10 @@ export type ManagedAction =
   | { action: "audit"; entry: import("../portal/lib/audit/types").AuditLogEntry }
   | { action: "audit"; event: DesktopEvent }
   | { action: "notifications"; channels: ManagedChannel[] }
-  | { action: "read" | "cancelRenewal" | "recoverAudit" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
-  | { action: "index"; before?: number }
-  | { action: "discard"; expected: number; pending: number }
+  | { action: "read" | "cancelRenewal" | "recoverAudit" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
+  | { action: "retryCopies"; destinationId?: string }
+  | { action: "index"; before?: number; destinationId?: string }
+  | { action: "discard"; expected: number; pending: number; destinationId?: string }
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
@@ -77,6 +112,13 @@ export const SERVICE_BUSY = "The Windows service is busy with another request. T
 export const MANAGED_PROTOCOL = 2
 export const ROLES_SCHEMA = 3
 export const MANAGED_SCHEMA = 2
+// Single means a legacy deployment without the destinations array. The array
+// selects the multiple queue format even when it contains zero or one target.
+// Binary-only updates keep the deployment and therefore its rollback floor.
+export const SERVICE_SCHEMAS = {
+  operators: { single: MANAGED_SCHEMA, multiple: 4 },
+  roles: { single: ROLES_SCHEMA, multiple: 5 },
+} as const
 
 export function managedHandshake(version: string) {
   return `TVS1 ${version} ${MANAGED_PROTOCOL} ${MANAGED_SCHEMA}`
@@ -84,9 +126,10 @@ export function managedHandshake(version: string) {
 
 export function compatibleService(status: ManagedStatus) {
   if (!status.serviceVersion) return false
-  if (status.protocolVersion === 1) return status.schemaVersion === 2 && (!status.mode || status.mode === "operators")
-  return status.protocolVersion === MANAGED_PROTOCOL && (status.mode === "roles" ? status.schemaVersion === ROLES_SCHEMA && !!status.rights
-    : (!status.mode || status.mode === "operators") && status.schemaVersion === MANAGED_SCHEMA)
+  if (status.mode === "roles") return status.protocolVersion === MANAGED_PROTOCOL && !!status.rights &&
+    Object.values(SERVICE_SCHEMAS.roles).some(version => status.schemaVersion === version)
+  return (!status.mode || status.mode === "operators") && [1, MANAGED_PROTOCOL].includes(status.protocolVersion) &&
+    Object.values(SERVICE_SCHEMAS.operators).some(version => status.schemaVersion === version)
 }
 
 export interface ManagedStatus {
@@ -97,6 +140,7 @@ export interface ManagedStatus {
   workloads?: readonly Workload[]
   channels?: ChannelStatus[]
   retentionDays?: number
+  indexSaved?: boolean
   recoveryFailed?: number
   auditInstance?: string
   auditLatest?: string

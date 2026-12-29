@@ -69,6 +69,10 @@ export const BACKUP_ASSIGNED_GROUPS_FILE = "assigned-groups.json"
 export const BACKUP_OWNER_FILE = ".tenuvault-owner.json"
 /** A split run's own record, created once when storage refuses replacing its early ordinary manifest. */
 export const BACKUP_RUN_RECORD_FILE = "run-status.json"
+// Two create-only records work with immutable containers and a Backup Reader
+// that may create blobs but cannot delete or replace them.
+export const COPY_HOLD = "secondary-pending.json"
+export const COPY_READY = "secondary-staged.json"
 /** Marks a download whose save dialog was cancelled, so no archive was written. */
 export const DOWNLOAD_CANCELLED_HEADER = "x-tenuvault-download-cancelled"
 

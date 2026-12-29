@@ -1,3 +1,4 @@
+import { CIS_ASSIGNMENT_NOTICE } from "./cis-assignments"
 import type { CisLevel } from "./cis-content"
 import { MANUAL_RECOMMENDATIONS_FALLBACK, MANUAL_RECOMMENDATIONS_URL, type ManualItemView } from "./cis-manual"
 import type { RecommendationResult } from "./cis-recommendations"
@@ -127,7 +128,8 @@ export const cisRemediationLimits = (product = "TenuVault"): string[] => [
   `Manual recommendations and recommendations marked Not covered by the benchmark pack cannot be remediated by ${product}. For recommendations marked Not assessed, ${product} remediates only their settings that are in the delivered benchmark pack. All of them are listed for manual action, with their CIS text when the delivered list includes it.`,
   "Findings to Review hold alternative values in the pack. They cannot be selected for remediation until the profile is chosen.",
   "Missing settings are created in new policies with no assignments. Nothing in them takes effect until an administrator assigns them in Intune.",
-  "Different settings are updated in place in the tenant policies that hold them. Those policies keep their assignments, so the change reaches their assigned devices.",
+  "Replacing a setting updates the selected policies in place and preserves their assignments. Check for intentional group exceptions before selecting policies. Active score exclusions block remediation of the protected settings.",
+  CIS_ASSIGNMENT_NOTICE,
   "Remediation changes Intune configuration only. It does not confirm that devices apply the settings. Run the assessment again after an apply to check the result.",
 ]
 export const CIS_REMEDIATION_LIMITS: readonly string[] = cisRemediationLimits()

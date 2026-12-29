@@ -193,6 +193,10 @@ Pro and Enterprise can keep one backup per month and one per year after that per
 
 ### How cleanup works
 
+When an Azure backup has [secondary copies](/settings/#secondary-copies), the desktop or Windows service writes a pending record before the final backup commit. Other computers keep that backup while the source files are still needed. After every destination has an encrypted copy queued locally or its pending work has been explicitly discarded, the original computer writes a completion record. These records contain the tenant ID, backup folder and run ID. They stay out of exported archives.
+
+If the original computer is offline or can no longer write to Azure, cleanup keeps the affected capture. Reconnect that computer and check each destination for failed transfers. The record protects against automatic cleanup by TenuVault. Review Azure lifecycle rules separately.
+
 * In Azure storage, a scheduled backup made by the [Backup Reader](/backups/backup-reader/) or by [cloud backups](/backups/cloud/) deletes nothing, because those identities have no delete permission. Expired backups stay until the next backup made with an admin's own sign-in, which then applies retention to all of the tenant's backups with the usual protections. Backups stored on this device are unaffected and follow retention on every run.
 * Cleanup runs after a complete backup. Before deleting an expired backup, TenuVault checks that newer backups cover the same policy types and that every referenced policy, inventory index and relationship shard is present and readable. Local encrypted payloads must authenticate. Each policy must match the identity and fingerprints in its manifest. A mismatch stops cleanup and appears in the backup log.
 * The backup that just finished is always kept. The newest verified copy of each policy type is also kept, even when later backups leave that type out.

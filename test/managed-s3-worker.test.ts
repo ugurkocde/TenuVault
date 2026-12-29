@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -21,9 +21,11 @@ it("keeps the service key requirement for local storage and encrypted S3, and re
   const body = Buffer.from(JSON.stringify({ v: 2, tenantId: tenant, status: "granted", plan: "pro", iat, exp: iat + 3600 })).toString("base64url")
   const token = body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
   const azure = "examplestorage"
-  const start = (account: string, format?: "json" | "encrypted") => {
+  const folder = { kind: "folder", root: join(root, "secondary") }
+  const share = { kind: "folder", root: join(root, "share") }
+  const start = (account: string, format?: "json" | "encrypted", multi = false) => {
     const secondary = { ...location, format, kmsKey: "arn:aws:kms:eu-north-1:123456789012:key/example" }
-    writeFileSync(join(root, "deployment.json"), JSON.stringify({ account, secondary }))
+    writeFileSync(join(root, "deployment.json"), JSON.stringify(multi ? { account, destinations: [folder, secondary, share] } : { account, secondary }))
     return startWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], master)
   }
   const server = await loopbackS3()
@@ -107,6 +109,57 @@ it("keeps the service key requirement for local storage and encrypted S3, and re
     expect(sent.problem).toBeUndefined()
     const { index } = await worker.dispatch(actor, { token, request: { action: "index" } })
     expect(index).toMatchObject({ destination: location, entries: [{ backupId, catalog: sent.lastObject }] })
+
+    // Reinstall with the existing JSON destination and two folders. The original
+    // history and approval must survive even when the folder is listed first.
+    await worker.stop()
+    mkdirSync(folder.root)
+    mkdirSync(share.root)
+    worker = start(azure, "json", true)
+    const multi = await read()
+    const folderId = multi.secondaryId!
+    const shareId = multi.copies!.destinations![2]!.destinationId!
+    expect(multi.copies?.destinations?.find(d => d.destinationId === id)?.lastObject).toBe(sent.lastObject)
+    const all = { ...multi.policy!, additionalId: folderId, thirdId: shareId }
+    const saveAll = () => worker.dispatch(actor, { token, request: { action: "save", expected: multi.revision, policy: all } })
+    await expect(worker.dispatch(actor, { token, request: { action: "save", expected: multi.revision,
+      policy: { ...all, schedule: { ...all.schedule, enabled: true } } } })).rejects.toThrow("Save the service recovery key")
+    await worker.dispatch(actor, { token, request: { action: "saved" } })
+    const enabled = (await saveAll()).status
+    expect(enabled.policy).toMatchObject({ secondaryId: id, additionalId: folderId, thirdId: shareId })
+    await expect(worker.dispatch(actor, { token, request: { action: "index" } })).rejects.toThrow("unavailable")
+    const next = "backup-2026-12-16-010000"
+    const reopened = new DatabaseSync(join(root, "managed.sqlite"))
+    try {
+      const queue = new CopyQueue(reopened)
+      for (const destination of [id, folderId, shareId]) {
+        await stageCopy(queue, tenant, azure, destination, keys.keyring()[0]!)({
+          tenantId: tenant, storageAccountName: azure, backupId: next, jobId: randomUUID(),
+          manifest: JSON.stringify({ TenantId: tenant, BackupFolder: next, Status: "Success", Coverage: "Complete",
+            Failures: 0, Items: {}, ItemCounts: { TotalPolicies: 0 } }),
+          read: async () => { throw new Error("Unexpected snapshot") },
+        })
+      }
+    } finally { reopened.close() }
+    server.fault = "denied"
+    for (const destinationId of [id, folderId, shareId]) await worker.dispatch(actor, { token, request: { action: "retryCopies", destinationId } })
+    await vi.waitFor(async () => expect((await read()).transferring).toBe(false))
+    const after = await read()
+    expect(after.copies?.destinations).toMatchObject([
+      { destinationId: folderId, pending: 0, lastBackup: next, lastObject: expect.stringMatching(/\.tvc$/) },
+      { destinationId: id, failed: 1, pending: 1, lastBackup: backupId, problem: expect.stringContaining("S3 denied") },
+      { destinationId: shareId, pending: 0, lastBackup: next, lastObject: expect.stringMatching(/\.tvc$/) },
+    ])
+    const folderIndex = await worker.dispatch(actor, { token, request: { action: "index", destinationId: folderId } })
+    expect(folderIndex.index).toMatchObject({ destination: folder, entries: [{ backupId: next }] })
+    const shareIndex = await worker.dispatch(actor, { token, request: { action: "index", destinationId: shareId } })
+    expect(shareIndex.index).toMatchObject({ destination: share, entries: [{ backupId: next }] })
+    const discarded = await worker.dispatch(actor, { token, request: { action: "discard", expected: after.revision, pending: 1, destinationId: id } })
+    expect(discarded.status.pending).toBe(0)
+    expect(discarded.status.policy?.secondaryId).toBe(folderId)
+    expect(discarded.status.policy?.additionalId).toBe(shareId)
+    expect(discarded.status.policy?.thirdId).toBeUndefined()
+    expect(discarded.status.copies?.destinations?.[0]?.lastBackup).toBe(next)
   } finally {
     await worker.stop()
     target.mockRestore()

@@ -105,12 +105,12 @@ it("runs every isolated lab step and cleanup through the offline transport", asy
   try { await scenario.run() } finally { await scenario.cleanup() }
   expect(tenant.policies.size).toBe(0)
   expect(tenant.groups.size).toBe(0)
-  expect([...deleted.values()].map(item => item.reads)).toEqual([6, 6])
+  expect([...deleted.values()].map(item => item.reads)).toEqual([6, 6, 6, 6])
   expect(lines.at(-1)).toMatch(/Cleanup verified/)
   const outcomes = lines.filter(line => line.includes(" | "))
   console.log(outcomes.join("\n"))
   expect(outcomes).toEqual(["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
-    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "template"].map(step => step + " | ok"))
+    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "group exception", "template"].map(step => step + " | ok"))
   const mixed = scenario.metrics.filter(row => row.step === "mixed bulk and choice" && row.operation === "fix")
   expect(mixed.find(row => row.kind === "policy list")?.requests).toBe(2)
   expect(mixed.some(row => row.kind === "name filter")).toBe(false)

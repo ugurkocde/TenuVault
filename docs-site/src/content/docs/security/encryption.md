@@ -10,7 +10,7 @@ TenuVault encrypts every backup it keeps on your device. Azure encrypts your JSO
 | Data | Where it lives | Protection |
 | --- | --- | --- |
 | Backups on this device | The backup folder you choose | AES-256-GCM, with the TenuVault backup key |
-| [Secondary copies](#secondary-copies) | A separate folder, network share or Amazon S3 prefix | TenuVault encrypts folder copies. S3 provides encryption at rest with optional TenuVault encryption before upload. |
+| [Secondary copies](#secondary-copies) | A separate folder, network share or Amazon S3 prefix | TenuVault encrypts folder copies. New S3 destinations use TenuVault encryption before upload by default and S3 encryption at rest. |
 | Backups in Azure | The `intune-backups` container in your storage account | Not encrypted by TenuVault. Azure Storage encryption at rest, HTTPS in transit, and your Azure role assignments. See [Backups in Azure](#backups-in-azure). |
 | Azure backups made by TenuVault versions before plain Azure backups | The same container | AES-256-GCM with the backup key of the device that made them. See [Older encrypted Azure backups](#older-encrypted-azure-backups). |
 | Cloud backups | The `intune-backups` container in your storage account | See [Cloud backups](/backups/cloud/). |
@@ -94,7 +94,7 @@ To open older encrypted backups on a new machine, import the recovery key of the
 
 <!-- nightly-0.7 -->
 
-New Amazon S3 destinations default to **Readable JSON**. Like current Azure backups, the data can be read by anyone with storage read access, including sensitive values such as secret OMA-URI settings. S3 encrypts objects at rest. You can also specify a KMS key for server-side encryption in either format. Recovery then requires permission to use that KMS key.
+New Amazon S3 destinations default to **Encrypted with the TenuVault recovery key**. Existing destinations retain their format. Choosing **Readable JSON** exposes sensitive values such as secret OMA-URI settings to anyone with storage read access. S3 encrypts objects at rest. You can also specify a KMS key for server-side encryption in either format. Recovery then requires permission to use that KMS key.
 
 * **Readable JSON** uses a `.json` catalog and one or more `.json` data files. No TenuVault recovery key is needed. Checksums detect corruption. Someone with write access could replace both the data and the checksums, so only recover copies from a source you trust.
 * **Encrypted with the TenuVault recovery key** uses AES-256-GCM before upload. Keep the `.tvc` file, all accompanying `.part` files and the original recovery key. Store the key separately. Folder and network share copies always use this format. For a shared Windows schedule, save the service's key.

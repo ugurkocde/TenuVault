@@ -32,7 +32,8 @@ it.each([
     Scope: { Included: [folder], Excluded: [] }, RedactedFolders: [folder], Items: { [folder + "/" + id]: entry(backup) } })
   const read = (backup: string) => async (path: string) => path.startsWith("_index/") ? [entry(backup)] : snapshot(backup === older ? left : right)
   const large = { RedactedFolders: [folder], LargeItems: { [folder]: { version: 1, count: 1, shards: 1, complete: true } } }
-  const page = await compareLargePage(folder, large, large, [0, 0], read(older), read(newer))
+  const bytes = (backup: string) => async (path: string) => Buffer.from(JSON.stringify(await read(backup)(path)))
+  const page = await compareLargePage(folder, large, large, [0, 0], bytes(older), bytes(newer))
   expect(page.changes.length, "large page").toBe(Number(changed))
   const document = (backupId: string, value?: string): TenantDocument => ({
     backupId, tenantId, tenantName: "Example", capturedAt: backupId.slice(7, 17), generatedAt: "", version: "", warnings: [],
