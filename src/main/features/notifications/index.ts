@@ -54,7 +54,7 @@ import {
   deliverToChannel,
   describeWebhookRequest,
   emit,
-  outboxOf,
+  visibleOutbox,
   pollAuditWatch,
   rulesOf,
   saveAuditWatch,
@@ -87,7 +87,7 @@ export const RUNTIME_NOTE =
   "Desktop alerts and change watching run only while TenuVault is running on this computer and you are signed in to the tenant. For alerts while this computer is off, set up the Azure watcher runbook and copy your alerts to it. Undelivered notifications stay queued and retry on the next launch."
 
 function deliveryStatus(deps: FeatureDeps, tenantId: string) {
-  const outbox = outboxOf(deps, tenantId)
+  const outbox = visibleOutbox(deps, tenantId)
   return {
     // Sent and failed entries can be reclaimed. Only pending work can block new alerts.
     deliveryQueueFull: outbox.filter(entry => entry.state === "pending").length >= MAX_RECORDS,
@@ -457,7 +457,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     // pickers of the alert dialog. A failure to read backups leaves the list empty.
     "list-alert-suggestions": async ({ tenantId, deps }) => {
       const settings = new Set<string>()
-      for (const entry of outboxOf(deps, tenantId)) for (const item of entry.envelope.items) for (const name of item.change?.settings ?? []) settings.add(name)
+      for (const entry of visibleOutbox(deps, tenantId)) for (const item of entry.envelope.items) for (const name of item.change?.settings ?? []) settings.add(name)
       for (const rule of rulesOf(deps, tenantId)) for (const name of parseConditions(rule.conditions)?.settingNames ?? []) settings.add(name)
       let policies: Array<{ name: string; type: string; service: "intune" | "conditionalAccess" }> = []
       let backup: { id: string; at: string | null } | null = null
@@ -508,7 +508,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // One delivery with the event it carried, for the delivery view. Stored data only.
     "get-delivery": ({ tenantId, body, deps }) => {
-      const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
+      const entry = visibleOutbox(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
       const envelope = envelopeForChannel(entry.envelope, channel ?? null, auditWatchOf(deps, tenantId)?.includeActor)

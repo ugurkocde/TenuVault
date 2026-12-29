@@ -127,6 +127,12 @@ export function apiRule(path: string, body: Body) {
   return rules.get(path)
 }
 
+function historyView(status: ManagedStatus) {
+  return JSON.stringify([status.account, ...WORKLOADS.map(workload =>
+    !can(status.rights, "history.read", [workload]) ? "omit" :
+      can(status.rights, "restore", [workload]) || can(status.rights, "raw.export", [workload]) ? "full" : "redacted")])
+}
+
 export class AccessGate {
   private cache = new Map<string, { until: number; status?: ManagedStatus; access: EffectiveAccess }>()
   private pending = new Map<string, Promise<EffectiveAccess>>()
@@ -198,6 +204,13 @@ export class AccessGate {
     }
   }
 
+  async scheduledDocumentView(id: string, folders?: string[]) {
+    const status = await this.status(id, true)
+    if (!status) return
+    this.authorize(status, id, "history.read", requestWorkloads({ folders }), false)
+    return historyView(status)
+  }
+
   async historyScopes(id: string, account: unknown) {
     return readableScopes(await this.status(id), account)
   }
@@ -250,6 +263,45 @@ export class AccessGate {
     }
   }
 
+  private bindView(metadata: ExecutionMetadata, id: string, status: ManagedStatus, primary: boolean,
+    rule: Rule | undefined, scopes: readonly Workload[] | undefined) {
+    const view = historyView(status)
+    metadata.governed = true
+    if (primary) metadata.historyView = view
+    metadata.historyViews ??= new Map()
+    metadata.historyViews.set(id.toLowerCase(), view)
+    const previous = metadata.recheckAccess
+    metadata.recheckAccess = async (fresh = true) => {
+      await previous?.(fresh)
+      const current = await this.status(id, fresh)
+      if (!current || historyView(current) !== view) throw new Error(ACCESS_ERRORS.denied)
+      this.authorize(current, id, rule, scopes, false)
+    }
+  }
+
+  /** A timer has no API host. Admit the current Windows profile before it
+   * reads saved evidence and keep the same view until publication. */
+  async background<T>(id: string, rule: "history.read" | "config.edit", run: () => Promise<T>): Promise<T> {
+    const status = await this.status(id, true)
+    if (!status) return run()
+    const context: ExecutionMetadata = {}
+    const scopes = rule === "history.read" ? readableScopes(status, this.options.account?.(id)) : undefined
+    this.authorize(status, id, rule, scopes, false)
+    this.bindView(context, id, status, true, rule, scopes)
+    return executionMetadata.run(context, run)
+  }
+
+  bindAccess(path: string, input: Body, metadata: ExecutionMetadata) {
+    const rule = apiRule(path, input)
+    metadata.intuneOnly = intuneRoute(path, input)
+    metadata.authorizeParticipants = async ids => {
+      for (const id of ids) await this.check(id, rule, metadata.intuneOnly ? ["intune"] : undefined)
+    }
+    if (!metadata.historyView) return
+    metadata.requiresOriginal = rule === "restore" || rule === "raw.export"
+    metadata.brokerCredential = metadata.requiresOriginal || rule === "history.read" || rule === "history.list" || rule === "audit.read"
+  }
+
   async guard(request: Request, trigger?: "mcp", metadata?: ExecutionMetadata) {
     if (!this.options.enabled) return null
     try {
@@ -276,14 +328,10 @@ export class AccessGate {
         const permission = safety && rule === "backup.run" ? "restore" : rule
         const refresh = /export|download|-(pdf|csv|json)$/.test(path + "/" + String(body.action ?? ""))
         const status = await this.status(id, refresh || !!permission && freshRules.has(permission))
+        const inherited = executionMetadata.getStore()?.historyViews?.get(id)
+        if (inherited && (!status || historyView(status) !== inherited)) throw new Error(ACCESS_ERRORS.denied)
         if (!status) continue
         const history = filtered ? readableScopes(status, account) : WORKLOADS
-        if (metadata) {
-          metadata.governed = true
-          if (isGuid(body.tenantId) && id === body.tenantId.toLowerCase()) metadata.historyView = JSON.stringify([status.account, ...WORKLOADS.map(workload =>
-            !can(status.rights, "history.read", [workload]) ? "omit" :
-              can(status.rights, "restore", [workload]) || can(status.rights, "raw.export", [workload]) ? "full" : "redacted")])
-        }
         const restore = status.rights?.restore ?? []
         if (metadata && permission === "restore" && id === String(body.tenantId).toLowerCase()) metadata.restoreWorkloads = restore
         let stored: readonly Workload[] | undefined
@@ -309,6 +357,7 @@ export class AccessGate {
             ? requestWorkloads(body) : history)
         this.authorize(status, id, isGuid(body.tenantId) || job || global ? permission : undefined, scope,
           !safety && !executionMetadata.getStore())
+        if (metadata) this.bindView(metadata, id, status, id === String(body.tenantId).toLowerCase(), permission, scope)
       }
       return null
     } catch (error) {

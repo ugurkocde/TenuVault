@@ -111,7 +111,7 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
             const account = currentRouteAccount()
             const local = routeUsesLocalStorage(tenant)
             if (form.get("scope")?.includes("storage.azure.com") && (local ||
-              (metadata?.sharedRead && account && form.get("client_secret") === DELEGATED_CLIENT_SECRET && await options.history?.matches(tenant, account)))) {
+              (metadata?.brokerCredential && account && form.get("client_secret") === DELEGATED_CLIENT_SECRET && await options.history?.matches(tenant, account)))) {
               // Restore routes can also update personal revert history. Acquire the user's
               // storage credential only for direct traffic to this exact account.
               if (!local && metadata && account) metadata.storageCredential = {
@@ -162,6 +162,7 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
           init = { ...init, headers, redirect: "error" }
         }
       }
+      if (url.hostname === "graph.microsoft.com") await executionMetadata.getStore()?.recheckAccess?.(false)
       const authorization = await options.authorizeRequest?.(url, input, init, currentRouteTenant())
       const authorizedUrl = authorization?.url
       authorization?.beforeDispatch?.()

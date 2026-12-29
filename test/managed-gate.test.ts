@@ -224,7 +224,7 @@ it("serves real list, compare and restore preview routes through the bridge with
   const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
   const host = new ApiHost({ routes: { "/api/list-backups": list, "/api/backup-changes": changes, "/api/restore-preview": preview },
     guard: input => gate.guard(input), beforeRoute: (req, _body, meta) => {
-      meta.sharedRead = true
+      meta.brokerCredential = true
       meta.requiresOriginal = req.url.endsWith("restore-preview")
     } })
   const network = vi.fn(async () => { throw new Error("No direct access") })
@@ -275,7 +275,7 @@ it("acquires a personal Azure credential only for direct writes on a shared read
   const credential = vi.fn(async () => ({ accessToken: "personal", expiresOn: null }))
   const network = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => new Response(new Headers(init?.headers).get("authorization")))
   const bridge = createBridgedFetch({ history, dispatch: network, fetch: network, getDelegatedToken: credential })
-  await withRouteTenant(tenant, () => executionMetadata.run({ sharedRead: true }, async () => {
+  await withRouteTenant(tenant, () => executionMetadata.run({ brokerCredential: true }, async () => {
     const form = new URLSearchParams({ client_id: tenant, client_secret: DELEGATED_CLIENT_SECRET,
       grant_type: "client_credentials", scope: "https://storage.azure.com/.default" })
     const response = await bridge("https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token", { method: "POST", body: form })
@@ -349,7 +349,7 @@ it("runs list, contents, preview and selective restore for Intune only through t
     "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
     "/api/restore-preview": preview, "/api/restore-backup": await import("../src/portal/app/api/restore-backup/route"),
   }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
-    meta.sharedRead = true
+    meta.brokerCredential = true
     meta.requiresOriginal = req.url.includes("restore")
   } })
   const writes: string[] = []
@@ -476,7 +476,7 @@ it("validates only restorable inventory through the service even with broader Vi
   const history = sharedHistory(gate, () => query => broker(query, service.rights!, tenant))
   const host = new ApiHost({ routes: { "/api/restore-validate": await import("../src/portal/app/api/restore-validate/route") },
     guard: (request, meta) => gate.guard(request, undefined, meta),
-    bindAccess: (_request, _body, meta) => { meta.sharedRead = true; meta.requiresOriginal = true } })
+    bindAccess: (_request, _body, meta) => { meta.brokerCredential = true; meta.requiresOriginal = true } })
   const network = vi.fn(async () => { throw new Error("No direct access") })
   const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req), fetch: network, getDelegatedToken: network })
   vi.stubGlobal("fetch", bridge)
@@ -539,7 +539,7 @@ it.each(roles.flatMap(role => [false, true].map(local => ({ role, local }))))(
       "/api/backup-changes": changes, "/api/detect-drifts": await import("../src/portal/app/api/detect-drifts/route"),
       "/api/restore-preview": preview, "/api/restore-backup": await import("../src/portal/app/api/restore-backup/route"),
     }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
-      meta.sharedRead = true
+      meta.brokerCredential = true
       meta.requiresOriginal = req.url.includes("restore")
     } })
     const writes: string[] = []
@@ -557,9 +557,10 @@ it.each(roles.flatMap(role => [false, true].map(local => ({ role, local }))))(
     if (local) expect(listed.damagedFiles, JSON.stringify(listed)).toBe(2)
     expect(JSON.stringify(listed)).not.toContain("private.json")
     expect(JSON.stringify(listed)).not.toContain(foreign)
-    expect(listed.backups).toContainEqual(expect.objectContaining({ id: broken, status: "unavailable" }))
+    expect(JSON.stringify(listed)).not.toContain(broken)
+    expect(listed.unresolved).toBe(local ? 2 : 1)
     if (role !== "auditor") {
-      if (local) expect(listed.backups).toContainEqual(expect.objectContaining({ id: wrongDigest, status: "unavailable" }))
+      if (local) expect(JSON.stringify(listed)).not.toContain(wrongDigest)
       const diff = await (await post("backup-changes")).json()
       expect(diff.comparedWith).toBe(local ? previous : wrongDigest)
       if (!local) {
@@ -615,7 +616,7 @@ it("lists 100 shared Azure backups, opens 1,000 items and compares only changed 
     "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
     "/api/backup-changes": changes, "/api/restore-preview": preview,
   }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
-    meta.sharedRead = true
+    meta.brokerCredential = true
     meta.requiresOriginal = req.url.includes("restore")
   } })
   const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req),

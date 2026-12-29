@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
       ? JSON.parse(manifestView(owned.metadata, { "history.read": [...allowed], restore: [...allowed] }, Buffer.alloc(0)).toString())
       : owned.metadata
     const listedPaths: string[] = []
-    if (metadata?.LargeItems) {
+    if (metadata?.LargeItems || owned.shared) {
       for (const [key, value] of Object.entries(metadata.Items ?? {})) {
         const path = `${backupId}/${key.split('/')[0]}/${(value as { file: string }).file}`
         if (validPolicyPath(path, backupId) && visibleRestore(workloadsForFolder(path.split("/")[1]!))) listedPaths.push(path)

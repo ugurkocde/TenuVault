@@ -24,6 +24,7 @@ export interface DocumentItem {
   assignmentKeys?: string[]
 }
 export interface DocumentSection {
+  projected?: true
   folder: string
   label: string
   /** The live query or inventory intentionally covers only selected fields. */

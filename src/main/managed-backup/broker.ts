@@ -1,3 +1,4 @@
+import { brokerListing } from "../storage/blob-emulator"
 import { historyOperations, rightsKey, transferCache } from "./history-operations"
 import { stoppedEarly } from "../../shared/intune/backup-status"
 import { comparableSnapshot } from "../../shared/intune/compare"
@@ -26,6 +27,11 @@ function decode<T>(work: () => T): T {
   try { return work() } catch { return invalid() }
 }
 const json = (bytes: Buffer) => decode(() => JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes)))
+function damagedResponse(response: Response) {
+  const code = response.headers.get("x-ms-error-code") ?? ""
+  return response.status === 409 && ["BackupUnavailable", "InventoryIncomplete", "BlobQuarantined"].includes(code) ||
+    response.status === 412 && code === "BlobQuarantined"
+}
 const damaged = (error: unknown) => error instanceof ServiceError && error.code === "unverified"
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value))
 
@@ -191,7 +197,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
   const local = account === localStorageAccountName(tenant)
   // Local storage markers can be the next (possibly hidden) filename.
   type Row = { name: string; prefix: boolean; modified?: string }
-  const markers = new Map<string, { actor: string; key: string; marker: string; remaining: Row[] }>()
+  const markers = new Map<string, { actor: string; key: string; marker: string; remaining: Row[]; lastUnresolved?: string }>()
   const transfers = transferCache(shutdown)
   const verified = new Map<string, string[]>()
   // Scoped to this tenant/account. Revalidate bytes on every new read, including local
@@ -259,7 +265,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
     }
     const read = async (name: string) => {
       const response = await get("/" + blobPath(name))
-      if (response.status === 409 || response.status === 412 && response.headers.get("x-ms-error-code") === "BlobQuarantined") return invalid()
+      if (damagedResponse(response)) return invalid()
       return response.status === 404 ? null : bounded(response)
     }
     const markerFor = async (folder: string) => {
@@ -347,21 +353,23 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       if (operation === "list") {
         const { prefix = "", delimiter, marker } = query
         if (typeof prefix !== "string" || (prefix && !safe(prefix.replace(/\/$/, ""))) || (delimiter !== undefined && delimiter !== "/")) deny()
-        const key = JSON.stringify([actor, container, prefix, delimiter])
+        const key = JSON.stringify([actor, container, prefix, delimiter, rightsKey(rights)])
         const cursor = marker ? markers.get(marker) : undefined
-        if (marker && cursor?.key !== key) deny()
+        if (marker && (!cursor || cursor.actor !== actor)) return { retry: "expired" }
+        if (cursor && cursor.key !== key) deny()
         const params = new URLSearchParams({ restype: "container", comp: "list", prefix, maxresults: "32" })
         if (delimiter) params.set("delimiter", delimiter)
         if (cursor) params.set("marker", cursor.marker)
         let next = cursor?.marker ?? ""
         const rows = cursor?.remaining.slice() ?? []
-        let unreadable = 0, inventoryGaps = 0
+        let lastUnresolved = cursor?.lastUnresolved
+        let unreadable = 0, inventoryGaps = 0, unresolved = 0
         if (!rows.length) {
-          const response = await get("?" + params)
+          const response = await brokerListing.run(local, () => get("?" + params))
           if (response.status === 404 && !marker) return { missing: true }
-          if (response.status === 409 && container !== audit && prefix.includes("/")) return { unverified: true }
+          if (damagedResponse(response) && container !== audit && prefix.includes("/")) return { unverified: true }
           if (local && !marker && (container === audit || !prefix.includes("/"))) {
-            const properties = await get("?restype=container")
+            const properties = response.headers.has("x-tenuvault-unreadable-files") ? response : await get("?restype=container")
             if (!properties.ok) throw new ServiceError("unavailable")
             const count = Number(properties.headers.get("x-tenuvault-unreadable-files"))
             if (!Number.isSafeInteger(count) || count < 0) throw new ServiceError("unavailable")
@@ -384,21 +392,31 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         while (rows.length) {
           const records = new Map<string, Record<string, any>>()
           const folders = new Map<string, Promise<"owned" | "incomplete" | "damaged" | "omit">>()
+          const anonymous = (folder: string) => {
+            if (!prefix.includes("/") && folder !== lastUnresolved) {
+              unresolved++
+              lastUnresolved = folder
+            }
+          }
           const inspect = async (folder: string) => {
             try {
               const record = await manifest(folder)
               if (record) { records.set(folder, record); return "owned" }
               // A foreign manifest always wins, even over a matching marker.
               if (record === undefined) return "omit"
-              return ours((await markerFor(folder))?.TenantId) ? "incomplete" : "omit"
+              const owner = await markerFor(folder)
+              if (!owner) anonymous(folder)
+              return ours(owner?.TenantId) ? "incomplete" : "omit"
             } catch (error) {
               if (!damaged(error)) throw error
-              // Expose only the backup date when its contents cannot be authenticated.
+              // A date is identifying too. Without positive ownership, only
+              // count the gap and never return a folder or filename.
               try {
                 const owner = await markerFor(folder)
-                if (owner && !ours(owner.TenantId)) return "omit"
+                if (owner) return ours(owner.TenantId) ? "damaged" : "omit"
               } catch (markerError) { if (!damaged(markerError)) throw markerError }
-              return "damaged"
+              anonymous(folder)
+              return "omit"
             }
           }
           const group = await Promise.all(rows.splice(0, 4).map(async row => {
@@ -440,13 +458,13 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
           for (const row of group) if (row && !entries.some(entry => entry.name === row.name)) entries.push(row)
           if (performance.now() - started >= 1000) break
         }
-        const result = { entries, ...(unreadable ? { unreadable } : {}), ...(inventoryGaps ? { inventoryGaps } : {}) }
+        const result = { entries, ...(unresolved ? { unresolved } : {}), ...(unreadable ? { unreadable } : {}), ...(inventoryGaps ? { inventoryGaps } : {}) }
         if (!next && !rows.length) return result
         const own = [...markers].filter(([, value]) => value.actor === actor)
         if (own.length >= 32) markers.delete(own[0]![0])
         if (markers.size >= 256) markers.delete(markers.keys().next().value!)
         const id = randomUUID()
-        markers.set(id, { actor, key, marker: next, remaining: rows })
+        markers.set(id, { actor, key, marker: next, remaining: rows, lastUnresolved })
         return { ...result, marker: id }
       }
       if (operation !== "get" || !safe(query.name)) return deny()

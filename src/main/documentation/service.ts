@@ -25,6 +25,7 @@ import { documentRequest, evidenceBatch, evidenceRequest, tenantSchema } from ".
 type Request = DocumentRequest | EvidenceRequest
 type Format = DocumentFormat | "zip"
 interface Context {
+  scheduledView?: (tenant: string, folders?: string[]) => Promise<string | undefined>
   access?: (tenant: string, evidence: boolean, folders?: string[]) => Promise<void>
   deps: FeatureDeps
   appStore: KeyValueStore
@@ -78,10 +79,13 @@ export class DocumentationService {
     this.live = new LiveDocumentation(io)
     this.scheduler = new DocumentationScheduler({
       deps: io.deps, store: io.appStore, choose: io.folder, backupFolder: io.backupFolder,
-      authorize: async id => {
+      authorize: async (id, folders) => {
+        const view = io.scheduledView ? await io.scheduledView(id, folders) : await io.access?.(id, false, folders)
         if (!io.encrypted) throw new DocumentationError("Encrypted application storage is required for scheduled documentation.")
         const { tenant } = await this.bind(id, "schedule")
-        return JSON.stringify([tenant.storageAccountName, tenant.clientId])
+        // Preserve the existing direct binding. A change of projection also
+        // pauses publication, even if the profile can still read the folder.
+        return JSON.stringify([tenant.storageAccountName, tenant.clientId, ...(view ? [view] : [])])
       },
       read: async (id, backup, folders) => {
         await io.access?.(id, false, folders)

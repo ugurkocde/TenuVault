@@ -149,6 +149,7 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
         const item = decode(bytes, ref.sha256)
         if (!isGraphId(item?.id)) throw new Error()
         if (verifiedProjection(bytes)) {
+          section.projected = true
           if (ref.expected && item.id !== ref.expected.id) throw new Error()
         } else verifySnapshot(item, ref.expected)
         const id = item.id.toLowerCase()

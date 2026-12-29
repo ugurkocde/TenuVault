@@ -965,6 +965,40 @@ export class LocalBlobStore {
     }
   }
 
+  /** A service listing keeps one sorted name index per container, never file
+   * contents. New listings check every stamp as usual. Continuations also
+   * invalidate on a write, index rebuild or external directory change. */
+  private historyNames = new WeakMap<Map<string, Entry>, { names: string[]; generation: number }>()
+  async historyPage(account: string, container: string, prefix: string, delimiter: string, marker: string) {
+    const dir = this.dir(account, container)
+    const cached = marker ? await this.entries(account, container) : undefined
+    const previous = cached && this.historyNames.get(cached)
+    const current = previous && !this.dirty.has(dir) && previous.generation === (this.generations.get(dir) ?? 0) ? previous : undefined
+    const entries = current && cached ? cached : await this.checkedEntries(account, container)
+    const folder = backupFolderOf(prefix)
+    if (folder) await this.assertAvailable(entries, folder)
+    const names = current?.names ?? [...entries.keys()].sort()
+    if (!current) this.historyNames.set(entries, { names, generation: this.generations.get(dir) ?? 0 })
+    const rows: { name: string; prefix: boolean; modified?: string }[] = []
+    let low = 0, high = names.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (names[mid]! < (marker || prefix)) low = mid + 1
+      else high = mid
+    }
+    let next = ""
+    for (let i = low; i < names.length; i++) {
+      const name = names[i]!
+      if (!name.startsWith(prefix)) break
+      const cut = delimiter ? name.indexOf(delimiter, prefix.length) : -1
+      const key = cut < 0 ? name : name.slice(0, cut + delimiter.length)
+      if (rows.at(-1)?.name === key) continue
+      if (rows.length === 32) { next = key; break }
+      rows.push({ name: key, prefix: cut >= 0, modified: cut < 0 ? entries.get(name)?.lastModified.toUTCString() : undefined })
+    }
+    return { rows, next, unreadable: this.damageOf.get(entries)?.files.length ?? 0 }
+  }
+
   async list(account: string, container: string, prefix = ""): Promise<StoredBlob[]> {
     const entries = await this.checkedEntries(account, container)
     const folder = backupFolderOf(prefix)

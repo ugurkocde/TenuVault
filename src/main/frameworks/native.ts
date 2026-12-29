@@ -1,3 +1,4 @@
+import { executionMetadata } from "../api/execution-metadata"
 import { randomUUID } from 'node:crypto'
 import type { KeyValueStore } from '../storage/secure-store'
 import { frameworkFeature, frameworks, type Framework } from '../../shared/frameworks/catalog'
@@ -147,6 +148,7 @@ async function runAssessment(job: NativeJob, framework: Framework, body: RecordJ
       assessment: { ...manifest.assessment, frameworks: [selected], capabilities: manifest.assessment.capabilities.filter(c => ids.has(c.capability.id)) },
     }
     if (paid) await regulatoryPlan(job.tenantId)
+    await executionMetadata.getStore()?.recheckAccess?.()
     signal.throwIfAborted()
     const history = [run, ...loadNativeHistory(job.tenantId, job.frameworkId)].slice(0, 20)
     // Keep the new result: when the history outgrows the store limit, the oldest runs go first.

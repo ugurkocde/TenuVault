@@ -500,7 +500,7 @@ it("keeps other callers' list cursors when one reader fills its allowance", asyn
   const first = await list(actor), own = await list(viewer)
   if (!("marker" in first) || !("marker" in own)) throw new Error("Missing cursor")
   for (let i = 0; i < 260; i++) await list(viewer)
-  await expect(list(viewer, own.marker)).rejects.toThrow()
+  await expect(list(viewer, own.marker)).resolves.toEqual({ retry: "expired" })
   await expect(list(actor, first.marker)).resolves.toHaveProperty("marker")
 })
 

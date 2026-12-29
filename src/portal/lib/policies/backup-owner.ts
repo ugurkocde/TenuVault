@@ -1,3 +1,4 @@
+import { fromService, readManifest } from "../../../shared/history-response"
 import type { Item } from "../../../shared/intune/registry"
 import { localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../../../shared/constants"
 import { readJsonCapped } from "../../../shared/capped-body"
@@ -18,7 +19,7 @@ export const UNTAGGED_BACKUP = "This backup does not record its tenant. Restore 
  * all can be viewed, compared, downloaded and restored as an unassigned copy.
  */
 export type BackupOwnerRead =
-  | { ok: true; metadata: Record<string, any> | null; owned: boolean }
+  | { ok: true; shared?: true; metadata: Record<string, any> | null; owned: boolean }
   | { ok: false; status: number; error: string }
 
 /** A read the route answers with this status and message instead of the resolver's outcome. */
@@ -47,6 +48,7 @@ function refusal(error: unknown, fallback: string): { ok: false; status: number;
  * tenant's own store on this device holds only its backups.
  */
 export async function readOwnedBackup(read: (name: string) => Promise<Response>, backupId: string, tenantId: string, storageAccountName?: string): Promise<BackupOwnerRead> {
+  let shared = false
   const ownStore = storageAccountName?.toLowerCase() === localStorageAccountName(tenantId)
   const readFile = async (file: string): Promise<OwnershipFile> => {
     let response: Response
@@ -63,6 +65,10 @@ export async function readOwnedBackup(read: (name: string) => Promise<Response>,
     const body = await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
     if (body.kind === "oversized") return { kind: "unreadable", error: new RefusedRead(413, OVERSIZED_OWNERSHIP_FILE) }
     if (body.kind === "invalid") return { kind: "unreadable", error: manifest ? new RefusedRead(500, "The backup metadata could not be read.") : new Error(DAMAGED_OWNER_MARKER) }
+    if (manifest) {
+      shared = fromService(response)
+      readManifest(response, body.value)
+    }
     return { kind: "found", value: body.value }
   }
   const { manifest, owner } = await resolveBackupOwnership(readFile, tenantId)
@@ -70,7 +76,7 @@ export async function readOwnedBackup(read: (name: string) => Promise<Response>,
   if (owner.kind === "unreadable") return refusal(owner.error, "The backup's ownership record could not be read.")
   if (owner.kind === "other") return { ok: false, status: 403, error: OTHER_TENANT_BACKUP }
   const metadata = manifest.kind === "found" ? manifest.metadata : null
-  return { ok: true, metadata, owned: owner.kind === "owned" || ownStore }
+  return { ok: true, metadata, ...(shared ? { shared: true as const } : {}), owned: owner.kind === "owned" || ownStore }
 }
 
 /** Directory review derives ownership and provenance from the selected backup's files. */

@@ -1,9 +1,10 @@
+import { serviceResponse } from "../../shared/history-response"
 import { createHash } from "node:crypto"
 import { decodeXml } from "~/lib/storage/list"
 import { manifestView, readable } from "./broker"
 import { can, WORKLOADS, ACCESS_ERRORS, HistoryTransportError, HistoryVerificationError, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, MAX_BACKUP_ARCHIVE_BYTES, localStorageAccountName } from "../../shared/constants"
-import { logicalBackupName, LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
+import { backupContainer, logicalBackupName, LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
 import { currentRouteAccount, currentRouteTenant } from "../storage/blob-emulator"
 import { executionMetadata } from "../api/execution-metadata"
 import type { AccessGate } from "./gate"
@@ -64,7 +65,10 @@ export class HistoryReader {
         }, () => undefined)
         const page = await abortable(pending, signal)
         if ("retry" in page) {
-          if (page.retry === "expired") query = initial
+          if (page.retry === "expired") {
+            if (initial.operation === "list" && initial.marker && !query.continuation) return page
+            query = initial
+          }
           await abortable(new Promise(resolve => setTimeout(resolve, 350)), signal)
           continue
         }
@@ -158,16 +162,24 @@ export class HistoryReader {
     const delimiter = query.get("delimiter")
     if (delimiter && delimiter !== "/") throw invalid()
     const page = await abortable(this.exchange({ operation: "list", container, marker, prefix: query.get("prefix") ?? "", delimiter: delimiter ? "/" : undefined }, signal), signal)
+    if ("retry" in page) {
+      const folders = executionMetadata.getStore()?.sharedFolders
+      if (folders) for (const id of folders) if (backupContainer(id) === container) folders.delete(id)
+      return serviceResponse(new Response(null, { status: 410 }))
+    }
     if ("missing" in page) return missing()
     if ("unverified" in page) return unavailable()
     if (!("entries" in page)) throw invalid()
+    const folders = executionMetadata.getStore()?.sharedFolders
+    if (folders) for (const row of page.entries) folders.add(logicalBackupName(row.name).split("/")[0]!)
     const entries = page.entries.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
       `<Blob><Name>${xml(row.name)}</Name><Properties><Last-Modified>${xml(row.modified ?? "")}</Last-Modified><Content-Length>${row.size ?? 0}</Content-Length></Properties></Blob>`).join("")
     const next = page.marker ? "service:" + page.marker : ""
     const gap = page.unreadable ? `<SharedUnreadable>${page.unreadable}</SharedUnreadable>` : ""
     const inventory = page.inventoryGaps ? `<SharedInventoryGaps>${page.inventoryGaps}</SharedInventoryGaps>` : ""
-    return new Response(`<EnumerationResults>${gap}${inventory}<Blobs>${entries}</Blobs><NextMarker>${xml(next)}</NextMarker></EnumerationResults>`,
-      { headers: { "content-type": "application/xml", "x-tenuvault-shared": "true" } })
+    const unresolved = page.unresolved ? `<SharedUnresolved>${page.unresolved}</SharedUnresolved>` : ""
+    return serviceResponse(new Response(`<EnumerationResults>${unresolved}${gap}${inventory}<Blobs>${entries}</Blobs><NextMarker>${xml(next)}</NextMarker></EnumerationResults>`,
+      { headers: { "content-type": "application/xml", "x-tenuvault-shared": "true" } }))
   }
 }
 
@@ -215,6 +227,12 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
               { headers: { "content-type": "application/xml" } })
           }
         }
+        // The personal half keeps its ordinary flat summary. Only the service
+        // half uses scoped folder discovery, including for Dashboard and MCP.
+        if (executionMetadata.getStore()?.sharedFolders && container !== "audit-logs") {
+          if (query.get("prefix")?.includes("/")) return new Response("<EnumerationResults><Blobs/><NextMarker /></EnumerationResults>")
+          query.set("delimiter", "/")
+        }
         const result = await reader.list(container, query, marker.slice("service:".length) || undefined, request.signal)
         return own && result.status === 404 ? new Response("<EnumerationResults><Blobs/><NextMarker /></EnumerationResults>") : result
       }
@@ -240,7 +258,7 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
         }
       }
       const result = await reader.read(container, parts.map(decodeURIComponent).join("/"), !!executionMetadata.getStore()?.requiresOriginal, request.signal)
-      return request.method === "HEAD" ? new Response(null, result) : result
+      return serviceResponse(request.method === "HEAD" ? new Response(null, result) : result)
     },
   }
 }

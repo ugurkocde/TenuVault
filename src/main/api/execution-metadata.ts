@@ -8,8 +8,12 @@ export interface ExecutionMetadata {
   governed?: boolean
   restoreWorkloads?: readonly import("../../shared/managed-access").Workload[]
   historyView?: string
+  historyViews?: Map<string, string>
+  recheckAccess?: (fresh?: boolean) => Promise<void>
   requiresOriginal?: boolean
-  sharedRead?: boolean
+  brokerCredential?: boolean
+  /** Only the broker populates these, after a successful listing. */
+  sharedFolders?: Set<string>
   storageCredential?: { origin: string; tenant: string; get: () => Promise<Response> }
   authorizeParticipants?: (ids: string[]) => Promise<void>
   trigger?: "mcp"
@@ -52,10 +56,11 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
-/** The fetch bridge binds this credential only for a service-backed Azure read. */
-export function sharedAzureHistory(account: string) {
+
+/** Portfolio queries must use each participant's view, including direct tenants. */
+export function historyViewFor(tenant: string) {
   const context = executionMetadata.getStore()
-  return context?.sharedRead && context.storageCredential?.origin === "https://" + account + ".blob.core.windows.net"
+  return context?.historyViews ? context.historyViews.get(tenant.toLowerCase()) : context?.historyView
 }
 
 /** Runs work that changes `tenantId` with the admin's sign-in, also where app sign-in is on. */

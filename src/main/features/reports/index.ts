@@ -58,6 +58,7 @@ export interface ReportSettingsRecord {
   includeValues: boolean
   includeActors: boolean
   attachment: AttachmentFormat
+  lastAutomaticView?: string
   lastAutomatic: { at: string; backup: string | null; outcome: "sent" | "skipped" | "failed"; message: string; reportId: string | null } | null
 }
 
@@ -155,7 +156,7 @@ function publicSettings(settings: ReportSettingsRecord) {
     includeValues: settings.includeValues,
     includeActors: settings.includeActors,
     attachment: settings.attachment,
-    lastAutomatic: settings.lastAutomatic,
+    lastAutomatic: settings.lastAutomaticView === executionMetadata.getStore()?.historyView ? settings.lastAutomatic : null,
   }
 }
 
@@ -263,7 +264,8 @@ export async function generateReport(
   /** Both backups, neither (the two newest complete ones), or only the comparison (it and the complete backup before it). */
   input: { baseline: string | null; comparison: string | null; trigger: ChangeReport["trigger"]; actor: string | null },
 ): Promise<Stored<ReportRecord>> {
-  return storeReport(deps, tenantId, await composeReport(deps, tenantId, input), input)
+  const report = await composeReport(deps, tenantId, input)
+  return storeReport(deps, tenantId, report, input)
 }
 
 /** Builds the report without storing it, so a caller can drop one it does not want to keep. */
@@ -276,9 +278,11 @@ async function composeReport(
   const profile = deps.tenant(tenant)
   if (!profile) throw new FeatureError("This tenant is not connected.", 404)
   const body = await compareBackups(deps, tenant, input.baseline, input.comparison, true)
+  await executionMetadata.getStore()?.recheckAccess?.()
   const settings = currentSettings(deps, tenant)
   const audit = await readAudit(deps, tenant, body)
   const inventory = await compareReportInventories(deps, tenant, body)
+  await executionMetadata.getStore()?.recheckAccess?.()
   // Stored, and printed later in whatever language the interface has then.
   return inEnglish(() => buildChangeReport(body, audit, {
     tenantId: tenant,
@@ -361,6 +365,11 @@ export async function alertOnBackupComparison(deps: FeatureDeps, tenantId: strin
   const tenant = tenantId.toLowerCase()
   const rules = backupMassChangeRules(deps, tenant)
   if (!rules.length || !allows(await deps.plan(tenant), "notifications")) return
+  const compare = () => compareForAlerts(deps, tenant, backup, rules)
+  return deps.background ? deps.background(tenant, "history.read", compare) : compare()
+}
+
+async function compareForAlerts(deps: FeatureDeps, tenant: string, backup: string, rules: ReturnType<typeof backupMassChangeRules>) {
   let drift: DriftResult
   try {
     drift = await compareBackups(deps, tenant, null, backup, false)
@@ -387,6 +396,7 @@ export async function alertOnBackupComparison(deps: FeatureDeps, tenantId: strin
     group.count++
     if (group.items.length < 5) group.items.push({ title: item.name, detail: kind, actor: item.activity.find((entry) => entry.who)?.who ?? undefined })
   }
+  await executionMetadata.getStore()?.recheckAccess?.()
   await emitBackupMassChange(deps, tenant, comparison, backup, drift.comparison.timestamp)
 }
 
@@ -621,6 +631,7 @@ export async function sendReport(
         toRecipients: resolved.addresses.map((address) => ({ emailAddress: { address } })),
         ...(attachment ? { attachments: [{ "@odata.type": "#microsoft.graph.fileAttachment", name: attachment.name, contentType: attachment.type, contentBytes: attachment.bytes.toString("base64") }] } : {}),
       }
+      await executionMetadata.getStore()?.recheckAccess?.()
       const response = await graph("POST", "me/sendMail", { message, saveToSentItems: true } as unknown as Parameters<typeof graph>[2])
       result = response.status >= 200 && response.status < 300
         ? { at, ok: true, recipients: resolved.addresses.length, attachment: attachment?.format ?? null, error: null, automatic: options.automatic }
@@ -656,10 +667,17 @@ export async function afterScheduledBackup(deps: FeatureDeps, tenantId: string, 
   const settings = settingsOf(deps, tenant)
   if (!settings?.afterScheduledBackup || !backupFolder) return
   if (settings.lastAutomatic?.backup === backupFolder) return
+  const run = () => scheduledReport(deps, tenant, backupFolder, settings)
+  if (deps.background) return deps.background(tenant, "history.read", run).catch(() => undefined)
+  return run()
+}
+
+async function scheduledReport(deps: FeatureDeps, tenant: string, backupFolder: string, settings: ReportSettingsRecord) {
   // Recording the outcome is best effort too: a failed write is logged, never thrown into the backup run.
   const remember = (outcome: "sent" | "skipped" | "failed", message: string, reportId: string | null) => {
     try {
-      saveSettings(deps, tenant, { lastAutomatic: { at: deps.now().toISOString(), backup: backupFolder, outcome, message: message.slice(0, 300), reportId } }, { actor: null, reason: `Report after scheduled backup ${outcome}` })
+      saveSettings(deps, tenant, { lastAutomaticView: executionMetadata.getStore()?.historyView,
+        lastAutomatic: { at: deps.now().toISOString(), backup: backupFolder, outcome, message: message.slice(0, 300), reportId } }, { actor: null, reason: `Report after scheduled backup ${outcome}` })
     } catch (error) {
       console.warn(`[reports] The outcome of the report after ${backupFolder} could not be recorded (${outcome}):`, error instanceof Error ? error.message : String(error))
     }

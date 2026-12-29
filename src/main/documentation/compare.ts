@@ -39,8 +39,8 @@ function values(item: DocumentItem) {
   }]))
 }
 
-function assignmentDelta(before: DocumentItem, after: DocumentItem) {
-  if ([before, after].some(item => item.assignments.some(value => value.includes(SERVICE_REDACTED)) || item.assignmentKeys?.some(value => value.includes(SERVICE_REDACTED)))) return []
+function assignmentDelta(before: DocumentItem, after: DocumentItem, projected: boolean) {
+  if (projected && [before, after].some(item => item.assignments.some(value => value.includes(SERVICE_REDACTED)) || item.assignmentKeys?.some(value => value.includes(SERVICE_REDACTED)))) return []
   const targets = new Map<string, { count: number; display: string }>()
   function count(item: DocumentItem, direction: number) {
     item.assignments.forEach((display, index) => {
@@ -101,7 +101,7 @@ function overlap(a: SettingNode, b: SettingNode) {
   return score
 }
 
-function compareSettings(before: SettingNode[], after: SettingNode[], fields: DocumentItem["fields"]) {
+function compareSettings(before: SettingNode[], after: SettingNode[], fields: DocumentItem["fields"], projected: boolean) {
   const remaining = [...after]
   // Cancel equal instances before pairing edits, so inserts cannot displace a match.
   const changed = before.filter(a => {
@@ -111,12 +111,12 @@ function compareSettings(before: SettingNode[], after: SettingNode[], fields: Do
     return false
   })
   function difference(a?: SettingNode, b?: SettingNode) {
-    if (a && hidden(a.value) || b && hidden(b.value)) return
+    if (projected && (a && hidden(a.value) || b && hidden(b.value))) return
     if (a?.value !== b?.value) {
       fields.push({ label: "Setting · " + (a ?? b)!.label + " · Before", value: a?.value ?? "Not present" })
       fields.push({ label: "Setting · " + (b ?? a)!.label + " · After", value: b?.value ?? "Not present" })
     }
-    if (a?.children.length || b?.children.length) compareSettings(a?.children ?? [], b?.children ?? [], fields)
+    if (a?.children.length || b?.children.length) compareSettings(a?.children ?? [], b?.children ?? [], fields, projected)
   }
   // Repeated groups have no immutable instance ID. Pair the strongest
   // content matches first so a removed group cannot steal an edited one.
@@ -148,7 +148,7 @@ function compareSettings(before: SettingNode[], after: SettingNode[], fields: Do
   for (const b of remaining) difference(undefined, b)
 }
 
-function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | undefined {
+function compareItem(before: DocumentItem, after: DocumentItem, projected: boolean): DocumentItem | undefined {
   const old = values(before)
   const current = values(after)
   const fields = []
@@ -156,7 +156,7 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
     const a = old.get(key), b = current.get(key)
     // Missing, null, blank and [] are equivalent for optional inventory properties.
     // Keep the captured representation when the other side has a real value.
-    if (a?.display.some(hidden) || b?.display.some(hidden)) continue
+    if (projected && (a?.display.some(hidden) || b?.display.some(hidden))) continue
     if ((a?.empty ?? true) && (b?.empty ?? true)) continue
     if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
     const label = a?.count || b?.count ? key + " (count)" : key
@@ -164,8 +164,8 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
     for (const value of b?.display ?? ["Not captured"]) fields.push({ label: label + " · After", value })
   }
   const signatures = new Map<string, number>()
-  compareSettings(settingTree(before, signatures), settingTree(after, signatures), fields)
-  const assignments = assignmentDelta(before, after)
+  compareSettings(settingTree(before, signatures), settingTree(after, signatures), fields, projected)
+  const assignments = assignmentDelta(before, after, projected)
   if (fields.length || assignments.length) return { id: after.id, name: "Changed · " + after.name, fields, assignments }
 }
 
@@ -178,7 +178,7 @@ function compareSection(folder: string, a?: DocumentSection, b?: DocumentSection
   const items: DocumentItem[] = []
   for (const [id, item] of current) {
     const prior = old.get(id)
-    const change = prior ? compareItem(prior, item) : { ...item, name: "Added · " + item.name }
+    const change = prior ? compareItem(prior, item, !!(a.projected || b.projected)) : { ...item, name: "Added · " + item.name }
     if (change) items.push(change)
   }
   for (const [id, item] of old) if (!current.has(id)) items.push({ ...item, name: "Removed · " + item.name })

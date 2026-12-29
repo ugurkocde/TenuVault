@@ -9,7 +9,7 @@ import { launchWorker } from "./managed-backup/launch"
 import { folderTarget, s3ErrorMessage } from "./managed-backup/targets"
 import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
 import { parseRecoveryIndex, readRecoveryIndex } from "./managed-backup/recovery-index"
-import { AccessGate, apiRule, intuneRoute, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
+import { AccessGate, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
 import { rules } from "./managed-backup/rules"
 import { sharedHistory } from "./managed-backup/history"
 import { ACCESS_ERRORS, can, WORKLOADS, type Assignment, type ManagedChannel } from "../shared/managed-access"
@@ -1098,6 +1098,7 @@ async function bootstrap(): Promise<void> {
     return clientId
   }
   const featureDeps: FeatureDeps = {
+    background: (id, rule, run) => gate.background(id, rule, run),
     holdAdministrator: tenantId => appSignIn!.hold([tenantId]),
     records,
     plan: (tenantId) => license.requireEntitlement(tenantId),
@@ -1304,14 +1305,7 @@ async function bootstrap(): Promise<void> {
     bindAccess: (request, body, metadata) => {
       const path = new URL(request.url).pathname.replace(/\/$/, "")
       const input = parseObject(body) ?? {}
-      const rule = apiRule(path, input)
-      metadata.intuneOnly = intuneRoute(path, input)
-      metadata.sharedRead = rule === "history.read" || rule === "history.list" || rule === "audit.read" ||
-        rule === "restore" || rule === "raw.export"
-      metadata.authorizeParticipants = async ids => {
-        for (const id of ids) await gate.check(id, rule, metadata.intuneOnly ? ["intune"] : undefined)
-      }
-      metadata.requiresOriginal = rule === "restore" || rule === "raw.export"
+      gate.bindAccess(path, input, metadata)
       if (metadata.trigger === "mcp") metadata.mcpGraphGrant = token => capabilities.graphGrant(token)
     },
     saveDownload: response => saveArchiveResponse(response, name => dialog.showSaveDialog(mainWindow!, { title: saveLabDownload ? "Export backup to a new file" : "Export backup", defaultPath: name, filters: [{ name: "Large backup archive", extensions: ["tar"] }] }), saveLabDownload),
@@ -1554,6 +1548,7 @@ async function bootstrap(): Promise<void> {
   if (encrypted) void recoverStaging(appStore).catch(() => console.warn("[reports] Interrupted export cleanup failed."))
   const documentation = new DocumentationService({
     deps: featureDeps, appStore, encrypted, fetch: bridgedFetch, backupFolder: localFolder,
+    scheduledView: (id, folders) => gate.scheduledDocumentView(id, folders),
     access: (id, evidence, folders) => gate.check(id, evidence ? "audit.read" : "history.read", requestWorkloads({ folders }), true),
     token: async profile => await history.matches(profile.tenantId, profile.storageAccountName) ? "tenuvault-shared-storage" :
       (await tokenFor(profile.tenantId, profile.clientId, RESOURCE_SCOPES.storage)).accessToken,

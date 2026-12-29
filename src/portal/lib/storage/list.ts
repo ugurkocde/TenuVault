@@ -1,3 +1,4 @@
+import { fromService } from "../../../shared/history-response"
 import { backupBlobName, backupContainer, logicalBackupName, LARGE_STORAGE_UNAVAILABLE } from "../../../shared/backup-storage"
 export function decodeXml(value: string): string {
   return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
@@ -23,18 +24,26 @@ export async function listBlobPages(url: string, token: string, signal?: AbortSi
   }
   const pages: string[] = []
   const seen = new Set<string>()
+  let restarts = 0
   let marker = ''
   do {
     target.searchParams.set('marker', marker)
     signal?.throwIfAborted()
     const response = await fetcher(target, { headers: { 'x-ms-version': '2021-12-02', Authorization: `Bearer ${token}` }, signal })
+    if (marker && response.status === 410 && fromService(response) && restarts++ < 2) {
+      pages.length = 0
+      seen.clear()
+      marker = ''
+      continue
+    }
     if (!response.ok) throw new BlobListError(response.status, await response.text().catch(() => ''), pages.length)
     const xml = await response.text()
-    pages.push(xml)
+    // Counts for anonymous or damaged backups can only come from the broker.
+    pages.push(fromService(response) ? xml : xml.replace(/<Shared(Unresolved|Unreadable|InventoryGaps)>\d+<\/Shared\1>/g, ""))
     marker = decodeXml(/<NextMarker>([^<]*)<\/NextMarker>/.exec(xml)?.[1] ?? '')
     if (marker && seen.has(marker)) throw new Error('Storage returned a repeated continuation marker')
     seen.add(marker)
-  } while (marker)
+  } while (marker || !pages.length)
   return largePayload ? logicalBackupListing(pages.join('\n')) : pages.join('\n')
 }
 

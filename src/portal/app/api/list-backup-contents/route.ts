@@ -1,5 +1,5 @@
 import { stoppedEarly } from "../../../../shared/intune/backup-status"
-import { executionMetadata, sharedAzureHistory } from "../../../../main/api/execution-metadata"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { McpBackupReader } from "../../../../main/mcp/backup-reader"
 import { McpRequestError } from "../../../../main/mcp/route-adapter"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
     }
 
     let metadata = owner.metadata ?? undefined
-    if (sharedAzureHistory(storageAccountName)) {
+    if (owner.shared) {
       // The service already scoped and validated the manifest. Preview checks
       // each selected payload, including files missing from storage.
       if (!stoppedEarly(metadata?.Status) && !["running", "incomplete"].includes(String(metadata?.Status).toLowerCase())) {

@@ -1,3 +1,4 @@
+import { serviceResponse } from "../src/shared/history-response"
 import { randomUUID } from "node:crypto"
 import { afterEach, expect, it, vi } from "vitest"
 import { compareLargePage } from "../src/main/backup/large-page"
@@ -35,7 +36,7 @@ it.each([
   expect(page.changes.length, "large page").toBe(Number(changed))
   const document = (backupId: string, value?: string): TenantDocument => ({
     backupId, tenantId, tenantName: "Example", capturedAt: backupId.slice(7, 17), generatedAt: "", version: "", warnings: [],
-    sections: [{ folder, label: folder, status: "complete", warnings: [], items: [{ id, name: "Example", assignments: [],
+    sections: [{ folder, projected: true, label: folder, status: "complete", warnings: [], items: [{ id, name: "Example", assignments: [],
       fields: value === undefined ? [] : [{ label: "Platforms", value }, { label: "Catalog", value, setting: { definitionId: "catalog" } }] }] }],
   })
   const report = compareDocuments(document(older, left), document(newer, right))
@@ -58,7 +59,7 @@ it.each([
     }
     const backup = url.pathname.includes(older) ? older : newer
     if (init?.method === "POST") throw new Error("Unexpected write")
-    return Response.json(url.pathname.endsWith("metadata.json") ? metadata(backup) : await read(backup)(url.pathname))
+    return serviceResponse(Response.json(url.pathname.endsWith("metadata.json") ? metadata(backup) : await read(backup)(url.pathname)))
   })
   const live = await executionMetadata.run({ mcpGraphGrant: () => ({ kind: "delegated", permissions: new Set(["DeviceManagementConfiguration.Read.All"]) }) },
     () => compareWithLive(context, reader(older), [{ folder, itemId: id, path: older + "/" + folder + "/" + file, displayName: "Example", fingerprint: "a" }]))

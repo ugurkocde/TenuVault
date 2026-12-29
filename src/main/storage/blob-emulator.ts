@@ -116,11 +116,23 @@ function blobXml(blob: StoredBlob, includeMetadata = false): string {
   )
 }
 
+// Internal service calls only. A request header cannot select the reduced
+// listing or bypass the ordinary inventory checks used for retention.
+export const brokerListing = new AsyncLocalStorage<boolean>()
+
 async function listBlobs(store: LocalBlobStore, account: string, container: string, query: URLSearchParams) {
   const prefix = query.get("prefix") ?? ""
   const delimiter = query.get("delimiter") ?? ""
   const marker = query.get("marker") ?? ""
   const maxResults = Math.min(Number(query.get("maxresults")) || 5000, 5000)
+
+  if (brokerListing.getStore()) {
+    const page = await store.historyPage(account, container, prefix, delimiter, marker)
+    const rows = page.rows.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
+      `<Blob><Name>${xml(row.name)}</Name><Properties><Last-Modified>${row.modified}</Last-Modified></Properties></Blob>`)
+    return new Response(`<EnumerationResults><Blobs>${rows.join("")}</Blobs><NextMarker>${xml(page.next)}</NextMarker></EnumerationResults>`,
+      { headers: { "x-tenuvault-unreadable-files": String(page.unreadable) } })
+  }
 
   // Blobs and virtual folders in one lexicographic stream, like Azure.
   const items: Array<{ key: string; xml: string }> = []

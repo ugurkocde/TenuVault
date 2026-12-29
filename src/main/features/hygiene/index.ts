@@ -1,4 +1,4 @@
-import { executionMetadata } from "../../api/execution-metadata"
+import { executionMetadata, historyViewFor } from "../../api/execution-metadata"
 import type { RouteModule } from "../../api/host"
 import type { ListedRecord, SignalProvider, WorkSignal } from "../contracts"
 import type { FeatureDeps } from "../deps"
@@ -62,7 +62,7 @@ export interface FindingRecord extends ListedRecord {
 type HygieneRecord = ScanRecord | FindingRecord
 
 function all(deps: FeatureDeps, tenantId: string): Stored<HygieneRecord>[] {
-  return deps.records.list<HygieneRecord>(DOMAIN, tenantId).filter(row => row.historyView === executionMetadata.getStore()?.historyView)
+  return deps.records.list<HygieneRecord>(DOMAIN, tenantId).filter(row => row.historyView === historyViewFor(tenantId))
 }
 
 function withoutHistory<T extends { history?: unknown }>(record: T): Omit<T, "history"> {
@@ -154,6 +154,7 @@ async function runScan({ tenantId, body, deps, actor }: ActionContext) {
   const { catalog: settingsCatalog, ...catalogRecord } = catalogCheck
   const result = detectHygiene({ items: inventory.items, covered: new Set(inventory.covered), groups: groups.groups, groupReason: groups.reason, catalog: settingsCatalog, catalogReason: catalogCheck.reason ?? undefined })
   const definite = result.findings.filter((finding) => finding.classification === "definite").length
+  await executionMetadata.getStore()?.recheckAccess?.()
   const meta = { actor, reason: `Hygiene scan of backup ${inventory.backupId}` }
 
   deps.records.batch(() => {

@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { mkdtempSync, readdirSync, rmSync, truncateSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import { historyBroker } from "../src/main/managed-backup/broker"
 import { HistoryReader } from "../src/main/managed-backup/history"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
@@ -41,7 +41,8 @@ it.each([item, meta])("keeps the healthy encrypted backup readable after truncat
       const reader = new HistoryReader(query => broker(query, rights(role), actor))
       const list = await (await reader.list(container, new URLSearchParams())).text()
       expect(list).toContain(good + meta)
-      expect(list).toContain(bad + meta)
+      expect(list).not.toContain(bad)
+      expect(list).toContain("<SharedUnresolved>1<")
       expect(list).toContain("<SharedUnreadable>1")
       expect(list).not.toContain(target)
       expect(list).not.toContain(bad + item)
@@ -177,4 +178,55 @@ it.each(["token", "network"])("does not convert %s failures to file damage", asy
   })
   await expect(broker({ operation: "batch", container, names: [good + meta] }, rights("viewer"), actor))
     .rejects.toMatchObject({ code: "unavailable" })
+})
+
+it.each(["BlobArchived", "ContainerBeingDeleted", "LeaseAlreadyPresent", "unknown"])("keeps a 409 %s retryable", async code => {
+  const broker = historyBroker(tenant, "example", async () =>
+    new Response(null, { status: 409, headers: { "x-ms-error-code": code } }), async () => "")
+  const queries: Parameters<typeof broker>[0][] = [
+    { operation: "batch", names: [good + meta], container },
+    { operation: "list", prefix: good + "/", container },
+  ]
+  for (const query of queries) {
+    await expect(broker(query, rights("viewer"), actor)).rejects.toMatchObject({ code: "unavailable" })
+  }
+})
+
+it("discards earlier pages and starts again when the service loses its cursor", async () => {
+  const { listBlobPages } = await import("../src/portal/lib/storage/list")
+  const fresh = historyBroker(tenant, "example", async url => String(url).includes("?")
+    ? new Response(`<EnumerationResults><BlobPrefix><Name>${good}/</Name></BlobPrefix></EnumerationResults>`)
+    : new Response(manifest(good)), async () => "")
+  let calls = 0
+  const reader = new HistoryReader(async query => {
+    if (++calls === 1) return { entries: [{ name: bad + "/", prefix: true }], marker: "lost" }
+    return fresh(query, rights("viewer"), actor)
+  })
+  const xml = await listBlobPages("https://example.test/?delimiter=/", "", undefined, async input => {
+    const params = new URL(String(input)).searchParams
+    return reader.list(container, params, params.get("marker")?.slice(8) || undefined)
+  })
+  expect(calls).toBe(3)
+  expect(xml).toContain(good)
+  expect(xml).not.toContain(bad)
+})
+
+it("reuses a checked inventory across service pages and invalidates it on publication", async () => {
+  const root = mkdtempSync(join(tmpdir(), "history-"))
+  try {
+    const store = new LocalBlobStore(root, [randomBytes(32)])
+    await store.createContainer(account, container)
+    const save = (index: number) => store.put(account, container, good + "/DeviceConfigurations/" + index + ".json", Buffer.from(body), "application/json")
+    for (let i = 100; i < 170; i++) await save(i)
+    const checks = vi.spyOn(store as unknown as { checkedEntries: () => Promise<unknown> }, "checkedEntries")
+    const page = (marker = "") => store.historyPage(account, container, "", "", marker)
+    const first = await page()
+    const second = await page(first.next)
+    expect(second.rows).toHaveLength(32)
+    expect(checks).toHaveBeenCalledTimes(1)
+    await save(170)
+    const final = await page(second.next)
+    expect(final.rows.at(-1)?.name).toContain("/170.json")
+    expect(checks).toHaveBeenCalledTimes(2)
+  } finally { rmSync(root, { force: true, recursive: true }) }
 })

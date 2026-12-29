@@ -129,7 +129,7 @@ export type HistoryRequest = { container: string; continuation?: string; cancel?
   { operation: "batch"; names: string[] } |
   { operation: "get"; name: string; offset?: number; digest?: string })
 export type HistoryFile = { unverified: true } | { data: string; digest: string; redacted: boolean; next?: number; size: number } | { missing: true }
-export type HistoryPage = { retry: "expired" | "busy" } | { cancelled: true } | { continuation: string } | { files: HistoryFile[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string; unreadable?: number; inventoryGaps?: number } |
+export type HistoryPage = { retry: "expired" | "busy" } | { cancelled: true } | { continuation: string } | { files: HistoryFile[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string; unresolved?: number; unreadable?: number; inventoryGaps?: number } |
   HistoryFile
 export interface DesktopEvent {
   action: "restore" | "revert" | "backup" | "export" | "compare" | "report" | "settings"

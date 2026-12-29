@@ -1,3 +1,4 @@
+import { historyViewFor } from "../../api/execution-metadata"
 import { createHmac } from "node:crypto"
 import { redactAuditActor, resolveIncludeActor } from "../../../shared/notifications/actors"
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
@@ -65,6 +66,14 @@ export function channelsOf(deps: FeatureDeps, tenantId: string): Stored<ChannelR
 
 export function rulesOf(deps: FeatureDeps, tenantId: string): Stored<RuleRecord>[] {
   return deps.records.list<RuleRecord>(DOMAINS.notificationRules, tenantId)
+}
+
+function comparisonAlert(envelope: NotificationEnvelope) {
+  return envelope.type === MASS_CHANGE_EVENT || envelope.type === "drift.detected"
+}
+
+export function visibleOutbox(deps: FeatureDeps, tenantId: string) {
+  return outboxOf(deps, tenantId).filter(entry => !comparisonAlert(entry.envelope) || entry.historyView === historyViewFor(tenantId))
 }
 
 export function outboxOf(deps: FeatureDeps, tenantId: string): Stored<OutboxRecord>[] {
@@ -261,6 +270,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
       pruneOutbox(deps, tenant, existing, given, toQueue)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
+          historyView: comparisonAlert(envelope) ? historyViewFor(tenant) : undefined,
           channelId: channel.id,
           channelTitle: channel.title,
           eventId: envelope.eventId,
@@ -371,6 +381,11 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
     let held = false
     for (const entry of entries) {
       if (options.signal?.aborted) break
+      if (comparisonAlert(entry.envelope) && deps.background) {
+        const allowed = await deps.background(tenant, "history.read", async () =>
+          entry.historyView === historyViewFor(tenant)).catch(() => false)
+        if (!allowed) continue
+      }
       const channelKey = `${tenant}:${entry.channelId}`
       if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
       const channel = channelsOf(deps, tenant).find((candidate) => candidate.id === entry.channelId)
@@ -1300,7 +1315,7 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
 /** Sends a failed delivery again: back to pending with fresh attempts, then flushed. */
 export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxId: string, actor: string | null): Promise<Stored<OutboxRecord> | null> {
   const tenant = tenantId.toLowerCase()
-  const entry = outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId)
+  const entry = visibleOutbox(deps, tenant).find((candidate) => candidate.id === outboxId)
   if (!entry || entry.state !== "failed") return null
   const syslog = channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog"
   deps.records.batch(() => {

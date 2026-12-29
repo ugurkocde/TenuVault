@@ -1,3 +1,4 @@
+import { executionMetadata, historyViewFor } from "../../api/execution-metadata"
 import { allows, type Feature } from "../../../shared/plans"
 import { baselineSignals } from "../baseline-upgrades/service"
 import type { SignalProvider, WorkSignal } from "../contracts"
@@ -48,6 +49,7 @@ export interface ScheduleRecord {
 }
 
 export interface RunRecord {
+  historyView?: string
   kind: "run"
   title: string
   /** completed, partial or could-not-authenticate. */
@@ -117,13 +119,13 @@ export function scheduleOf(deps: FeatureDeps, tenantId: string): Stored<Schedule
 
 export function runsOf(deps: FeatureDeps, tenantId: string): Stored<RunRecord>[] {
   // Records are appended in order, so reversing first keeps the newest first among equal times.
-  return (deps.records.list<ReviewRecord>(DOMAINS.healthReviews, tenantId).filter((record) => record.kind === "run") as Stored<RunRecord>[])
+  return (deps.records.list<ReviewRecord>(DOMAINS.healthReviews, tenantId).filter((record) => record.kind === "run" && record.historyView === historyViewFor(tenantId)) as Stored<RunRecord>[])
     .reverse()
     .sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt))
 }
 
 export function findingsOf(deps: FeatureDeps, tenantId: string): Stored<HealthFinding>[] {
-  return deps.records.list<HealthFinding>(DOMAINS.healthFindings, tenantId)
+  return deps.records.list<HealthFinding>(DOMAINS.healthFindings, tenantId).filter(row => row.historyView === historyViewFor(tenantId))
 }
 
 export function endpointsOf(deps: FeatureDeps, tenantId: string): Stored<EndpointRecord>[] {
@@ -239,6 +241,7 @@ export async function runReview(deps: FeatureDeps, tenantId: string, trigger: Ru
     const missed = schedule ? missedWindows(schedule, startedAt) : 0
     const listing = await listBackups(deps, tenant)
     const collected = await collectSignals(deps, tenant)
+    await executionMetadata.getStore()?.recheckAccess?.()
     const now = deps.now()
     const results: CheckResult[] = [checkBackups(tenant, listing, now), checkSignals(tenant, collected.signals, collected.evaluated, collected.unreadable)]
 
@@ -249,7 +252,7 @@ export async function runReview(deps: FeatureDeps, tenantId: string, trigger: Ru
     const existing = findingsOf(deps, tenant).map(({ history: _history, ...plain }) => plain)
     deps.records.batch(() => {
       for (const change of reconcileFindings(existing, results, now)) {
-        if (change.kind === "create") deps.records.create<HealthFinding>(DOMAINS.healthFindings, tenant, change.value, { actor: null, reason: change.reason })
+        if (change.kind === "create") deps.records.create<HealthFinding>(DOMAINS.healthFindings, tenant, { ...change.value, historyView: historyViewFor(tenant) }, { actor: null, reason: change.reason })
         else {
           const current = existing.find((finding) => finding.key === change.key)
           if (current) deps.records.update<HealthFinding>(DOMAINS.healthFindings, tenant, current.id, () => change.value, { actor: null, reason: change.reason })
@@ -268,7 +271,7 @@ export async function runReview(deps: FeatureDeps, tenantId: string, trigger: Ru
     // The run is stored and the schedule advanced before delivery: an exit during slow
     // webhook retries must not leave the review unrecorded and still due, resending on launch.
     const stored = deps.records.create<ReviewRecord>(DOMAINS.healthReviews, tenant, {
-      kind: "run",
+      kind: "run", historyView: historyViewFor(tenant),
       title: `Health review ${trigger === "manual" ? "(manual)" : trigger === "catch-up" ? "(catch-up)" : "(scheduled)"}`,
       status,
       summary,
@@ -325,6 +328,7 @@ export async function notifyEndpoints(deps: FeatureDeps, tenantId: string, findi
     const pending = pendingNotifications(findings, endpoint.sent, endpoint.minSeverity)
     if (!pending.length) continue
     const payload = payloadFor(deps, tenantId, endpoint, pending, findings, review)
+    await executionMetadata.getStore()?.recheckAccess?.()
     const delivery = await deliver(deps, endpoint, payload, pending, deps.tenant(tenantId)?.name ?? null, options)
     deps.records.update<EndpointRecord>(DOMAINS.notificationEndpoints, tenantId, endpoint.id, (value) => {
       const sent = pruneSent(value.sent, findings)
@@ -364,6 +368,7 @@ export async function deliver(deps: FeatureDeps, endpoint: EndpointRecord, paylo
   let status: number | null = null
   let error: string | null = null
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    await executionMetadata.getStore()?.recheckAccess?.()
     try {
       const response = await deps.externalFetch(endpoint.url, { method: "POST", headers, body: JSON.stringify(payload), redirect: "error", signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS) })
       status = response.status
@@ -409,7 +414,9 @@ export async function tick(deps: FeatureDeps, options: ReviewOptions = {}): Prom
         continue
       }
       try {
-        await runReview(deps, tenantId, missedWindows(schedule, now) > 0 ? "catch-up" : "scheduled", null, options)
+        const review = () => runReview(deps, tenantId, missedWindows(schedule, now) > 0 ? "catch-up" : "scheduled", null, options)
+        if (deps.background) await deps.background(tenantId, "config.edit", review)
+        else await review()
       } catch (error) {
         if (error instanceof ReviewInProgress) continue
         saveSchedule(deps, tenantId, { lastAttemptAt: now.toISOString(), lastOutcome: "failed", nextDueAt: nextDueAfter(now, Math.min(schedule.intervalHours, 1)) }, { actor: null, reason: `Review failed: ${brief(error instanceof Error ? error.message : String(error))}` })

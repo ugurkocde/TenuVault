@@ -138,6 +138,8 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 
 On one Windows computer, use **roles** to give people different access to a tenant. The service reads shared backups for them. They can open **History** without direct access to storage. **Copy service history** is unavailable with roles.
 
+Very old backups may lack the tenant ID, backup folder or item inventory the service needs to verify them. Open these backups with direct storage access. When neither the manifest nor the ownership marker identifies the tenant, History counts an unreadable backup without showing its date or name.
+
 If a shared backup is unavailable, you can still open intact backups. History uses the backup manifest to list items. Comparisons can skip files with matching fingerprints. The service verifies each file when you open it. If an Azure file fails verification, you can still use the other items. A local backup that the encrypted store has flagged as damaged remains unavailable. An unfinished run can appear in history before it has any readable items. Ask the host administrator to check the original storage. The audit log reports unreadable files alongside the events it could read.
 
 You can cancel a scan and start another one. The desktop retries busy reads and restarts expired reads automatically.
