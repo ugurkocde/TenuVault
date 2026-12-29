@@ -29,8 +29,15 @@ The users, groups and apps a policy points to are saved as references; the objec
 Conditional Access is a separate service, off for every tenant until you turn it on, so an update never adds Entra policies to your backups unasked.
 
 1. Open **Settings** > **Services and permissions**.
-2. Choose the tenant and select **Include in backups** for **Entra Conditional Access**.
-3. Check the badges next to it: **Backup** and **Restore** say whether the tenant's app registration has the permissions each needs, and which one is missing.
+2. Choose the tenant, expand **Areas and access** under **Entra ID** and turn on **Conditional Access**.
+3. Check **Backup** and **Restore** on the Conditional Access card. Each shows whether the tenant’s app registration has the permissions it needs.
+
+<figure class="docs-screenshot" data-focus="43.5 49.8 13.5 4.2">
+  <a href="/images/screenshots/backup-conditional-access.webp" aria-label="Open full-size screenshot of Conditional Access settings under Entra ID">
+    <img src="/images/screenshots/backup-conditional-access.webp" alt="The expanded Conditional Access card shows named locations, authentication strengths and policies." width="2880" height="1640" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Areas and access on the Conditional Access card to check all three types. The permissions and backup history shown here are examples.</figcaption>
+</figure>
 
 While the service is on but the app registration cannot read it, backups leave the three types out and name the missing permission in the backup log; they do not fail.
 

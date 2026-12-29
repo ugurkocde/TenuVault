@@ -11,11 +11,11 @@ On **Storage**, [choose where backups go](/getting-started/choose-storage/) and 
 
 When **Your first backup is done** appears, you can review the counts and duration, expand **See backup details**, or set up the options below. On a new installation, TenuVault may ask whether you want to share [setup diagnostics](/security/data-flows/#setup-diagnostics) below the result. Select **Go to dashboard** when you are ready to leave setup. On the Dashboard, **Turn on daily backups** (or **Set up automatic backups** on Community) opens Schedule, and **View backup** opens the saved backup. The first-backup card stays until you dismiss it or a second backup succeeds.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/setup-first-backup.webp" aria-label="Open the first backup screenshot">
-    <img src="/images/screenshots/setup-first-backup.webp" alt="Step 4 of 4, First backup, showing the saved policies, duration and Go to dashboard button" width="1024" height="768" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="49.7 59.8 16.8 4.5">
+  <a href="/images/screenshots/setup-first-backup.webp" aria-label="Open full-size screenshot of the first backup result for Contoso with a link to save the recovery key">
+    <img src="/images/screenshots/setup-first-backup.webp" alt="The first backup result for Contoso with a link to save the recovery key" width="2048" height="1536" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review the backup and choose when to open the dashboard.</figcaption>
+  <figcaption>For a local backup, select Save your recovery key before leaving this step. Keep the key away from your backups.</figcaption>
 </figure>
 
 The first backup uses the default scope, **Everything except apps**: policies, scripts, updates, enrollment and tenant settings. To include apps, run a manual backup with **Everything** from **Backup & Restore**, described below. See [What gets backed up](/backups/coverage/).
@@ -48,11 +48,11 @@ Starting TenuVault when you sign in to your computer is off by default. To enabl
 
 For more on manual backups, see [Run a backup](/backups/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-scope.webp" aria-label="Open full-size screenshot: backup scope">
-    <img src="/images/screenshots/backup-scope.webp" alt="Run Backup opens the scope picker before anything starts" width="1632" height="708" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="76.3 73 18.5 15">
+  <a href="/images/screenshots/backup-scope.webp" aria-label="Open full-size screenshot of the backup scope picker with Everything except apps selected for Contoso">
+    <img src="/images/screenshots/backup-scope.webp" alt="The backup scope picker with Everything except apps selected for Contoso" width="1632" height="709" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Run Backup opens the scope picker before anything starts. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Check the estimated item count below the scope options, then select Start backup.</figcaption>
 </figure>
 
 ## Read the result

@@ -46,11 +46,11 @@ New backups go to the location you choose. Existing backups stay where they are 
 
 To add or remove tenants, use **Tenants**. See [Manage tenants](/tenants/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-signin.webp" aria-label="Open full-size screenshot: settings signin">
-    <img src="/images/screenshots/settings-signin.webp" alt="Sign-in lists each tenant with Sign in again and Change storage" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="75.3 28.1 19.8 5.8">
+  <a href="/images/screenshots/settings-signin.webp" aria-label="Open full-size screenshot of the sign-in and storage controls">
+    <img src="/images/screenshots/settings-signin.webp" alt="Sign-in settings with Sign in again and Change storage beside each connected tenant" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Sign-in lists each tenant with Sign in again and Change storage. Example connected tenants. Select the image to view it full size.</figcaption>
+  <figcaption>Choose Change storage on the row for the tenant you want to move. The example uses local storage for Contoso and Azure for Fabrikam.</figcaption>
 </figure>
 
 ## Services and permissions
@@ -59,16 +59,19 @@ Choose a tenant to see three independent connections: **Microsoft Graph sign-in*
 
 The sidebar also lists **Entra ID** and **Intune** under **Protect** > **Backup & Restore**. An enabled service with access opens backup contents filtered to that service. **Needs access** opens this Settings section for a service you chose that the current sign-in cannot read. It stays enabled. Open **Details** on the service notice to see the areas that need access and guidance for your sign-in method. **Off** also opens this Settings section. Badges follow the selected tenant. While service status is loading or unavailable, links open filtered backup contents without a badge. The backup page's **Service** filter only changes the view; use the switches here to change future backup coverage.
 
-![Services and permissions with independent connection states and both services](/images/services/healthy-light.png)
-
-
+<figure class="docs-screenshot" data-focus="15.2 19 17.5 6.5">
+  <a href="/images/screenshots/settings-services.webp" aria-label="Open full-size screenshot of the service connection checks">
+    <img src="/images/screenshots/settings-services.webp" alt="Check again above separate Microsoft Graph sign-in, Backup Reader and Backup storage cards" width="1640" height="1420" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use Check again after changing access. Review each connection separately, as shown for this example tenant.</figcaption>
+</figure>
 
 | Control | What it does |
 | --- | --- |
 | Service switch | Changes what new manual and scheduled backups cover. Turning Intune off asks for confirmation and names what will stop being backed up. Existing backups keep their contents. Backup history and Schedule show **Intune is off** when it is off. |
 | Opt-in area switch | Includes that area only after you choose it. Groups and users and devices explain the personal data stored before you turn them on. Turn the service on before changing its opt-in areas. |
 | **Access to request** | Chooses backup permissions or backup and restore permissions. This grants nothing and never blocks a restore your token allows. |
-| **Add the missing permissions** | Offers **Add in the app**, Azure CLI commands, a link to the exact Entra registration and instructions you can copy to an administrator. **Add in the app** opens a Microsoft sign-in and shows the proposed additions for your approval. |
+| **Details** on a missing permission notice | Offers **Add in the app**, Azure CLI commands, a link to the exact Entra registration and instructions you can copy to an administrator. **Add in the app** opens a Microsoft sign-in and shows the proposed additions for your approval. |
 | **Check again** | Rechecks current access after a permission, consent or registration change. Run a backup afterwards to verify reads. |
 
 **Permissions present** means the token carries the permissions. **Verified by the last backup** means the selected types were actually read, with the date and whether it used your sign-in or the Backup Reader. A Backup Reader loss remains visible even when your own backup verifies the same area. A refusal with the permission present may involve an admin role or license; TenuVault says when it cannot tell which. A type the reader leaves out by design needs no fix.
@@ -81,11 +84,21 @@ Storage reports the storage token check separately. A token does not verify the 
 
 Intune's confirmation is enforced when the setting is saved. With Intune off, All tenants, the dashboard's Next Backup tile, tenant summaries in grid and list view, backup history and schedules say that new backups leave out Intune. The schedule and existing backups stay available.
 
-![Intune excluded beside the next scheduled backup](/images/services/dashboard-intune-off-light.png)
+<figure class="docs-screenshot" data-focus="76.7 46.7 20 19.1">
+  <a href="/images/screenshots/settings-intune-off.webp" aria-label="Open full-size screenshot of the Intune coverage notice">
+    <img src="/images/screenshots/settings-intune-off.webp" alt="The Next Backup tile shows an active schedule and a warning that Intune is off for new backups" width="2170" height="1060" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>A schedule can still be active while Intune is off. Choose Turn on Intune from this notice to review coverage.</figcaption>
+</figure>
 
 Changes since the previous snapshot appear above the service cards. Replaced registrations name the previous client ID and the permissions the replacement lacks. Changes found under an earlier sign-in say when they were found without naming the account. Displaying the changes acknowledges exactly that report; observations arriving afterwards stay unacknowledged.
 
-![Missing permission with all three routes expanded](/images/services/missing-permission-light.png)
+<figure class="docs-screenshot" data-focus="4.4 40.1 35.6 5.3">
+  <a href="/images/screenshots/missing-permission.webp" aria-label="Open full-size screenshot of the missing permission options">
+    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune permission notice lists DeviceManagementConfiguration.ReadWrite.All and four ways to request it" width="1640" height="1032" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Details to identify the missing permission. In this example, Add in the app starts the approval flow for the listed permission.</figcaption>
+</figure>
 
 See [App registration and delegated permissions](/security/permissions/) and [Conditional Access backups](/backups/conditional-access/).
 
@@ -126,6 +139,13 @@ When local backup files exist or a tenant uses local storage, **Settings** and *
 Without the recovery key, backups on this device can only be read on this computer by this user account. Save it in your password manager and delete the file. See [Encryption and recovery key](/security/encryption/).
 :::
 
+<figure class="docs-screenshot" data-focus="41.4 89.2 27.1 6.7">
+  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot of the recovery key controls">
+    <img src="/images/screenshots/settings-storage.webp" alt="Save recovery key and Import a recovery key under Encryption key for local backups" width="2880" height="1500" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use Save recovery key on the original computer. On the other computer, choose Import a recovery key.</figcaption>
+</figure>
+
 ### Restore write history
 
 When a restore write ends without a clear answer (for example a timeout or a dropped connection), TenuVault records it and blocks an identical write until you confirm what happened. This history is where you do that.
@@ -148,13 +168,6 @@ The object ID must be a GUID. Invalid IDs and failed requests show an error in t
 
 Use the admin center named in the confirmation to check the target tenant before you resolve an entry. See [What cannot be restored and restore write history](/restore/limitations/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot: settings storage">
-    <img src="/images/screenshots/settings-storage.webp" alt="Storage and recovery keeps the local folder, ZIP import and recovery-key controls together" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Storage and recovery keeps the local folder, ZIP import and recovery-key controls together. Example folder; no recovery key is shown. Select the image to view it full size.</figcaption>
-</figure>
-
 ### Secondary copies
 
 <!-- nightly-0.7 -->
@@ -170,6 +183,19 @@ A delivery failure leaves the primary backup intact. Keep free disk space for th
 Before changing destinations or stopping copies, select **Save recovery index**. You can export the index only for the current destination. Selecting the same location again keeps its index. Another KMS key counts as a new destination, even for the same bucket and prefix. Keep `kms:Decrypt` on the previous key to read copies made with it.
 
 To recover, import the original recovery key. Choose **Recover from Amazon S3** for read-only access without enrollment, **Recover a copy** on the configured destination or **Open encrypted copy** for a downloaded `.tvc` file. Keep its original name and all accompanying `.part` files in the same folder. Review the tenant and backup ID before importing into encrypted local storage. Large imports read the data twice and may incur transfer fees. Import does not write to Microsoft. Use restore preview separately.
+
+### Shared administration on Windows
+
+<!-- nightly-0.7 -->
+
+On Windows, Pro and Enterprise operators can [share a schedule on one computer](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer). Install the service for the tenant first. In **Storage and recovery**, select **Connect to this computer’s service** to load its schedule, Backup Reader and retention settings.
+
+<figure class="docs-screenshot" data-focus="25 13 21.3 14.5">
+  <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration section in Storage and recovery on Windows">
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration section in Storage and recovery on Windows" width="2384" height="606" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select the tenant whose service you want to manage. Connecting this profile leaves the shared schedule unchanged.</figcaption>
+</figure>
 
 ## Background backups
 
@@ -211,11 +237,11 @@ Sets how long backups are kept: **7 days**, **14 days**, **30 days**, **60 days*
 
 See [Backup storage and retention](/backups/storage/) and [Schedule backups](/backups/schedules/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Background backups contains startup preferences, retention and Backup Reader setup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="41.2 31.4 18.4 3.9">
+  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot of the backup retention setting">
+    <img src="/images/screenshots/settings-background.webp" alt="Background backups on Windows with Keep backups for set to 90 days and monthly and yearly copies set to zero" width="2880" height="3280" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Background backups contains startup preferences, retention and Backup Reader setup. Example preferences. Select the image to view it full size.</figcaption>
+  <figcaption>Keep backups for controls the retention period. This example keeps backups for 90 days with no monthly or yearly copies.</figcaption>
 </figure>
 
 ## PDF branding
@@ -241,22 +267,22 @@ PDF branding needs the Pro or Enterprise plan. It applies to the reports of tena
 
 Branded reports are fully white label: they carry no TenuVault name or logo. What stays as published is license and attribution text, such as the Elastic License 2.0 notice of the framework mappings, publisher terms (CC BY 4.0, Open Government Licence, NIST) and the OpenIntuneBaseline GPL-3.0 attribution. Tenant data is always printed exactly as recorded: a policy, group or setting value that contains the word TenuVault keeps it. Report notices that name the tool, such as **Independent TenuVault configuration comparison**, name your company instead, and the OpenIntuneBaseline reports leave out the **Generated by** row.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-branding.webp" aria-label="Open full-size screenshot: settings branding">
-    <img src="/images/screenshots/settings-branding.webp" alt="PDF branding previews the report cover alongside company, logo and color controls" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.4 49.6 35.1 8.7">
+  <a href="/images/screenshots/settings-branding.webp" aria-label="Open full-size screenshot of the PDF branding colors">
+    <img src="/images/screenshots/settings-branding.webp" alt="PDF branding with primary and accent color fields beside the sample cover" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>PDF branding previews the report cover alongside company, logo and color controls. Default preview; no customer branding. Select the image to view it full size.</figcaption>
+  <figcaption>Change the primary and accent colors, then check the sample cover before saving your branding.</figcaption>
 </figure>
 
 ## Import and export
 
 **Import and export** saves the settings of this computer and of your tenants in a readable JSON file, and applies such a file on another computer, or on this one again later. Use it to set up another admin's TenuVault the same way, or to keep a backup of your configuration. Import and export is available on every plan.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer.webp" aria-label="Open full-size screenshot: settings import and export">
-    <img src="/images/screenshots/settings-transfer.webp" alt="Import and export offers Export settings and Import settings" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.5 61.2 13.4 6.1">
+  <a href="/images/screenshots/settings-transfer.webp" aria-label="Open full-size screenshot of the settings transfer controls">
+    <img src="/images/screenshots/settings-transfer.webp" alt="The Import and export page has separate controls to save a file and to review a file" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Import and export offers Export settings and Import settings. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>On the receiving computer, choose Import settings to review the file before applying any changes.</figcaption>
 </figure>
 
 ### What the file holds
@@ -276,11 +302,11 @@ A file never holds sign-ins or tokens, license keys, the recovery key or encrypt
 3. Tick **Include connection details** if the file is for an admin who has not connected the tenant yet.
 4. Select **Save file**. The default name is `tenuvault-settings-<date>.json`.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer-export.webp" aria-label="Open full-size screenshot: export settings">
-    <img src="/images/screenshots/settings-transfer-export.webp" alt="Export settings lists This computer, each connected tenant and Include connection details" width="1248" height="1792" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="9.1 73.1 34.8 3.2">
+  <a href="/images/screenshots/settings-transfer-export.webp" aria-label="Open full-size screenshot of the optional connection details">
+    <img src="/images/screenshots/settings-transfer-export.webp" alt="Export settings with example tenants selected and Include connection details cleared" width="1248" height="1793" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Export settings lists This computer, each connected tenant and Include connection details. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Select Include connection details if another admin needs to connect these tenants. Each admin still signs in with their own account.</figcaption>
 </figure>
 
 ### Import settings
@@ -294,11 +320,11 @@ Settings that would change are ticked at first. These start unticked and carry a
 
 Settings that are already the same are hidden; tick **Show settings that are already the same** to see them. Select **Save current settings first** to export your current settings before you apply anything. Importing that file later brings back the values it holds. Settings still at their default and a tenant without a schedule are not in it, so turn those back by hand if an import changed them.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer-review.webp" aria-label="Open full-size screenshot: review settings from the file">
-    <img src="/images/screenshots/settings-transfer-review.webp" alt="Review settings from the file shows each setting with its current and new value and leaves the schedule unticked" width="1632" height="1896" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="7.1 60.3 20.8 5.2">
+  <a href="/images/screenshots/settings-transfer-review.webp" aria-label="Open full-size screenshot of the settings import review">
+    <img src="/images/screenshots/settings-transfer-review.webp" alt="Contoso’s proposed daily 02:00 schedule is unchecked in the import review" width="1632" height="1897" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review settings from the file shows each setting with its current and new value and leaves the schedule unticked. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Leave Backup schedule unticked if another computer already runs it. This example would keep the schedule off on the receiving computer.</figcaption>
 </figure>
 
 ### Which tenant a setting applies to

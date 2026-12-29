@@ -40,18 +40,18 @@ A drill restores up to 50 policies at a time.
 6. Click **Save PDF log** to keep the evidence.
 7. Click **Delete drill copies** when you are done. See [Delete the drill copies](#delete-the-drill-copies).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/recovery-drill-items.webp" aria-label="Open full-size screenshot: recovery drill items step with eight intune policies selected">
-    <img src="/images/screenshots/recovery-drill-items.webp" alt="Recovery drill items step with eight Intune policies selected" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="52.5 25.4 20.97 4.6">
+  <a href="/images/screenshots/recovery-drill-items.webp" aria-label="Open full-size screenshot. Recovery drill lists eight selected policies and two items that cannot be drilled.">
+    <img src="/images/screenshots/recovery-drill-items.webp" alt="Recovery drill lists eight selected policies and two items that cannot be drilled." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Choose up to 50 policies for the drill. Example tenant and policies; no restore was performed. Select the image to view it full size.</figcaption>
+  <figcaption>Check the count before starting the drill. In this example, TenuVault will create eight unassigned copies in Contoso.</figcaption>
 </figure>
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/recovery-drill-result.webp" aria-label="Open full-size screenshot: recovery drill result with restore time, check time, total and backup age, and each copy compared with the backup">
-    <img src="/images/screenshots/recovery-drill-result.webp" alt="Recovery drill result with restore time, check time, total and backup age, and each copy compared with the backup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="25 23 29.44 4.2">
+  <a href="/images/screenshots/recovery-drill-result.webp" aria-label="Open full-size screenshot. The drill summary reports six matching copies, one difference and one item that could not be restored.">
+    <img src="/images/screenshots/recovery-drill-result.webp" alt="The drill summary reports six matching copies, one difference and one item that could not be restored." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The result of a drill: measured times, each copy with its ID and whether it matches the backup. Example data. Select the image to view it full size.</figcaption>
+  <figcaption>In this simulated drill, the Wi-Fi policy differs and the update ring failed to restore. Expand the Wi-Fi row to inspect the mismatch.</figcaption>
 </figure>
 
 The measured times come from this drill in this tenant. They are not a guarantee for a real incident, where Microsoft Graph load, the number of policies and decisions before the restore all add time.

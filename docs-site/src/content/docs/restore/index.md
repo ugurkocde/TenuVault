@@ -65,11 +65,11 @@ If no backup qualifies, the wizard shows **No backups to restore from** and asks
 
 Click a backup to continue.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-backup.webp" aria-label="Open full-size screenshot: restore backup">
-    <img src="/images/screenshots/restore-backup.webp" alt="The restore wizard starts with a backup from the selected tenant" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.03 48.6 13.75 5.8">
+  <a href="/images/screenshots/restore-backup.webp" aria-label="Open full-size screenshot. Restore tab with the dates, item counts and sizes of six Contoso backups.">
+    <img src="/images/screenshots/restore-backup.webp" alt="Restore tab with the dates, item counts and sizes of six Contoso backups." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The restore wizard starts with a backup from the selected tenant. Example backup history. Select the image to view it full size.</figcaption>
+  <figcaption>Choose a backup from before the change. The first entry in this example contains four items.</figcaption>
 </figure>
 
 ## Step 2: Choose what to restore
@@ -109,11 +109,11 @@ The report is conservative because it assumes a copy into another tenant. Nothin
 
 Click **Next** when your selection is ready, or **Other backup** to go back.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-selection.webp" aria-label="Open full-size screenshot: restore selection">
-    <img src="/images/screenshots/restore-selection.webp" alt="Choose individual items and inspect recovery readiness before continuing" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="25.14 74.4 21.67 9.8">
+  <a href="/images/screenshots/restore-selection.webp" aria-label="Open full-size screenshot. The Defender Antivirus policy is selected. BitLocker and Windows Hello for Business are unchecked.">
+    <img src="/images/screenshots/restore-selection.webp" alt="The Defender Antivirus policy is selected. BitLocker and Windows Hello for Business are unchecked." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Choose individual items and inspect recovery readiness before continuing. Example backup contents. Select the image to view it full size.</figcaption>
+  <figcaption>Expand a policy type to select individual items. Only the Defender policy is selected here.</figcaption>
 </figure>
 
 ## Step 3: How to restore
@@ -178,11 +178,11 @@ Next to the restore button, **Validate backup (no changes)** runs a dry run over
 
 The result lists, per policy type, how many items passed and failed, and names every failing item with the check that failed. A valid backup reports that all items passed. Nothing is written to your tenant, to Microsoft Graph or to a change set, and no restore starts. Run it when you want to prove a backup is restorable before you need it, or to find the exact item that is missing or corrupt. Validating a whole backup is included in TenuVault Pro and Enterprise, like restoring several items at once.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-review.webp" aria-label="Open full-size screenshot: restore review">
-    <img src="/images/screenshots/restore-review.webp" alt="Review names the destination, the action on each item and the read-only validation option" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="66.39 74 18.47 6.4">
+  <a href="/images/screenshots/restore-review.webp" aria-label="Open full-size screenshot. Review shows Validate backup (no changes) beside Restore 1 item.">
+    <img src="/images/screenshots/restore-review.webp" alt="Review shows Validate backup (no changes) beside Restore 1 item." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review names the destination, the action on each item and the read-only validation option. Example plan; no restore was performed. Select the image to view it full size.</figcaption>
+  <figcaption>Select Validate backup (no changes) to check the backup before you decide whether to restore it.</figcaption>
 </figure>
 
 ## Step 5: Restore

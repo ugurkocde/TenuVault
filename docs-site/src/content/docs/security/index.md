@@ -31,6 +31,13 @@ TenuVault runs on your computer. It connects directly to Microsoft for tenant op
 5. **Changes are attributed to you.** Restores and other writes are made with your token, so they appear under your name in the Intune and Entra audit logs, just like changes you make in the portal.
 6. **Optional: a read-only Backup Reader.** When session controls such as sign-in frequency stop scheduled backups at night, you can add the [Backup Reader](/backups/backup-reader/) on Pro and Enterprise. It is a second identity with read-only permissions: an app registration with a certificate, or the managed identity of an Azure VM or Arc server. Scheduled backups use it, and with [app sign-in](/getting-started/app-sign-in/) everything else that only reads. Every change still uses your own token. It cannot change Intune or delete backups.
 
+<figure class="docs-screenshot" data-focus="82.8 73 11.6 8.3">
+  <a href="/images/screenshots/admin-session.webp" aria-label="Open full-size screenshot of the App sign-in section showing a temporary administrator session and Sign out now">
+    <img src="/images/screenshots/admin-session.webp" alt="The App sign-in section showing a temporary administrator session and Sign out now" width="1716" height="912" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example, the Backup Reader handles reads. Check when the administrator session ends, or select Sign out now after the change finishes.</figcaption>
+</figure>
+
 :::note
 TenuVault calls Microsoft Graph and Azure directly from your machine. There is no TenuVault proxy or relay in between.
 :::

@@ -44,6 +44,13 @@ If you have not connected a tenant yet, TenuVault opens on **Welcome to TenuVaul
 
 The welcome screen explains that a new tenant starts with a Pro trial. The **Storage** step of the setup offers **Try Pro free** and **I have a license key** for a tenant on Community.
 
+<figure class="docs-screenshot" data-focus="69.3 72.5 20.2 7.6">
+  <a href="/images/screenshots/welcome-key.webp" aria-label="Open full-size screenshot of the empty License key field and Save key button on the macOS welcome screen">
+    <img src="/images/screenshots/welcome-key.webp" alt="The empty License key field and Save key button on the macOS welcome screen" width="1376" height="1440" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select I have a license key to reveal this field. Save key becomes available after you enter your key.</figcaption>
+</figure>
+
 ### On the License page
 
 1. Click **More** > **License** in the sidebar.
@@ -90,6 +97,13 @@ If several admins in one tenant use TenuVault, the key holder can share the lice
 1. On the machine that holds the key, open **License**.
 2. In the **Tenants** card, find the tenant.
 3. Select **Let other admins in this tenant use this license**.
+
+<figure class="docs-screenshot" data-focus="31.5 77.1 32.5 3.5">
+  <a href="/images/screenshots/license-sharing.webp" aria-label="Open full-size screenshot of the tenant sharing checkbox on the License page for Contoso">
+    <img src="/images/screenshots/license-sharing.webp" alt="The tenant sharing checkbox on the License page for Contoso" width="2200" height="1760" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Under Tenants, check the tenant name before turning on sharing. This example shares a Pro license with other Contoso admins.</figcaption>
+</figure>
 
 Anyone who then signs in to this tenant with the same TenuVault app or app registration is licensed automatically. The key stays on the key holder's machine. Clear the checkbox to stop sharing.
 

@@ -1,92 +1,85 @@
 # Documentation screenshots
 
-Reviewed all 48 published documentation pages on 2026-11-14 against app version 0.3.0, source commit `f7b3c9e`. Added 48 placements on 30 pages, using 40 distinct captures. Existing update and notification images remain in place.
+The TenuVault 0.7.0 refresh covers 60 guides with 113 figures. It uses 99 lossless WebP captures from the running Electron app at `f781f167` and five existing PNGs. The PNGs show two historical 0.2.0 update examples and three examples of delivered Teams and email notifications.
 
-The 0.6 captures showing the services sidebar, Setup, Settings, tenants and backup contents use the current built Electron app with fictional Contoso data. Services appear in the order Entra ID and Intune. Conditional Access appears under Entra ID. The historical update illustrations show the version named in their captions.
+## Capture sources
 
-The 0.7 Local MCP guides use `mcp-light.webp`, `mcp-consent-light.webp` and `mcp-confirm-replace-light.webp`. They show the built app with fictional clients, activity and a simulated approval. Run `npm run build` and `node scripts/mcp-shots.mjs --docs` from the repository root with the desktop and docs dependencies installed. This also captures both themes in `pr-assets/mcp/`.
+- The Windows Mini PC supplied the Shared administration connection, schedule, status and join screens. The service responses are simulated. No service was installed.
+- The Mac mini supplied the welcome and licence key screens, connection methods, sign-in, storage choices and macOS updates.
+- The other captures use the same release renderer on Linux. Disposable profiles and fixture responses supply fictional tenants, identities, policies, Windows Backup Reader capabilities, histories, approvals, errors and results.
+- OpenIntuneBaseline uses the public GitHub catalog. Settings Explorer uses bundled data. No Microsoft sign-in, tenant change, backup, restore, deployment or notification delivery was needed for these captures. An example result or an empty assessment screen provides no evidence of a live operation.
 
-## Capture provenance and accuracy
+## Add or update a figure
 
-- The new captures show the built Electron renderer, not generated artwork or recreated HTML. Tenant names, identities, histories and policy data are fictional fixtures. Captions distinguish initial workspaces, example results and simulated approval states.
-- Empty Governance, Changes, Operations, My baselines and Reports screens deliberately show no assessments or completed work. Zero findings without a scan and Not scored must never be described as successful assessment results.
-- OIB uses the real public catalog loaded by the app. Validation and tenant history are simulated. No deployment or remediation was performed.
-- App Backup shows a fictional inventory and captured-installer catalog. No enrolled device, live installer capture, upload or tenant restore is claimed.
-- The welcome image comes from the current built-app smoke capture. The remaining new images come from the documentation, marketing and approval capture sequences below.
-- Dialog captures keep a small margin. Other captures retain navigation context. WebP encoding is lossless; images have intrinsic dimensions, lazy loading, alt text and a native full-size link.
-- No Microsoft tenant write, Azure deployment, email or webhook was performed for these captures. These are interface illustrations, not live API verification evidence.
+Place the screenshot beside the step it illustrates. Use a short description of the visible screen for the alt text. In the caption, tell the reader what to select or check. Identify examples when the data could be mistaken for a real result.
 
-## Regenerate
-
-From the repository root, with dependencies installed and a desktop display available:
-
-```sh
-npm run build
-DOCS_SHOTS=1 MARKETING_SCALE=2 node scripts/marketing-shots.mjs out/docs-shots
-MARKETING_SCALE=2 node scripts/marketing-shots.mjs out/docs-baselines
-MAA_SHOTS=1 MARKETING_SCALE=2 node scripts/marketing-shots.mjs out/docs-approval
-# The welcome capture is out/smoke/00-welcome.png from the built-app smoke suite.
-node scripts/smoke.mjs out/smoke
-node scripts/docs-shots-publish.mjs
-npm --prefix docs-site run build
+```html
+<figure class="docs-screenshot" data-focus="3.7 53.9 22.1 4.5">
+  <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule">
+    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected" width="2048" height="1334" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>After you verify the service identity and pause personal schedules, select Run while users are signed out.</figcaption>
+</figure>
 ```
 
-The capture harness uses a disposable profile. Only the OIB catalog reads contact GitHub; demo responses replace tenant operations. Inspect every image before publishing. Recheck captions whenever a feature changes. Screenshot publishing converts only referenced captures and updates their width and height. It does not replace existing update or notification images.
+Set `data-focus` to the left edge, top edge, width and height of a rectangle, all in percentages of the final image. Include a little space around the control. Use a separate focus rectangle on each page when different steps share one image.
 
-## Full page inventory
+[The viewer](src/components/ScreenshotViewer.astro) outlines the rectangle and magnifies those pixels above or below it. Select the image or **Enlarge** to see the unobstructed capture. **Actual size** centers the highlighted area. Selecting a point in the image zooms there instead. **Escape** closes the viewer. With JavaScript disabled, the link opens the original image directly.
 
-| Page | Screenshot decision |
-| --- | --- |
-| `apps/app-backup.md` | Added: `app-backup-apps`, `app-backup-installers`, `app-backup-restore`. |
-| `audit-log.md` | Added: `audit-log`. |
-| `backups/backup-reader.md` | Added: `settings-background`. |
-| `backups/cloud.md` | Added: `backup-cloud`. |
-| `backups/compare.md` | Added: `backup-history`. |
-| `backups/conditional-access.md` | Reference and permission tables; the shared backup picker is illustrated in Run a backup. |
-| `backups/coverage.md` | Kept the reference tables; corrected the picker count wording and retained the current App Backup availability guidance from main. |
-| `backups/index.md` | Added: `backup-scope`, `backup-history`. |
-| `backups/schedules.mdx` | Added: `backup-schedule`. |
-| `backups/storage.md` | Added: `settings-storage`. |
-| `baselines/cis-benchmarks.md` | A dedicated CIS result capture needs an authorized benchmark pack and verified assessment; do not substitute an OIB result. |
-| `baselines/custom-baselines.md` | Added: `custom-baselines`. |
-| `baselines/frameworks.md` | Added: `frameworks-light`. |
-| `baselines/quick-start.md` | Added: `oib-home-light`, `oib-new-platforms`, `oib-new-select`, `oib-validate`. |
-| `changes.md` | Added: `changes`, `baseline-upgrades`. |
-| `copy-to-tenants.md` | Added: `sync`. |
-| `deploy.mdx` | Deployment scripts and OS-specific tabs; installer/update screenshots already live in Install. |
-| `drift.md` | Added: `drift-results`. |
-| `getting-started/app-registration.md` | Added: `setup-connect`. |
-| `getting-started/choose-storage.md` | Added: `setup-storage`. |
-| `getting-started/connect-tenant.mdx` | Added: `setup-connect`, `setup-signin`, `setup-from-file` (2026-11-21, the Sign in step filled in from a fixture settings file; no file read from disk, no sign-in). |
-| `getting-started/create-storage-account.md` | Azure provisioning instructions; no authenticated Azure portal capture was available. The in-app choice is illustrated in Choose storage. |
-| `getting-started/first-backup.md` | Added: `backup-scope`. |
-| `getting-started/first-launch.md` | Added: `welcome`. |
-| `getting-started/index.md` | Added: `dashboard`. |
-| `getting-started/install.mdx` | Keep the existing real Windows and macOS nightly-update screenshots, with their explicit version labels. |
-| `getting-started/multiple-admins.md` | Shared-storage and trust model reference; setup controls are illustrated in Choose storage. |
-| `getting-started/requirements.md` | Prerequisites and network tables; no distinct app screen. |
-| `governance.md` | Added: `governance`, `hygiene`, `customizations`. |
-| `licensing/index.md` | Plan comparison tables; avoid presenting one sample entitlement as the reader’s plan. |
-| `licensing/manage.md` | Key and per-tenant license states vary. Do not use a capture showing a misleading trial/coverage warning; welcome key-entry location is illustrated in First launch. |
-| `notifications.md` | Keep the existing three Teams and email delivery screenshots. They show the actual recipient experience. |
-| `operations.md` | Added: `operations`. |
-| `reports.md` | Added: `reports`. |
-| `restore/recovery-drill.md` | Added: `recovery-drill-items`, `recovery-drill-result` (2026-11-30, `docs-shots.mjs` with the harness drill demo: fictional Contoso items and a simulated timed run; no restore or deletion was performed). |
-| `restore/cross-tenant.md` | Needs a dedicated multi-target wizard capture and dependency-mapping example; same-tenant Review must not stand in for it. |
-| `restore/disaster-recovery.md` | Added: `restore-selection`. |
-| `restore/index.md` | Added: `restore-backup`, `restore-selection`, `restore-review`. |
-| `restore/limitations.md` | Restorability and reconciliation reference; recovery readiness is illustrated in Restore. |
-| `restore/modes.md` | Added: `restore-method`. |
-| `restore/multi-admin-approval.md` | Added: `maa-confirm`, `maa-submitted`. |
-| `security/conditional-access.md` | Policy behavior and troubleshooting reference; no authenticated Entra portal capture. |
-| `security/data-flows.md` | Network and privacy reference; avoid screenshots of potentially sensitive operational values. |
-| `security/encryption.md` | Added: `settings-storage`. |
-| `security/index.md` | Security architecture and trust reference; related recovery controls are illustrated in Encryption. |
-| `security/permissions.md` | Permission reference; never show a successful permission check without verified evidence. |
-| `settings.md` | Added: `settings-signin`, `settings-storage`, `settings-background`, `settings-branding`; on 2026-11-21 `settings-transfer`, `settings-transfer-export` and `settings-transfer-review` (the review shows a fixture preview; nothing was exported or applied). |
-| `tenants.md` | Added: `dashboard`, `tenants-overview`, `tenant-management`. |
-| `troubleshooting.md` | Error-message lookup reference; successful workflows are illustrated in their own guides. Dedicated failure captures can be added when reproduced. |
+## Regenerate the captures
 
-## Further captures that need their own evidence
+Run commands from the repository root with Node.js 26. Build the desktop app on each capture machine, using the same revision.
 
-Useful follow-ups are a licensed CIS assessment, cross-tenant dependency mapping, an expanded backup change, a populated change report, and authenticated Entra/Azure setup steps. Capture and inspect those exact screens before illustrating them; do not relabel another workflow or present simulated results as live evidence.
+```sh
+npm ci
+node scripts/install-electron.mjs
+npm run build
+```
+
+On Windows, run in PowerShell.
+
+```powershell
+$env:DOCS_SHOTS = '1'
+$env:DOCS_SHOTS_ONLY = 'windows'
+node scripts/marketing-shots.mjs out/docs-windows
+```
+
+On macOS, run the setup sequence.
+
+```sh
+node scripts/mac-setup-shots.mjs out/docs-mac
+```
+
+On Linux, use the following commands with Xvfb. The window sizes and scale factors match the crops in [the publishing script](../scripts/docs-shots-publish.mjs). The OIB sequence requires access to the public catalog.
+
+```sh
+for group in setup backups restore drill oib workflows; do
+  DOCS_SHOTS=1 DOCS_SHOTS_ONLY="$group" MARKETING_SCALE=2 \
+    xvfb-run -a node scripts/marketing-shots.mjs "out/docs-$group"
+done
+SHOT_SCALE=2 xvfb-run -a node scripts/mcp-shots.mjs out/docs-mcp
+SHOT_STATES=18-backup-complete SHOT_SCALE=2 \
+  xvfb-run -a node scripts/onboarding-shots.mjs out/docs-onboarding
+SHOT_WIDTH=1440 SHOT_SCHEME=light \
+  xvfb-run -a node scripts/app-sign-in-shots.mjs out/docs-signin sign-in-off,sign-in-administrator
+SHOT_NO_DOCS=1 SHOT_SCALE=2 SHOT_STATES=preview,partial-result \
+  xvfb-run -a node scripts/add-permissions-shots.mjs out/docs-add
+SHOT_WIDTH=1440 SHOT_HEIGHT=1850 SHOT_SCALE=2 SHOT_NO_DOCS=1 \
+  SHOT_STATES=missing-permission,restore-only-gap,graph-blockedByConditionalAccess,graph-signInNeeded \
+  xvfb-run -a node scripts/services-shots.mjs out/docs-services
+SHOT_WIDTH=1400 SHOT_HEIGHT=1450 SHOT_SCALE=2 SHOT_NO_DOCS=1 \
+  SHOT_STATES=healthy,dashboard-intune-off,reader-lost-access,storage-consentMissing,backup-incomplete \
+  xvfb-run -a node scripts/services-shots.mjs out/docs-workflows/services-2x
+```
+
+Collect the required `out/docs-*` directories under the same checkout. Inspect the raw images for personal information, incomplete loading and clipped controls. Install the docs dependencies on the publishing machine. To refresh only selected figures, pass names without extensions, for example `node scripts/docs-shots-publish.mjs shared-connect shared-join`. With no arguments the script converts all referenced WebPs and updates their intrinsic dimensions in Markdown and MDX.
+
+```sh
+npm --prefix docs-site ci
+node scripts/docs-shots-publish.mjs
+npx vitest run test/docs-screenshots.test.ts
+npm --prefix docs-site run build
+npm --prefix docs-site run preview
+```
+
+Check the updated figures on narrow and wide screens in the built site. Check that the label fits inside the close-up, the caption still matches the app and the viewer opens at the intended detail. The [coverage test](../test/docs-screenshots.test.ts) checks each page and its linked images. To list the current figures by page, run `rg -n '<img src="/images/.*" .*loading="lazy"' docs-site/src/content/docs`.

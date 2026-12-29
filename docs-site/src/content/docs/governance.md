@@ -13,11 +13,11 @@ The **Overview** is the landing screen. It reads only what the other Governance 
 
 For a date range, Enterprise users can open [Reports → Period evidence](/reports/#period-evidence) to collect available historical records in a separate ZIP for each tenant. The Overview JSON remains available on Pro and Enterprise for a snapshot of the latest saved results.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/governance.webp" aria-label="Open full-size screenshot: governance">
-    <img src="/images/screenshots/governance.webp" alt="Governance brings scores, findings, deviations and standards together" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="23.2 37 15.9 6.9">
+  <a href="/images/screenshots/governance.webp" aria-label="Open full-size screenshot of the latest baseline score">
+    <img src="/images/screenshots/governance.webp" alt="The Governance overview shows Not scored and no saved comparison for Contoso" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Governance brings scores, findings, deviations and standards together. Initial workspace with no assessments; Not scored is not a passing score. Select the image to view it full size.</figcaption>
+  <figcaption>Not scored means this tenant has no saved comparison yet. Run and save a comparison before interpreting the score.</figcaption>
 </figure>
 
 ## What your plan includes
@@ -122,11 +122,11 @@ A scan reads the latest complete backup. It does not change the tenant. Apart fr
 
 The findings stay those of the last scan until you scan again: a newer backup does not update them on its own. The screen names the source backup and its collection date, and warns when that backup was collected more than 7 days ago.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/hygiene.webp" aria-label="Open full-size screenshot: hygiene">
-    <img src="/images/screenshots/hygiene.webp" alt="Conflicts and hygiene starts with Scan latest backup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="83.1 25 13.7 6.2">
+  <a href="/images/screenshots/hygiene.webp" aria-label="Open full-size screenshot of the Conflicts and hygiene scan">
+    <img src="/images/screenshots/hygiene.webp" alt="The Conflicts and hygiene tab shows Scan latest backup and no previous scan" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Conflicts and hygiene starts with Scan latest backup. Initial workspace with no scan results. Select the image to view it full size.</figcaption>
+  <figcaption>Select Scan latest backup to check the latest complete backup. This example has no scan results yet.</figcaption>
 </figure>
 
 ### Read a scan
@@ -186,11 +186,11 @@ These are two screens. **Customizations** (Pro and Enterprise) records where thi
 
 Records are versioned and nothing here changes the tenant. For an active record, click **Change owner** to save a new owner as a new version, or **Retire** and enter why it is retired, then click **Save**. Click **Cancel** to leave a record unchanged.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/customizations.webp" aria-label="Open full-size screenshot: customizations">
-    <img src="/images/screenshots/customizations.webp" alt="Record a deliberate customization with its setting, reason, owner and review date" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="47.5 30.5 24.9 7.5">
+  <a href="/images/screenshots/customizations.webp" aria-label="Open full-size screenshot of the customization form">
+    <img src="/images/screenshots/customizations.webp" alt="The blank Organization customizations form with the Setting definition ID field beside Title" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Record a deliberate customization with its setting, reason, owner and review date. Initial workspace; no record was saved. Select the image to view it full size.</figcaption>
+  <figcaption>Choose a Setting definition ID from the hygiene evidence or enter it yourself. Documenting a customization leaves the tenant unchanged.</figcaption>
 </figure>
 
 ### Create a golden standard (Enterprise)

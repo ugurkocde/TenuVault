@@ -7,6 +7,13 @@ description: Back up Intune settings, policies, apps, scripts, enrollment and te
 
 Intune is preselected in setup. For a connected tenant, open **Settings > Services and permissions** to check or change its Intune switch.
 
+<figure class="docs-screenshot" data-focus="42.2 93.4 13 3.8">
+  <a href="/images/screenshots/backup-intune.webp" aria-label="Open full-size screenshot of the Intune card in Services and permissions">
+    <img src="/images/screenshots/backup-intune.webp" alt="Intune is on for Contoso Ltd, with separate backup and restore permission results and an Areas and access control." width="2880" height="1808" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the Intune switch for the selected tenant. Expand Areas and access to review each area’s permissions. The results here are examples.</figcaption>
+</figure>
+
 ## Coverage
 
 Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. The current stable version, 0.6.6, covers 56 Intune types.

@@ -108,13 +108,23 @@ On an Azure virtual machine or an Azure Arc server with Windows, the Backup Read
 
 **Settings > Services and permissions** shows the Backup Reader separately from your Graph sign-in and backup storage. It names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
 
-![Certificate expiry shown independently of the admin sign-in and storage](/images/services/reader-expiring-light.png)
+<figure class="docs-screenshot" data-focus="59.9 62.4 16.8 8.6">
+  <a href="/images/screenshots/backup-reader-expiring.webp" aria-label="Open full-size screenshot of a Backup Reader certificate warning">
+    <img src="/images/screenshots/backup-reader-expiring.webp" alt="The Backup Reader card shows ten days until certificate expiry and a link to its settings." width="2880" height="1572" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example the certificate expires in ten days. Open Backup Reader settings to renew it.</figcaption>
+</figure>
 
 An expired certificate makes the reader unavailable, so scheduled backups fall back to your sign-in. That sign-in must still work. A permission change keeps only what the verified reader permissions still cover until you confirm the intended change with your administrator and verify again.
 
 Expand a service's **Areas and access** to see the date and sign-in of its last backup verification. When the reader lost access but your manual backup still reads the policies, both are shown. Fixing your own permissions does not fix the reader's application permissions. A type left out by the reader by design needs no repair; a type that needs a signed-in admin requires a manual backup.
 
-![A reader loss alongside successful verification with the admin's sign-in](/images/services/reader-lost-access-light.png)
+<figure class="docs-screenshot" data-focus="43.4 41.1 19.8 4.1">
+  <a href="/images/screenshots/backup-reader-access.webp" aria-label="Open full-size screenshot of the expanded Backup Reader access warning">
+    <img src="/images/screenshots/backup-reader-access.webp" alt="Details lists ConfigurationPolicies and CompliancePolicies as unreadable by the Backup Reader." width="2880" height="1734" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example the admin can still read both policy types. Expand Details to see which types the Backup Reader could no longer read and why.</figcaption>
+</figure>
 
 A successful read keeps **Verified by the last backup on [date] with your sign-in** or **with the Backup Reader**. When selected types could not be read, the card names the date, sign-in and unread types, without saying that the entire backup failed. Opening Services refreshes the current connection's report, and changing the signed-in account clears the previous account's verification. Storage has a separate token check; only a backup proves that files can be written to the selected folder or storage account.
 
@@ -174,11 +184,11 @@ Having these values ready saves a round of messages with each administrator:
 1. Open **Settings** > **Background backups**, find the **Backup Reader** card, choose the tenant and select **Set up the Backup Reader**.
 2. Select **Save certificate**. This saves the public certificate as a `.cer` file. The private key stays encrypted on this computer and TenuVault cannot show or export it, so nobody needs to ask you for it.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Backup Reader setup starts in Settings, under Background backups" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.6 83.3 16 3.8">
+  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot of Backup Reader setup in Background backups">
+    <img src="/images/screenshots/settings-background.webp" alt="Certificate from TenuVault is selected above the Set up the Backup Reader button for Contoso Ltd." width="2880" height="3280" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Backup Reader setup starts in Settings, under Background backups. This example has no reader configured. Select the image to view it full size.</figcaption>
+  <figcaption>To create a new certificate, leave Certificate from TenuVault selected and choose Set up the Backup Reader. The other credential options appear on Windows.</figcaption>
 </figure>
 
 ### Step 2, your Entra administrator: create the app registration

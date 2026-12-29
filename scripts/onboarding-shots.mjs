@@ -132,7 +132,7 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-services-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [process.env.SHOT_APP_PATH ?? desktopDir, `--remote-debugging-port=${port}`, `--inspect=127.0.0.1:${inspectPort}`, `--user-data-dir=${profile}`, "--proxy-server=http://127.0.0.1:1"]
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
@@ -290,7 +290,7 @@ try {
         window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify(tenants))}),
         window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1"),
       ])`)
-      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false })
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1), mobile: false })
       const route = welcome ? "#/" : restoreScope ? "#/portal/backup" : restore ? "#/portal/backup?tab=restore" : sidebar ? "#/portal/dashboard" : "#/portal/onboarding"
       await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = ${JSON.stringify(route)}; location.reload()`)
       const disclose = async text => {

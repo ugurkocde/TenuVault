@@ -374,9 +374,10 @@ const MAIN_OVERRIDES = `(() => {
   // oib-load); comparisons, validations and runs come from demo data built on that catalog.
   const originalApi = ipcMain._invokeHandlers?.get("api")
   if (typeof originalApi !== "function") throw new Error("The app's api IPC handler was not found; cannot load OpenIntuneBaseline from GitHub")
-  // Only these public GitHub reads reach the app's handler. Everything else (deploy, fix, undo)
+  // Only public GitHub and bundled Settings Explorer reads reach the app's handler. Everything else (deploy, fix, undo)
   // would need a license check or a Microsoft token, so it is answered here or refused.
-  const PASS_THROUGH = new Set(["oib-source", "oib-versions", "oib-downloads", "oib-load"])
+  const PASS_THROUGH = new Set(["oib-source", "oib-versions", "oib-downloads", "oib-load",
+    "settings-explorer-search", "settings-explorer-get", "settings-explorer-categories"])
   const decode = (response) => JSON.parse(new TextDecoder().decode(response.body))
   const forward = async (event, body) => {
     const response = await originalApi(event, { method: "POST", path: "/api/oib", headers: { "content-type": "application/json" }, body: new TextEncoder().encode(JSON.stringify(body)) })
@@ -609,7 +610,7 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-marketing-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [desktopDir, `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.platform === "linux") args.push("--no-sandbox")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })

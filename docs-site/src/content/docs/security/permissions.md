@@ -151,12 +151,19 @@ Policy sets in **Apps and app protection** use `DeviceManagementConfiguration.Re
 
 When Intune is enabled, the app-only [Backup Reader](/backups/backup-reader/#permissions) requires the `DeviceManagementConfiguration.Read.All` application role. Without it, the scheduled backup fails its credential check before reading policies and reports “The Backup Reader is missing permissions or their admin consent” with the missing role.
 
-For missing permissions, expand **Add the missing permissions**. The four routes name exactly the missing manifest permissions for the selected access level:
+For missing permissions, select **Details** beside the missing permission count. Each of the four options lists the missing manifest permissions for the selected access level.
 
 * **Add in the app** opens a Microsoft sign-in and an exact preview before you approve additions. It requires the same tenant and account you are connected with. See [adding access to an existing registration](/getting-started/app-registration/#add-a-service-an-area-or-restore-access).
 * **Azure CLI commands**, for Bash or zsh, resolve delegated permission IDs from Microsoft's Graph service principal, read the connected registration's declared Graph scopes and add only missing scope declarations. They stop after a failed or cancelled login, a tenant mismatch, or any failed lookup or add. They never create another registration.
 * **Registration in Entra** opens API permissions for that client ID and lists the exact names to add.
 * **Text for your administrator** includes the tenant ID, client ID, permission names and next steps.
+
+<figure class="docs-screenshot" data-focus="4.4 56.7 22.5 16.8">
+  <a href="/images/screenshots/missing-permission.webp" aria-label="Open full-size screenshot of the expanded Intune permission notice with the Azure CLI, Entra, administrator and in-app options">
+    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune permission notice with the Azure CLI, Entra, administrator and in-app options" width="1640" height="1032" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example, Details lists the missing configuration permission. Expand a route to get instructions or select Add in the app.</figcaption>
+</figure>
 
 Run the CLI route as an **Application Administrator**. The Azure CLI session needs delegated **DelegatedPermissionGrant.ReadWrite.All** access. The commands add only missing `(id, type: Scope)` declarations for Microsoft Graph, so rerunning them does not append duplicates. They then merge only the missing scopes with the existing tenant-wide Microsoft Graph scopes. They update an existing grant in place with `PATCH /oauth2PermissionGrants/{id}`. Only when no tenant-wide grant exists do they use `POST /oauth2PermissionGrants`, with the registration's service principal object ID as `clientId` and the Graph service principal object ID as `resourceId`. They never delete grants or consent other pending permissions.
 
@@ -166,7 +173,12 @@ The Entra link includes both the connected tenant and client ID. The portal's **
 
 Backup and restore permission status are shown separately. If backup permissions are present but restore permissions are missing, the card says **Backup permissions are present. Restore needs: ...** and names the **Backup and restore** access level that asks for them. This does not prove a backup can read the selected types; run a backup to verify access. Choose **Backup** under **Areas and access** if you only want backup permissions requested.
 
-![Backup permissions present with a restore-only gap](/images/services/restore-only-gap-light.png)
+<figure class="docs-screenshot" data-focus="2.3 88 34 7.5">
+  <a href="/images/screenshots/restore-access.webp" aria-label="Open full-size screenshot of the Intune card showing backup permissions present and a missing restore permission">
+    <img src="/images/screenshots/restore-access.webp" alt="The Intune card showing backup permissions present and a missing restore permission" width="1610" height="1200" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand Areas and access to see which permissions the app will request. This example asks for both backup and restore access.</figcaption>
+</figure>
 
 The **Access to request** choice grants nothing and never blocks a restore the current token permits. Restore permissions are available in the in-app flow only for services with a restore capability. Choosing Backup does not request new write permissions for the tenant registration.
 
@@ -183,8 +195,6 @@ Microsoft Graph replaces `requiredResourceAccess` and the grant's `scope` value 
 After each write, the app compares the read-back with the last pre-write value. Entries outside the approved additions must be unchanged. An observed concurrent addition, revocation or other change produces a partial result that says another change happened at the same time and asks you to check in Entra, even if all requested additions are present. No further write follows that result.
 
 Declaration and consent are read back with at most four attempts per verification step. A failed or unanswered write is not automatically retried; it may have been applied, so the result explains the uncertainty and what the read-back verified. A partial result lists verified additions and permissions still missing or unverified, without promising rollback. Start a new preview to reconcile and retry. Finally the tenant token is refreshed and connection health is checked. If either fails, the result stays partial and offers Check again or another sign-in. The Backup Reader is not changed.
-
-![A missing permission with the commands, registration link and administrator request](/images/services/missing-permission-light.png)
 
 For the TenuVault app, select **Check again** in the Azure storage permissions dialog after approval. TenuVault checks with the account already selected for this tenant. If the dialog asks you to sign in, select **Sign in** and use that same account.
 

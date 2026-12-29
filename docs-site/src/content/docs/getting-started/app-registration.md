@@ -3,7 +3,7 @@ title: "Create the app registration"
 description: Create the app registration TenuVault signs in with.
 ---
 
-This setup uses an app registration that lives in your own tenant. TenuVault creates it for you: in **Set up TenuVault**, the **Connect** step has one button, **Set up with Microsoft sign-in**. You sign in once in your browser, and TenuVault creates the app registration, grants admin consent and signs you in. There is no script to run and no ID to copy.
+On the **Connect** step of **Set up TenuVault**, choose **Your own app registration** and select **Set up with Microsoft sign-in**. When you sign in once in your browser, TenuVault creates the app registration in your tenant, grants admin consent and signs you in to the app. There is no script to run and no ID to copy.
 
 You do this once per tenant. Every admin who uses TenuVault in that tenant signs in through the same app registration.
 
@@ -20,6 +20,13 @@ You need an account with **Global Administrator**, **Cloud Application Administr
    * **Grant admin consent**: tenant-wide consent for the [delegated permissions](#delegated-permissions) below, and nothing else.
    * **Microsoft may take up to 90 seconds before your browser opens again.** The registration needs time before it can be used.
 4. When Microsoft accepts sign-ins to the app registration, your browser opens once more and signs you in to TenuVault through it. There is nothing to enter this time. TenuVault continues with the **Storage** step: [Choose where backups are stored](/getting-started/choose-storage/).
+
+<figure class="docs-screenshot" data-focus="29.3 37.4 41.3 7.5">
+  <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot of the Create your TenuVault app registration screen on macOS with Set up with Microsoft sign-in">
+    <img src="/images/screenshots/setup-connect.webp" alt="The Create your TenuVault app registration screen on macOS with Set up with Microsoft sign-in" width="1376" height="1556" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose Set up with Microsoft sign-in to create the registration. The other options let you use an existing registration or ask an administrator for help.</figcaption>
+</figure>
 
 **Cancel** works in every phase of the setup. Nothing is created before you are signed in. If you cancel while TenuVault creates the app registration or grants consent, it removes the app registration it created. If you cancel while it waits for Microsoft to accept sign-ins, the app registration is complete and stays in your tenant: TenuVault says so, and the next setup uses it.
 
@@ -74,13 +81,6 @@ For the messages TenuVault shows, see [Troubleshooting](/troubleshooting/).
 ### Remove it again
 
 Delete **TenuVault Desktop** under **Entra admin center** > **App registrations**. That removes the sign-in and the consent. Backups you already saved stay where they are, on this computer or in your Azure storage.
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot: setup connect">
-    <img src="/images/screenshots/setup-connect.webp" alt="Create your TenuVault app registration, with Set up with Microsoft sign-in and the collapsed What the setup does section" width="1440" height="900" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>The built-in connection screen explains the app registration before you start Microsoft sign-in. Example tenant data. Select the image to view it full size.</figcaption>
-</figure>
 
 ## What the setup creates
 
@@ -305,7 +305,7 @@ Use the permission list shown in TenuVault when following the manual guide. The 
 
 When your first restore needs more access, the restore page lists the missing permissions for your registration. You can also open **Settings > Services and permissions** to turn on a service or opt-in area, or choose **Backup and restore** under **Areas and access** where restore is available. These choices describe the permissions to request; they grant no access by themselves.
 
-Expand **Add the missing permissions**. You can use **Add in the app**, **Azure CLI commands**, **Registration in Entra**, or **Text for your administrator**. All routes name the exact missing permissions. The Entra portal's Grant admin consent action can also approve other pending permissions, so review them first.
+Select **Details** beside the missing permission count. You can use **Add in the app**, **Azure CLI commands**, **Registration in Entra**, or **Text for your administrator**. All routes name the exact missing permissions. The Entra portal's Grant admin consent action can also approve other pending permissions, so review them first.
 
 Microsoft Graph replaces permission lists and consent scopes as a whole and offers no documented conditional update for these resources. A change by someone else in the same second can be lost. The app reads the exact value again immediately before each write to make this unlikely. Avoid simultaneous edits in Entra or another application. See the [permission safety details](/security/permissions/).
 
@@ -317,9 +317,19 @@ For **Add in the app**:
 4. Read the result. It lists the verified declaration and consent additions separately. **Permissions partly added** also lists missing or unverified permissions. If another change is observed after a write, the result stays partial and asks you to check in Entra, even when the requested additions are present. No rollback is attempted. An unanswered write may already have been applied; the app reads back before reporting and does not resend it automatically. Start a fresh preview to reconcile before retrying.
 5. The app refreshes the tenant token and checks connection health. Close the dialog and select **Check again**, then run a backup to verify access. If the token needs an interactive sign-in, use **Settings > Sign in**. The Backup Reader needs its own permissions for scheduled backups and is not changed here.
 
-![Review the exact permission additions before approving them](/images/add-permissions/preview-light.png)
+<figure class="docs-screenshot" data-focus="5.7 48.5 40 8.8">
+  <a href="/images/screenshots/permissions-preview.webp" aria-label="Open full-size screenshot of the permission preview with the delegated scope to add to tenant-wide consent">
+    <img src="/images/screenshots/permissions-preview.webp" alt="The permission preview with the delegated scope to add to tenant-wide consent" width="1440" height="1168" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Compare the scope for tenant-wide consent with the permission you intended to add. The example uses a fictional registration.</figcaption>
+</figure>
 
-![A partial result names what was verified and what remains missing](/images/add-permissions/partial-result-light.png)
+<figure class="docs-screenshot" data-focus="7.3 74.4 40 5.5">
+  <a href="/images/screenshots/permissions-partial.webp" aria-label="Open full-size screenshot of the Permissions partly added dialog showing a verified declaration and missing consent">
+    <img src="/images/screenshots/permissions-partial.webp" alt="The Permissions partly added dialog showing a verified declaration and missing consent" width="1440" height="1802" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Here the declaration was verified, but consent is still unconfirmed. Check the registration in Entra before retrying.</figcaption>
+</figure>
 
 The in-app route refuses a registration that is not a single-tenant public client with only root-path `http://localhost` or `http://127.0.0.1` redirects (with or without a port), has credentials (including federated credentials or credentials on its enterprise application), lacks tenant-wide consent for the connected scopes, or has individual Graph consent. A missing administrator role is shown as a refusal from Microsoft. Close the dialog to use the other routes or ask your administrator to review the registration. Quick setup still never changes a registration it did not create.
 

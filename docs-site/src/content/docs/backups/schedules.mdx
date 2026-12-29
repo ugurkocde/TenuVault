@@ -44,6 +44,13 @@ When choosing backup frequency as part of an [Intune disaster recovery plan](htt
 6. If needed, open **More options** to change the **Time zone** or select **Pause automatic backups between** and set **Start** and **End**.
 7. Review **Next runs**, then select **Save**.
 
+<figure class="docs-screenshot" data-focus="46.2 67.7 22 6">
+  <a href="/images/screenshots/backup-schedule.webp" aria-label="Open full-size screenshot of a weekly schedule preview">
+    <img src="/images/screenshots/backup-schedule.webp" alt="Weekly is selected with Monday, Wednesday and Friday active and two start times per day." width="2880" height="2340" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>This example previews two backups each Monday, Wednesday and Friday. Status still shows the saved daily schedule until you select Save.</figcaption>
+</figure>
+
 TenuVault confirms with **Schedule saved**. The default time is 02:00 and the default weekday is Sunday. If you see **Choose a time such as 02:00.**, correct the time and save again.
 
 To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or Enterprise coverage returns, TenuVault resumes the saved recurrence.
@@ -69,13 +76,6 @@ Next to the schedule, **Status** shows:
 | **Cloud backups (Azure)** | When [cloud backups](/backups/cloud/) are set up: their Azure schedule and how the last cloud run ended, reported by the runbook into the backup container. |
 | **Kept for** | How long backups are kept. See [Retention](/backups/storage/#retention). |
 | **Backups that did not run** | Recent automatic backups TenuVault refused to run or skipped, with the time, whether they were scheduled or started from the menu bar or tray icon, and the reason |
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-schedule.webp" aria-label="Open full-size screenshot: backup schedule">
-    <img src="/images/screenshots/backup-schedule.webp" alt="The Schedule tab groups storage, scope and the automatic runner with a status panel" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>The Schedule tab groups storage, scope and the automatic runner with a status panel. Example schedule; no backup was run. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Choose what automatic backups cover
 

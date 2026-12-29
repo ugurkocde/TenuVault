@@ -114,11 +114,11 @@ On **Choose what to restore**, expand **Recovery readiness for N objects**. For 
 
 "Readiness unavailable. Retry loading the backup." means TenuVault could not assess the object. A missing assessment is not a pass. The report assumes the harder cross-tenant case, so some items flagged for review restore without extra work in their own tenant. No tenant changes happen while you review it.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-selection.webp" aria-label="Open full-size screenshot: restore selection">
-    <img src="/images/screenshots/restore-selection.webp" alt="Inspect recovery readiness in the Items step before a recovery exercise" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.17 76.8 21.25 11">
+  <a href="/images/screenshots/restore-readiness.webp" aria-label="Open full-size screenshot. Expanded recovery readiness lists a manual action for Defender and automatic restore for BitLocker.">
+    <img src="/images/screenshots/restore-readiness.webp" alt="Expanded recovery readiness lists a manual action for Defender and automatic restore for BitLocker." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Inspect recovery readiness in the Items step before a recovery exercise. Example backup contents; no restore was performed. Select the image to view it full size.</figcaption>
+  <figcaption>In this example, BitLocker needs no manual steps. Copying Defender to another tenant requires new group targeting.</figcaption>
 </figure>
 
 ## Handle external artifacts

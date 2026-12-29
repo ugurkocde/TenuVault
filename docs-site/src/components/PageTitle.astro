@@ -3,6 +3,7 @@
 // The id must stay "_top": Starlight's skip link and table of contents point at it.
 import oibMark from "../assets/oib-mark.svg?raw";
 import WalkthroughVideo from "./WalkthroughVideo.astro";
+import ScreenshotViewer from "./ScreenshotViewer.astro";
 import { hasSectionWalkthroughs, walkthroughFor } from "../lib/walkthroughs";
 import { WALKTHROUGH_EMBED_SCRIPT, WALKTHROUGH_EMBED_STYLES } from "../lib/walkthrough-embed.mjs";
 const route = Astro.locals.starlightRoute;
@@ -39,6 +40,8 @@ const showOibMark = route.entry.id.replace(/\.mdx?$/, "") === "baselines/quick-s
 		<script is:inline set:html={WALKTHROUGH_EMBED_SCRIPT}></script>
 	</>
 )}
+
+<ScreenshotViewer />
 
 <style>
 	.oib-mark {

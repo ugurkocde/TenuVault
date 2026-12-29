@@ -98,15 +98,30 @@ Open **Settings > Services and permissions**, choose the tenant and select **Che
 | **Backup Reader lost access, your sign-in verified** | Fix the reader's access separately. A successful manual backup does not prove scheduled backups can read the same policies. |
 | **App registration replaced** | Review what the replacement lacks, add only the needed permissions, grant consent, check again and run a backup. |
 
-![The Backup Reader lost access while the admin's backup still verified the area](/images/services/reader-lost-access-dark.png)
+<figure class="docs-screenshot" data-focus="82.4 85.6 11.8 8.6">
+  <a href="/images/screenshots/reader-access-warning.webp" aria-label="Open full-size screenshot of the Backup Reader warning">
+    <img src="/images/screenshots/reader-access-warning.webp" alt="Intune access verified with the administrator account while the Backup Reader has lost access under Configuration and compliance" width="1552" height="814" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Details under the affected area. In this example the administrator could read a type the Backup Reader could no longer access.</figcaption>
+</figure>
 
 If the Azure CLI route stops after login or reports a tenant mismatch, no later permission command runs. Sign in to the connected tenant and rerun. Run as an Application Administrator with delegated DelegatedPermissionGrant.ReadWrite.All access or a documented higher permission. The commands merge only the missing delegated scopes into an existing tenant-wide Graph grant with PATCH, or POST a new grant if none exists. They never delete grants. An earlier permission declaration can remain saved if a later step fails; if a request gets no answer, check consent before rerunning. They stop before any change when individual Graph consent exists; ask your administrator to merge the missing scopes without replacing those grants. Entra's Grant admin consent action also includes other pending permissions.
 
-![A storage token refusal has storage-specific next steps](/images/services/storage-consentMissing-dark.png)
+<figure class="docs-screenshot" data-focus="66.3 83.1 28.6 13.6">
+  <a href="/images/screenshots/storage-consent-warning.webp" aria-label="Open full-size screenshot of the storage consent warning">
+    <img src="/images/screenshots/storage-consent-warning.webp" alt="The Backup storage card reports missing consent and shows AADSTS65001 while the other two connections are available" width="1654" height="830" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check which card shows the error. Here AADSTS65001 applies to the storage token, so review Azure Storage permissions and consent.</figcaption>
+</figure>
 
 The change list may include a dated observation from an earlier sign-in. It does not describe the current account's role or permissions. Health is advisory; it never blocks starting a backup. For a **Coverage incomplete** backup, read the result lines for each type that was not read in full before relying on that backup for recovery.
 
-![A completed backup with incomplete coverage and reasons for the unread types](/images/services/backup-incomplete-light.png)
+<figure class="docs-screenshot" data-focus="76.1 38.5 13.6 4.6">
+  <a href="/images/screenshots/backup-coverage-warning.webp" aria-label="Open full-size screenshot of the incomplete backup result">
+    <img src="/images/screenshots/backup-coverage-warning.webp" alt="Backup Progress shows 36 policies saved but lists two unread Entra ID types under Details" width="1096" height="1328" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Details even if policies were saved. This example lists a refused read for Authentication methods policy and missing access for Terms of use.</figcaption>
+</figure>
 
 ## License
 
