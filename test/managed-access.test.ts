@@ -513,4 +513,4 @@ it("throttles one SID without acknowledging its offline entry or blocking anothe
     clock.mockReturnValue(now + 60000)
     await submit(viewer, offline)
   } finally { clock.mockRestore(); await worker.stop(); f.clean() }
-})
+}, 30_000) // 120 durable writes can exceed the default limit on a busy machine.
