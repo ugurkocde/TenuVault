@@ -53,6 +53,31 @@ afterEach(() => { setCisBenchmarksPlanProvider(null); setInternalCisBenchmarksEn
 const PLAN_ENDED = { feature: "cisRemediation", message: upgradeMessage("cisRemediation") }
 
 describe("CIS remediation deploy", () => {
+  it.each(["assignment", "dialog", "non-dialog"])("keeps only non-dialog plan evidence when the %s freeze fails", async mode => {
+    const { deps, tenant } = setup()
+    const policy = tenant.addPolicy({ name: "Synthetic policy", settings: [setting(DEF_A, "fake-off")], assignments: [] })
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: String(policy.id), policyName: "Synthetic policy", value: null }] })]
+    const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic", runId: "test-run", assessedAt: new Date().toISOString(), policyCount: 1, findings }
+    saveWorkspace({ ...loadWorkspace(TENANT_A, "cis-benchmarks"), history: [{ assessment, policies: parsePolicies(policies) }] })
+    const post = (body: Record<string, unknown>) => call(cisRoutes(deps), "/api/cis-remediation", { tenantId: TENANT_A, policyId: policy.id, runId: assessment.runId, findingKey: "0:0", ...body })
+    const input = mode === "assignment"
+      ? { action: "assignment-plan", base: (await post({ action: "assignment-scope" })).body.base, assignment: { allUsers: true }, confirmBroad: true, assignmentTitle: "Scope" }
+      : { action: "plan", dialog: mode === "dialog", title: "Test", reference: assessment.reference, policies, findings, selectedFindingKeys: ["0:0"] }
+    const graph = tenant.graph(false)
+    let reads = 0
+    deps.graph = async () => async (method, path, body, options) => {
+      if (method === "GET" && path.split("?")[0] === `deviceManagement/configurationPolicies/${policy.id}` && ++reads === 2) throw new Error("Freeze read failed")
+      return graph(method, path, body, options)
+    }
+    const response = await post(input)
+    expect(response.status).toBe(502)
+    expect(response.body.error).toContain("Freeze read failed")
+    const list = await post({ action: "list" })
+    expect(list.body.deployments).toMatchObject(mode === "non-dialog"
+      ? [{ status: "blocked", changeSetId: null, summary: expect.stringContaining("Freeze read failed") }]
+      : [])
+  })
+
   it("merges live scope, refuses a stale merge, and only writes the reviewed assignments", async () => {
     const context = setup()
     const retained = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
