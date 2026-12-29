@@ -247,7 +247,7 @@ TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and
 A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. The metadata must still fit within 32 MiB after import adds the source tenant, archive fingerprint and review time. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 
 :::danger
-The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including encrypted OMA-URI values in plain text. Protect it like the configuration itself.
+The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including any OMA-URI secrets the backup captured. The read-only Backup Reader receives only masked values. Protect it like the configuration itself.
 :::
 
 ## Import a backup from a ZIP file

@@ -11,7 +11,12 @@ const files = readdirSync(docs, { recursive: true }).filter(name => /\.mdx?$/.te
 const pages = files.map(name => ({ path: join(docs, name), text: readFileSync(join(docs, name), 'utf8') }))
 const referenced = new Set(pages.flatMap(page =>
   [...page.text.matchAll(/src="\/images\/screenshots\/([\w-]+)\.webp"/g)].map(match => match[1])))
-const assets = process.argv.length > 2 ? new Set(process.argv.slice(2)) : referenced
+// The Windows artifact contains just the final WebPs. Re-read their dimensions
+// on installation so platform font differences never require copying Markdown.
+const installed = process.argv[2] === '--sync-shared'
+const assets = installed || process.argv[2] === '--shared'
+  ? new Set([...referenced].filter(name => name.startsWith('shared-')))
+  : process.argv.length > 2 ? new Set(process.argv.slice(2)) : referenced
 
 // Most scenes are already framed by the Electron runner. Fixed crops below are in
 // source pixels (left, top, width, height) at the sizes documented in SCREENSHOTS.md.
@@ -38,19 +43,19 @@ mkdirSync(destination, { recursive: true })
 let bytes = 0
 for (const name of assets) {
   if (!referenced.has(name)) throw new Error('No documentation figure uses ' + name)
+  const output = join(destination, name + '.webp')
   const [source, left, top, width, height] = frames[name] ?? []
   const candidates = source ? [source] : groups.map(group => group + '/' + name)
-  const input = candidates.map(path => join(root, 'out/docs-' + path + '.png')).find(existsSync)
+  const input = installed ? output : candidates.map(path => join(root, 'out/docs-' + path + '.png')).find(existsSync)
   if (!input) throw new Error(`Missing capture: ${name}. Run the capture commands in docs-site/SCREENSHOTS.md.`)
   const image = sharp(input)
   if (width) image.extract({ left, top, width, height })
-  const output = join(destination, name + '.webp')
-  const metadata = await image.webp({ lossless: true, effort: 5 }).toFile(output)
-  bytes += metadata.size
+  const metadata = installed ? await image.metadata() : await image.webp({ lossless: true, effort: 5 }).toFile(output)
+  bytes += metadata.size ?? 0
   for (const page of pages) {
     const pattern = new RegExp(`(src="/images/screenshots/${name}\\.webp"[^>]*?width=")[^"]+(" height=")[^"]+(")`, 'g')
     page.text = page.text.replace(pattern, `$1${metadata.width}$2${metadata.height}$3`)
   }
 }
 for (const page of pages) if (page.text !== readFileSync(page.path, 'utf8')) writeFileSync(page.path, page.text)
-console.log(`Published ${assets.size} lossless WebP captures (${(bytes / 1024 / 1024).toFixed(2)} MiB).`)
+console.log(installed ? `Updated dimensions for ${assets.size} shared captures.` : `Published ${assets.size} lossless WebP captures (${(bytes / 1024 / 1024).toFixed(2)} MiB).`)

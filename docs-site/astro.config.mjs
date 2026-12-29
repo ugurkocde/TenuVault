@@ -151,6 +151,7 @@ export default defineConfig({
 						{ label: 'Create a storage account', slug: 'getting-started/create-storage-account' },
 						{ label: 'Run your first backup', slug: 'getting-started/first-backup' },
 						{ label: 'Work with other admins in one tenant', slug: 'getting-started/multiple-admins' },
+						{ label: 'Assign roles on a shared Windows server', slug: 'getting-started/service-roles' },
 						{ label: 'App sign-in without an administrator session', slug: 'getting-started/app-sign-in' },
 					],
 				},

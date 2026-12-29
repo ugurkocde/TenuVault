@@ -160,6 +160,17 @@ More on licenses: [Activate and manage your license](/licensing/manage/).
 
 For a backup access problem, open **Settings > Services and permissions** for the affected tenant. Expand **Areas and access** on the Entra ID, Conditional Access or Intune row to review missing permissions and the last backup result.
 
+## Shared Windows service access
+
+<!-- nightly-roles -->
+
+* **Access denied by the Windows service.** Check the Windows account, group membership and assigned workload. Sign out of Windows and back in after a group change.
+* **Cannot verify Windows service access.** Check that the tenant service is running and that both versions support roles. Reconnect in **Settings > Storage and recovery > Shared administration**.
+* **A colleague changed access.** Select **Reload** beside the message. Review their changes before editing again. For **Policy changed**, use **Reload shared settings** instead.
+* **An Administrator must update the Azure watcher.** Your personal changes do not replace the watcher’s previous alerts. Ask an Administrator to [update the watcher](/notifications/#shared-windows-service-notifications).
+
+See [service messages and recovery steps](/getting-started/service-roles/#troubleshoot-by-message).
+
 ## Backup
 
 | Message | Cause | Fix |
@@ -248,7 +259,7 @@ For a backup access problem, open **Settings > Services and permissions** for th
 | No backups to restore from | The tenant has no backup with items, or its only backup is still running. | Run a backup first. |
 | This backup did not complete fully, so some items may be missing from it. | The chosen backup stopped early or had failures. | Items that were saved restore normally. Pick another backup if the item you need is missing. |
 | Intune does not let apps download installer files. Upload the installer again to restore this app. | The configuration-backup wizard has app metadata but no installer payload. | If you captured this supported Win32 installer earlier, use [App Backup's restore flow](/apps/app-backup/#restore-to-the-same-or-another-tenant). Otherwise obtain and upload the original installer through Intune. See [What cannot be restored](/restore/limitations/). |
-| This backup holds a masked OMA-URI value (****). Create a new backup to restore it; restoring would send **** to devices. | The backup captured a secret as `****`. | Run a new backup, then restore from it. |
+| This backup holds a masked OMA-URI value (****). Create a new backup to restore it; restoring would send **** to devices. | Microsoft masked the secret for the read-only Backup Reader. | Run a manual backup with Intune restore access. Check that it captured the value before restoring. |
 | This is the tenant default. Restore updates it in place. / This is the default branding. Restore updates it in place. | Defaults cannot be copied. | Use **Replace in place**. |
 | Replace only: this object cannot be copied. | Shown in **Replace in place** mode for items that cannot be restored as copies. | Keep **Replace in place** for this item. |
 | This backup does not record its tenant. Restore it as a copy instead. | Neither the backup's `metadata.json` nor its ownership marker names a tenant, so TenuVault cannot tell it belongs to this tenant. Only backups from very old versions look like this. | Restore it as an unassigned copy, or restore from a newer backup. See [When replace in place is blocked](/restore/modes/#when-replace-in-place-is-blocked). |

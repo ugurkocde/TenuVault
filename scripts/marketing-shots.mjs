@@ -610,6 +610,10 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-marketing-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [desktopDir, `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
+if (process.env.DOCS_SHOTS_ONLY === "windows") {
+  args.push("--proxy-server=http://127.0.0.1:1", "--lang=en-US")
+  if (process.platform === "darwin") args.push("--use-mock-keychain")
+}
 if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
