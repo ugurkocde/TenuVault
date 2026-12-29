@@ -10,7 +10,7 @@ import type { BackupEngineDeps, RunTokens } from "../backup/engine"
 import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/constants"
 import { backupStoragePath } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
-import { AuditStorageService } from "~/lib/audit/storage"
+import { AuditConflictError, AuditStorageService } from "~/lib/audit/storage"
 import { validEntry, readyForDelivery, quarantineDamagedEvents, moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -121,9 +121,11 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
         new Date(input.timestamp).toISOString() !== input.timestamp || Date.parse(input.timestamp) < Date.UTC(2000, 0) ||
         Date.parse(input.timestamp) > Date.now() + 300000 || input.details?.source === "windows-service" ||
         input.details?.serviceAction !== undefined || ["Change service access", "Windows service activity"].includes(input.action) ||
-        [input.user.name, input.user.id, input.user.email].some(value =>
-          /^(service|system|windows service|backup reader|backup reader service principal|cloud managed identity|tenuvault cloud backup|system@tenuvault.com|S-1-[0-9-]+)$/i.test(String(value).trim()))) throw new ServiceError("invalid")
+        input.job?.producer !== "backup-reader" && [input.user.name, input.user.id, input.user.email].some(value =>
+          /^(service|system|windows service|backup reader|desktop backup reader|backup reader service principal|cloud managed identity|tenuvault cloud backup|system@tenuvault.com|S-1-[0-9-]+)$/i.test(String(value).trim()))) throw new ServiceError("invalid")
       const entry = projectEntry({ ...input, windowsSid, desktopReceivedAt: new Date().toISOString(),
+        user: input.job?.producer === "backup-reader"
+          ? { tenantId: tenant, id: "desktop", name: "Desktop Backup Reader", email: "" } : input.user,
         details: { ...input.details, source: "desktop" },
         job: input.job && { ...input.job, producer: "desktop", producerPrincipalId: undefined, deliveredByPrincipalId: undefined,
           registrationId: undefined } })
@@ -131,7 +133,11 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
       // outbox entry until the service confirms delivery.
       const storage = new AuditStorageService({ storageAccountName: account, fetch, provisionContainer: local,
         accessToken: local ? "" : await reader().storage() })
-      await storage.deliver(entry, false)
+      try { await storage.deliver(entry, false) }
+      catch (error) {
+        if (error instanceof AuditConflictError) throw new ServiceError("invalid")
+        throw error
+      }
     },
     activity(event: Activity) {
       const success = event.result === "succeeded"

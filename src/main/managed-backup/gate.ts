@@ -286,7 +286,14 @@ export class AccessGate {
         }
         const restore = status.rights?.restore ?? []
         if (metadata && permission === "restore" && id === String(body.tenantId).toLowerCase()) metadata.restoreWorkloads = restore
-        const stored = permission === "restore" ? storedWorkloads(id, path, body, restore) : undefined
+        let stored: readonly Workload[] | undefined
+        if (permission === "restore") {
+          try { stored = storedWorkloads(id, path, body, restore) }
+          catch (error) {
+            this.options.audit?.(id, permission, WORKLOADS, true)
+            throw error
+          }
+        }
         const scope = stored ?? (path === "/api/backup/start" ? safety :
           path === "/api/identity-recovery" || path === "/api/restore-safety" ? ["entra"] as const :
           path === "/api/revert-policy" ? requestWorkloads({ backupPath: body.backupPath }) :

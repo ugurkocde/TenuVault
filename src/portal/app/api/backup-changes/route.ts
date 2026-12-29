@@ -6,7 +6,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { listLargeBackupPages, listOrdinaryBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
 import { backupChangeSearch, comparable, type BackupFingerprint } from "../../../../shared/intune/backup-changes"
-import { containsRedaction } from "../../../../main/mcp/redactor"
+import { serviceComparison } from "../../../../shared/redaction"
 import { compareObjects } from "../detect-drifts/route"
 import { withoutUnreadAssignments } from "../../../../shared/intune/read"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
@@ -101,11 +101,8 @@ export async function POST(request: NextRequest) {
         ])
         if (!before || !after) return hidden ? null : base
         // Field level changes, capped so one large policy does not flood the response.
-        const fields = compareObjects(...withoutUnreadAssignments(type, before, after)).slice(0, 50)
-        if (containsRedaction(before) || containsRedaction(after)) {
-          if (!warnings.includes("Redacted values were not compared.")) warnings.push("Redacted values were not compared.")
-          if (!fields.length) return null
-        }
+        const fields = compareObjects(...serviceComparison(hidden, ...withoutUnreadAssignments(type, before, after))).slice(0, 50)
+        if (hidden && !fields.length) return null
         return { ...base, fields }
       }),
     )

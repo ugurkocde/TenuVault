@@ -189,7 +189,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     publishing.add(task)
   }) : undefined
   const broker = historyBroker(tenant, account, serviceFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
-    createHmac("sha256", master).update("history projection v1:" + tenant).digest())
+    createHmac("sha256", master).update("history projection v1:" + tenant).digest(), shutdown.signal)
   const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
   let controller = new AbortController()
   let delivery: Promise<void> | undefined

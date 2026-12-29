@@ -500,6 +500,7 @@
     "acceptGap": "Hiaat in audittrail accepteren",
     "accept": "Accepteren",
     "knownGap": "Bekend hiaat",
+    "desktopBackupReader": "Backup Reader van de desktop-app",
     "deviceDamage": "Beschadigde wachtrij op dit apparaat",
     "queueDamage": "Beschadigd wachtrij-item",
     "timeUnknown": "Tijd onbekend",

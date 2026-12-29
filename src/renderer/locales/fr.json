@@ -500,6 +500,7 @@
     "acceptGap": "Accepter une lacune du journal",
     "accept": "Accepter",
     "knownGap": "Lacune connue",
+    "desktopBackupReader": "Backup Reader de l’application de bureau",
     "deviceDamage": "File endommagée sur cet appareil",
     "queueDamage": "Entrée de file endommagée",
     "timeUnknown": "Heure inconnue",

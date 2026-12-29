@@ -102,7 +102,7 @@ it("enables a saved roles database with a reset and limits client stalls indepen
   const installer = readFileSync("native/managed-backup/Install-TenuVaultService.ps1", "utf8")
   expect(installer).toContain("$administrator '' ([bool]$savedRoles)")
   const host = readFileSync("native/managed-backup/Service.cs", "utf8")
-  expect(host).toMatch(/timeout.Change\(Timeout.Infinite,[\s\S]*response = Read\(workerResponses[\s\S]*timeout.Change\(2500,[\s\S]*pipe.Write\(bytes,[\s\S]*timeout.Change\(2500,[\s\S]*WaitForPipeDrain/)
+  expect(host).toMatch(/timeout.Change\(Timeout.Infinite,[\s\S]*response = Read\(workerResponses[\s\S]*arm\(\);\s*pipe.Write\(bytes,[\s\S]*arm\(\);[\s\S]*input.ReadByte\(\)/)
 })
 
 it("retains only the format of recognized encoded settings and hides malformed values", () => {
@@ -120,8 +120,12 @@ it("hides nested presentation names without hiding the policy name", () => {
 
 it("waits for the previous connection to release its timer and probes busy before idle eviction", () => {
   const host = readFileSync("native/managed-backup/Service.cs", "utf8")
-  expect(host).toMatch(/lock \(connectionLock\)[^{]*\{\s*if \(generation == connection\) try \{ pipe.Disconnect/)
-  expect(host).toMatch(/finally\s*\{\s*lock \(connectionLock\)\s*\{\s*\+\+generation;/)
+  expect(host).not.toContain("WaitForPipeDrain")
+  expect(host.match(/pipe\.Disconnect\(\)/g)).toHaveLength(1)
+  expect(host).toMatch(/lock \(connectionLock\)\s*\{\s*if \(generation != connection \|\| !stall.IsRunning[\s\S]*CancelIoEx\(pipe.SafePipeHandle, IntPtr.Zero\)/)
+  expect(host).toContain("timeout.Change(2500, 100)")
+  expect(host).toMatch(/pipe.WaitForConnection\(\);\s*acceptFailures = 0;[\s\S]*listener accept failed repeatedly[\s\S]*Environment.Exit\(1\)[\s\S]*var request = Read/)
+  expect(host).toMatch(/finally\s*\{\s*lock \(connectionLock\)\s*\{\s*\+\+generation;\s*try \{ pipe.Disconnect/)
   const smoke = readFileSync("scripts/managed-service-smoke.ps1", "utf8")
-  expect(smoke).toMatch(/--no-wait[\s\S]*LASTEXITCODE -ne 5[\s\S]*Idle client[\s\S]*Unread response/)
+  expect(smoke).toMatch(/--no-wait[\s\S]*LASTEXITCODE -ne 5[\s\S]*half frame[\s\S]*close mid-reply[\s\S]*elapsedMs[\s\S]*Incomplete large activity reply/)
 })

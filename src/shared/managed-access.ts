@@ -113,12 +113,12 @@ export interface ManagedChannel {
   signRequests?: boolean
 }
 export interface ChannelStatus { kind: ManagedChannel["kind"]; host: string; hasSecret: boolean; signed: boolean }
-export type HistoryRequest = { container: string } & (
+export type HistoryRequest = { container: string; continuation?: string } & (
   { operation: "list"; prefix?: string; marker?: string; delimiter?: "/" } |
   { operation: "batch"; names: string[] } |
   { operation: "get"; name: string; offset?: number; digest?: string })
 export type HistoryFile = { data: string; digest: string; redacted: boolean; next?: number; size: number } | { missing: true }
-export type HistoryPage = { files: (HistoryFile | { unverified: true })[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string } |
+export type HistoryPage = { continuation: string } | { files: (HistoryFile | { unverified: true })[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string } |
   HistoryFile
 export interface DesktopEvent {
   action: "restore" | "revert" | "backup" | "export" | "compare" | "report" | "settings"

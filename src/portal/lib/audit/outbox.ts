@@ -79,7 +79,7 @@ export function queuedAccounts(): string[] { return Object.keys(read()) }
 const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)
 // A window stays mutable only while it is excluded from all delivery paths.
 export function readyForDelivery(entry: AuditLogEntry): boolean {
-  if (entry.details?.source === "windows-service" && entry.details.serviceAction && entry.details.outcome === "refused") {
+  if (entry.details?.source === "windows-service" && entry.details.serviceAction && (entry.details.outcome === "refused" || entry.details.outcome === "failed")) {
     return minute(entry) < Math.floor(Date.now() / 60000)
   }
   return (entry.action !== 'Write refused' && entry.action !== 'Write failed') || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
@@ -116,6 +116,15 @@ export function moveEvent(from: string, to: string, entry: AuditLogEntry) {
   if (!source.some(item => item.id === entry.id && item.user.tenantId === entry.user.tenantId)
     || target.some(item => item.id === entry.id) || target.length >= 10000) throw new Error('Audit retry queue cannot be read')
   write({ ...pending, [from]: source.filter(item => item.id !== entry.id), [to]: [...target, entry] })
+}
+
+// Only remove a permanently refused desktop event after preserving its
+// projected evidence in the encrypted store and recording the coverage gap.
+export function quarantineRejected(account: string, entry: AuditLogEntry, report: () => void) {
+  if (!store || !pendingEvents(account).some(item => item.id === entry.id)) return
+  store.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify({ account, rejected: projectEntry(entry) }))
+  report()
+  acknowledgeEvent(account, entry.id)
 }
 
 export function acknowledgeEvents(account: string, ids: ReadonlySet<string>): void {

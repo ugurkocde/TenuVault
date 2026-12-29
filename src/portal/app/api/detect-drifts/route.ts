@@ -16,7 +16,7 @@ import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shar
 import { backupRef, DriftPairError, selectBackupPair, summarizeDrifts, type BackupMetadata, type Drift, type DriftChange, type DriftResult, type DriftScanProgress, type DriftWarning, type SelectedBackup } from "../../../../shared/intune/drift"
 import { CANCELLED_HEADER, driftScanHooks, type DriftScanHooks } from "~/lib/drift/scan-hooks"
 import { mapLimit } from "../../../../shared/map-limit"
-import { redactionMarker } from "../../../../shared/redaction"
+import { serviceComparison } from "../../../../shared/redaction"
 import { REDACTED, redactEncryptedValues, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
@@ -567,6 +567,9 @@ async function detectDrifts(
     }
     try {
       const policyType = getPolicyType(task.name)
+      const folder = task.name.split("/")[0]
+      const projected = [olderBackup, newerBackup].some(({ metadata }) =>
+        Array.isArray(metadata.RedactedFolders) && metadata.RedactedFolders.includes(folder))
       if (task.change === 'added') {
         const policyContent = await read(task.newer!, newerBackup.name)
         const likelyRestoredCopy = [policyContent?.displayName, policyContent?.name].some(name => typeof name === 'string' && name.startsWith('[Restored]'))
@@ -581,7 +584,7 @@ async function detectDrifts(
           description: `New ${policyType} policy added`,
           impact: determineImpact(policyType, "added", policyContent),
           ...(likelyRestoredCopy ? { likelyRestoredCopy: true } : {}),
-          ...(options.documentItems && policyContent ? { changes: documentItem(policyContent, "added") } : {}),
+          ...(options.documentItems && policyContent ? { changes: documentItem(serviceComparison(projected, policyContent, null)[0], "added") } : {}),
         }
       }
       if (task.change === 'deleted') {
@@ -597,13 +600,13 @@ async function detectDrifts(
           description: `${policyType} policy deleted`,
           impact: determineImpact(policyType, "deleted", policyContent),
           ...restoreBlockers(task.name, policyContent),
-          ...(options.documentItems && policyContent ? { changes: documentItem(policyContent, "deleted") } : {}),
+          ...(options.documentItems && policyContent ? { changes: documentItem(serviceComparison(projected, policyContent, null)[0], "deleted") } : {}),
         }
       }
       const [newerContent, olderContent] = await Promise.all([read(task.newer!, newerBackup.name), read(task.older!, olderBackup.name)])
       // Without both versions there is nothing to compare; the warning says which file is missing.
       if (!newerContent || !olderContent) return null
-      const compared = withoutUnreadAssignments(typeOfFile(task.name), olderContent, newerContent)
+      const compared = serviceComparison(projected, ...withoutUnreadAssignments(typeOfFile(task.name), olderContent, newerContent))
       const changes = options.documentItems ? redactedChanges(compared[0], compared[1]) : compareObjects(...compared)
       if (changes.length === 0) return null
       const previousName = olderContent?.displayName || olderContent?.name
@@ -773,7 +776,6 @@ export function compareObjects(
   path: string = '',
   context: any = { parent: null, arrayIndex: null }
 ): { field: string; oldValue: any; newValue: any; displayName?: string; secret?: true }[] {
-  if (redactionMarker(oldObj) || redactionMarker(newObj)) return []
   if (path === '') {
     oldObj = withoutTokenSync(roleAssignmentSnapshot(oldObj, "arrays"))
     newObj = withoutTokenSync(roleAssignmentSnapshot(newObj, "arrays"))
@@ -858,7 +860,6 @@ export function compareObjects(
     
     const oldValue = oldObj?.[key]
     const newValue = newObj?.[key]
-    if (redactionMarker(oldValue) || redactionMarker(newValue)) continue
     const currentPath = path ? `${path}.${key}` : key
     
     if (typeof oldValue === 'object' && typeof newValue === 'object' && oldValue !== null && newValue !== null) {

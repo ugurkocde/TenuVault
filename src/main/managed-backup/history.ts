@@ -13,17 +13,54 @@ import type { AccessGate } from "./gate"
 const projected = new WeakSet<Response>()
 export const projectedRead = (response: Response) => projected.has(response)
 
-type Send = (query: HistoryRequest) => Promise<HistoryPage>
-type Waiting = { name: string; resolve: (file: HistoryFile) => void; reject: (error: unknown) => void }
+type Send = (query: HistoryRequest, signal?: AbortSignal) => Promise<HistoryPage>
+type Waiting = { signal: AbortSignal; name: string; resolve: (file: HistoryFile) => void; reject: (error: unknown) => void }
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 const missing = () => new Response(null, { status: 404 })
 const invalid = () => new Error(ACCESS_ERRORS.unverified)
+
+function deadline(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(15 * 60_000)
+  return signal ? AbortSignal.any([signal, timeout]) : timeout
+}
+
+function abortable<T>(work: Promise<T>, signal: AbortSignal) {
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    if (signal.aborted) abort()
+    else signal.addEventListener("abort", abort, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+  })
+}
 
 export class HistoryReader {
   private queues = new Map<string, Waiting[]>()
   constructor(private send: Send) {}
 
-  private first(container: string, name: string) {
+  private active = 0
+  private waiting: (() => void)[] = []
+
+  private async exchange(query: HistoryRequest, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (this.active >= 2) await new Promise<void>(resolve => this.waiting.push(resolve))
+    else this.active++
+    try {
+      for (;;) {
+        signal.throwIfAborted()
+        const page = await abortable(this.send(query, signal), signal)
+        if (!("continuation" in page)) return page
+        if (!page.continuation) throw invalid()
+        query = { ...query, continuation: page.continuation }
+        await abortable(new Promise(resolve => setTimeout(resolve, 150)), signal)
+      }
+    } finally {
+      const next = this.waiting.shift()
+      if (next) next()
+      else this.active--
+    }
+  }
+
+  private first(container: string, name: string, signal: AbortSignal) {
     return new Promise<HistoryFile>((resolve, reject) => {
       let queue = this.queues.get(container)
       if (!queue) {
@@ -31,7 +68,7 @@ export class HistoryReader {
         this.queues.set(container, queue)
         setImmediate(() => void this.flush(container))
       }
-      queue.push({ name, resolve, reject })
+      queue.push({ name, signal, resolve, reject })
     })
   }
 
@@ -39,9 +76,18 @@ export class HistoryReader {
     const queue = this.queues.get(container)!
     this.queues.delete(container)
     while (queue.length) {
-      const names = queue.slice(0, 16).map(entry => entry.name)
+      if (queue[0]!.signal.aborted) {
+        const entry = queue.shift()!
+        entry.reject(entry.signal.reason)
+        continue
+      }
+      const group = queue.slice(0, 16)
+      const names = group.map(entry => entry.name)
+      const controller = new AbortController()
+      const cancel = () => { if (group.every(entry => entry.signal.aborted)) controller.abort() }
+      for (const entry of group) entry.signal.addEventListener("abort", cancel, { once: true })
       try {
-        const page = await this.send({ operation: "batch", container, names })
+        const page = await this.exchange({ operation: "batch", container, names }, controller.signal)
         if (!("files" in page) || !page.files.length || page.files.length > names.length) throw invalid()
         for (const file of page.files) {
           const entry = queue.shift()!
@@ -50,12 +96,14 @@ export class HistoryReader {
         }
       } catch (error) {
         for (const entry of queue.splice(0, names.length)) entry.reject(error)
-      }
+      } finally { for (const entry of group) entry.signal.removeEventListener("abort", cancel) }
     }
   }
 
-  async read(container: string, name: string, original: boolean) {
-    const first = await this.first(container, name)
+  async read(container: string, name: string, original: boolean, abort?: AbortSignal) {
+    const signal = deadline(abort)
+    signal.throwIfAborted()
+    const first = await abortable(this.first(container, name, signal), signal)
     if ("missing" in first) return missing()
     const { size, digest, redacted } = first
     if (original && redacted) throw invalid()
@@ -63,7 +111,7 @@ export class HistoryReader {
     const parts = [Buffer.from(first.data, "base64")]
     let offset = parts[0]!.length
     while (offset < size) {
-      const part = await this.send({ operation: "get", container, name, offset, digest })
+      const part = await abortable(this.exchange({ operation: "get", container, name, offset, digest }, signal), signal)
       if (!("data" in part) || !part.data || part.digest !== digest || part.redacted !== redacted || part.size !== size) throw invalid()
       const bytes = Buffer.from(part.data, "base64")
       if (!bytes.length) throw invalid()
@@ -78,10 +126,11 @@ export class HistoryReader {
     return response
   }
 
-  async list(container: string, query: URLSearchParams, marker?: string) {
+  async list(container: string, query: URLSearchParams, marker?: string, abort?: AbortSignal) {
+    const signal = deadline(abort)
     const delimiter = query.get("delimiter")
     if (delimiter && delimiter !== "/") throw invalid()
-    const page = await this.send({ operation: "list", container, marker, prefix: query.get("prefix") ?? "", delimiter: delimiter ? "/" : undefined })
+    const page = await abortable(this.exchange({ operation: "list", container, marker, prefix: query.get("prefix") ?? "", delimiter: delimiter ? "/" : undefined }, signal), signal)
     if ("missing" in page) return missing()
     if (!("entries" in page)) throw invalid()
     const entries = page.entries.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
@@ -136,7 +185,7 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
               { headers: { "content-type": "application/xml" } })
           }
         }
-        const result = await reader.list(container, query, marker.slice("service:".length) || undefined)
+        const result = await reader.list(container, query, marker.slice("service:".length) || undefined, request.signal)
         return own && result.status === 404 ? new Response("<EnumerationResults><Blobs/><NextMarker /></EnumerationResults>") : result
       }
       if (!parts.length) return own?.(request) ?? missing()
@@ -160,7 +209,7 @@ export function sharedHistory(gate: AccessGate, session: (tenant: string) => Sen
           if (localManifest.status !== 404) return localManifest.ok ? personal : localManifest
         }
       }
-      const result = await reader.read(container, parts.map(decodeURIComponent).join("/"), !!executionMetadata.getStore()?.requiresOriginal)
+      const result = await reader.read(container, parts.map(decodeURIComponent).join("/"), !!executionMetadata.getStore()?.requiresOriginal, request.signal)
       return request.method === "HEAD" ? new Response(null, result) : result
     },
   }

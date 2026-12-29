@@ -500,6 +500,7 @@
     "acceptGap": "Accept audit gap",
     "accept": "Accept",
     "knownGap": "Known gap",
+    "desktopBackupReader": "Desktop Backup Reader",
     "deviceDamage": "Damaged queue on this device",
     "queueDamage": "Damaged queue entry",
     "timeUnknown": "Time unknown",

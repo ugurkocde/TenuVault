@@ -414,3 +414,56 @@ it("lets a raw export viewer recover copies without editing or inspecting the bu
   expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "history" })
   expect(container.textContent).toContain("Import recovery index")
 })
+
+it.each(["Access", "Schedule", "Notifications"])("preserves the %s draft through an outage and reconnect", async section => {
+  await connect("administrator")
+  await click(section)
+  if (section === "Access") await click("Add assignment")
+  if (section === "Notifications") await click("Add channel")
+  const input = container.querySelector<HTMLInputElement>(section === "Schedule" ? 'input[type="time"]' : "form input")!
+  const value = section === "Schedule" ? "03:30" : section === "Access" ? "Contoso" : "https://alerts.example.org/channel"
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  if (section === "Notifications") {
+    mocks.saveChannels.mockRejectedValueOnce(new Error(SERVICE_BUSY))
+    await click("Replace all channels")
+    expect(mocks.saveChannels).toHaveBeenCalledWith("tenant", [expect.objectContaining({ url: value })])
+    expect(input.value).toBe(value)
+  }
+  mocks.managed.mockRejectedValueOnce(new Error("Cannot reach"))
+  await click("Reload shared settings")
+  expect(input.isConnected).toBe(true)
+  expect(input.matches(":disabled")).toBe(true)
+  await click("Reload shared settings")
+  expect(input.isConnected).toBe(true)
+  expect(input.matches(":disabled")).toBe(false)
+  expect(input.value).toBe(value)
+})
+
+it("keeps a disabled notification draft when effective access temporarily cannot be read", async () => {
+  const rights = effectiveRights([{ sid, role: "administrator", workloads: WORKLOADS }], [sid])
+  const effectiveAccess = vi.fn().mockResolvedValue({ governed: true, available: true, mode: "roles", rights })
+  let changed: (id: string) => void
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess, onAccessChanged: (fn: typeof changed) => { changed = fn; return () => {} },
+  } } })
+  await connect("administrator")
+  await click("Notifications")
+  await click("Add channel")
+  const input = container.querySelector<HTMLInputElement>('input[type="password"]')!
+  input.value = "https://alerts.example.org/channel"
+  effectiveAccess.mockRejectedValueOnce(new Error("offline"))
+  await act(async () => changed("tenant"))
+  expect(input.isConnected && input.matches(":disabled")).toBe(true)
+  await act(async () => changed("tenant"))
+  expect(input.isConnected && input.matches(":enabled")).toBe(true)
+  expect(input.value).toBe("https://alerts.example.org/channel")
+})
+
+it("keeps configuration available to a scoped administrator without letting them reschedule a broader policy", async () => {
+  await connect("administrator", { rights: effectiveRights([{ sid, role: "administrator", workloads: ["intune"] }], [sid]) })
+  expect(buttons()).toContain("Configuration")
+  expect(buttons()).not.toContain("Schedule")
+})

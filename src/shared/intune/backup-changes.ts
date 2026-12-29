@@ -90,8 +90,8 @@ export function backupChangeSearch(current: BackupFingerprint) {
   return {
     add(candidate: { id: string; metadata: BackupFingerprint }): boolean {
       first ??= candidate
-      if (Array.isArray(candidate.metadata.RedactedFolders)) for (const folder of candidate.metadata.RedactedFolders) redacted.add(folder)
       const assigned = search.add(candidate)
+      for (const folder of assigned) if (Array.isArray(candidate.metadata.RedactedFolders) && candidate.metadata.RedactedFolders.includes(folder)) redacted.add(folder)
       if (assigned.length) {
         previous ??= candidate.id
         changes.push(...compareBackups(candidate.metadata, current, new Set(assigned)))

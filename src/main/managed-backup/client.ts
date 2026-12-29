@@ -1,3 +1,5 @@
+import { acknowledgeEvent, quarantineRejected } from "~/lib/audit/outbox"
+import type { AuditLogEntry } from "~/lib/audit/types"
 import { auditFacts } from "../api/audit-coverage"
 import { ACCESS_ERRORS, type HistoryRequest, type AccessSnapshot, type ActivityPage, type HistoryPage } from "../../shared/managed-access"
 import type { RecoveryPage } from "./copies"
@@ -33,6 +35,20 @@ export async function managedRequest(executable: string, tenant: string, request
   if (!result.status || typeof result.status.revision !== "number") throw new Error("Invalid service response")
   if (result.status.protocolVersion === 1 && compatibleService(result.status)) result.status.mode = "operators"
   return result
+}
+
+export async function submitDesktopAudit(account: string, entry: AuditLogEntry, send: () => Promise<unknown>, gap: () => void) {
+  const oversized = Buffer.byteLength(JSON.stringify(entry)) > 60000
+  try {
+    if (oversized) throw new Error(ACCESS_ERRORS.invalid)
+    await send()
+  } catch (error) {
+    // Clock skew can clear on retry. A malformed entry or an oversized frame cannot.
+    if (oversized || (error as { code?: string })?.code === "invalid" && Date.parse(entry.timestamp) <= Date.now())
+      quarantineRejected(account, entry, gap)
+    throw error
+  }
+  acknowledgeEvent(account, entry.id)
 }
 
 export class ServiceDisconnected extends Error {}
@@ -200,8 +216,8 @@ export function historySession(executable: string, tenant: string) {
     session.stdout!.setEncoding("utf8").on("data", receive)
     session.stdin!.write(body + "\n")
   })
-  return (query: HistoryRequest) => {
-    const response = tail.then(() => exchange(query))
+  return (query: HistoryRequest, signal?: AbortSignal) => {
+    const response = tail.then(() => { signal?.throwIfAborted(); return exchange(query) })
     tail = response.then(() => undefined, () => undefined)
     return response
   }

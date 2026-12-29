@@ -54,7 +54,8 @@ function RestoreWrites({ active }: { active: boolean }) {
   const tenants = useTenants().filter(tenant => tenant.credentials?.tenantId)
   const [selected, setSelected] = useState("")
   const tenantId = tenants.some(tenant => tenant.credentials?.tenantId === selected) ? selected : tenants[0]?.credentials?.tenantId
-  const denied = useTenantAccess(tenantId).reason("restore", ["intune", "entra"])
+  const { reason } = useTenantAccess(tenantId)
+  const denied = reason("restore")
   if (!tenantId) {
     return (
       <Card>
@@ -71,7 +72,7 @@ function RestoreWrites({ active }: { active: boolean }) {
         </select>
       </label>
       {denied ? <p role="status">{denied}</p> : <>
-      <IdentityRestoreSafety key={`identity-${tenantId}`} tenantId={tenantId} />
+      {!reason("restore", ["entra"]) && <IdentityRestoreSafety key={`identity-${tenantId}`} tenantId={tenantId} />}
       <TenantRestoreWrites key={tenantId} tenantId={tenantId} active={active} />
       </>}
     </div>

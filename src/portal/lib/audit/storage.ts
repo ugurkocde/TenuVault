@@ -25,6 +25,7 @@ const AUDIT_CONTAINER = 'audit-logs'
 const RETENTION_DAYS = 90 // Keep logs for 90 days
 export const MAX_AUDIT_RANGE_DAYS = 90
 export const AUDIT_READ_CONCURRENCY = 6
+export class AuditConflictError extends Error {}
 export class AuditRangeError extends Error {}
 export class AuditContainerMissingError extends Error {
   constructor() { super('The audit container is missing. Rerun the Azure storage setup.') }
@@ -204,7 +205,7 @@ export class AuditStorageService {
       const existing = await this.fetch(url, { headers: this.getHeaders(), signal: AbortSignal.timeout(15000) })
       if (existing.ok) {
         if (matches(await existing.json())) return false
-        throw new Error('An audit event with this ID already exists and could not be verified')
+        throw new AuditConflictError('An audit event with this ID already exists and could not be verified')
       }
     }
     if (response.status === 404 && response.headers.get('x-ms-error-code') === 'ContainerNotFound') throw new AuditContainerMissingError()

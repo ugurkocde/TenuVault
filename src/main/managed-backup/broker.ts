@@ -1,3 +1,4 @@
+import { historyOperations, transferCache } from "./history-operations"
 import { comparableSnapshot } from "../../shared/intune/compare"
 import { indexPath, largeIndexes, LARGE_MAX_ITEMS, LARGE_SHARD_ITEMS, readIndexShard, relationPath, safeLargeId } from "../../shared/large-backup"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
@@ -28,7 +29,8 @@ function itemFolder(path: string) {
 }
 
 // Large snapshots point at a sorted index. Verify each shard used by the search against the root manifest.
-async function largeFile(record: Record<string, unknown>, path: string, read: (path: string) => Promise<Buffer | null>) {
+async function largeFile(record: Record<string, unknown>, path: string, read: (path: string) => Promise<Buffer | null>,
+  verified: Map<string, string[]>) {
   const type = itemFolder(path)
   const index = largeIndexes(record)[type]
   const hashes = record.LargeIndexHashes as Record<string, string> | undefined
@@ -63,17 +65,30 @@ async function largeFile(record: Record<string, unknown>, path: string, read: (p
       if (!safeLargeId(property) || ref?.complete !== true || !["sorted-id-shards-v1", "sorted-object-shards-v1"].includes(ref.format) ||
         !Number.isSafeInteger(ref.count) || ref.count < 1 || ref.count > LARGE_MAX_ITEMS ||
         ref.shards !== Math.ceil(ref.count / LARGE_SHARD_ITEMS) || target >= ref.shards) return invalid()
+      // The parent pins the aggregate. Once verified, pin individual shard
+      // digests too so a sequential reader need not rescan the entire relation.
+      const key = JSON.stringify([entry.sha256, type, id, property])
+      const known = verified.get(key)
+      if (known) {
+        const chunk = await read(path)
+        if (!chunk || sha(chunk) !== known[target]) return invalid()
+        return chunk
+      }
+      const digests: string[] = []
       const hash = createHash("sha256")
       let selected: Buffer | undefined
       for (let part = 0; part < ref.shards; part++) {
         const chunk = await read(relationPath(type, id, property, part))
         if (!chunk) return invalid()
+        digests.push(sha(chunk))
         const values = json(chunk)
         if (!Array.isArray(values) || values.length !== Math.min(LARGE_SHARD_ITEMS, ref.count - part * LARGE_SHARD_ITEMS)) return invalid()
         for (const value of values) hash.update(JSON.stringify(ref.format === "sorted-id-shards-v1" ? value : comparableSnapshot(value)) + "\n")
         if (part === target) selected = chunk
       }
       if (!selected || hash.digest("hex") !== ref.hash) return invalid()
+      if (verified.size >= 64) verified.delete(verified.keys().next().value!)
+      verified.set(key, digests)
       return selected
     }
   }
@@ -163,27 +178,21 @@ async function bounded(response: Response) {
   }
 }
 
-export function historyBroker(tenant: string, account: string, fetcher: typeof fetch, token: () => Promise<string>, secret: Buffer = randomBytes(32)) {
+export function historyBroker(tenant: string, account: string, fetcher: typeof fetch, token: () => Promise<string>, secret: Buffer = randomBytes(32), shutdown?: AbortSignal) {
   // Local storage markers can be the next (possibly hidden) filename.
-  const markers = new Map<string, { actor: string; key: string; marker: string }>()
-  // Scoped to this tenant/account. Revalidate bytes on every exchange, including local
+  type Row = { name: string; prefix: boolean; modified?: string }
+  const markers = new Map<string, { actor: string; key: string; marker: string; remaining: Row[] }>()
+  const transfers = transferCache(shutdown)
+  const verified = new Map<string, string[]>()
+  // Scoped to this tenant/account. Revalidate bytes on every new read, including local
   // storage whose timestamps alone are not a reliable validator.
   const parsed = new Map<string, ReturnType<typeof json>>()
   const filesByManifest = new WeakMap<object, Map<string, string | undefined>>()
-  return async (query: HistoryRequest, rights: Rights, actor: string) => {
-    // The host serializes exchanges and its clients wait five seconds to connect.
-    // Bound the entire read, including token acquisition and local file I/O.
-    const controller = new AbortController()
-    const deadline = setTimeout(() => controller.abort(), 3000)
-    try {
-      return await Promise.race([
-        serve(query, rights, actor, new Map(), controller.signal),
-        new Promise<never>((_, reject) => controller.signal.addEventListener("abort", () => reject(new ServiceError("unavailable")), { once: true })),
-      ])
-    } finally { clearTimeout(deadline) }
-  }
+  return historyOperations((query, rights, actor, signal, progress) =>
+    serve(query, rights, actor, new Map(), signal, progress), shutdown)
+
   async function serve(query: HistoryRequest, rights: Rights, actor: string,
-    batch: Map<string, ReturnType<typeof json>>, signal: AbortSignal): Promise<HistoryPage> {
+    batch: Map<string, ReturnType<typeof json>>, signal: AbortSignal, progress?: (page: HistoryPage) => void): Promise<HistoryPage> {
     signal.throwIfAborted()
     if (!query || typeof query !== "object") return deny()
     const { container, operation } = query
@@ -192,18 +201,33 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       const files = []
       let length = 0
       const started = performance.now()
-      for (const name of query.names) {
+      const parallel = container === audit || query.names.every(name => typeof name === "string" && name.endsWith("/metadata.json"))
+      const width = parallel ? 4 : 1
+      const fetchFile = async (name: string) => {
         try {
           const file = await serve({ operation: "get", container, name }, rights, actor, batch, signal)
-          if ("entries" in file || "files" in file) return deny()
-          files.push(file)
-          if ("data" in file) length += file.data.length
+          if ("continuation" in file || "entries" in file || "files" in file) return deny()
+          return file
         } catch (error) {
           if (!(error instanceof ServiceError && error.code === "unverified")) throw error
-          files.push({ unverified: true as const })
+          return { unverified: true as const }
         }
-        // The client resubmits the remaining names. Leave room for status and the final chunk.
-        if (length >= 480000 || performance.now() - started >= 1500) break
+      }
+      for (let start = 0; start < query.names.length; start += width) {
+        // Preserve the request order even when later downloads finish first.
+        const group = query.names.slice(start, start + width).map(name => fetchFile(name).catch(error => ({ error })))
+        for (const pending of group) {
+          const file = await pending
+          if ("error" in file) {
+            if (files.length) return { files }
+            throw file.error
+          }
+          files.push(file)
+          if ("data" in file) length += file.data.length
+          progress?.({ files: [...files] })
+          if (length >= 480000) return { files }
+        }
+        if (performance.now() - started >= 400) break
       }
       return { files }
     }
@@ -267,44 +291,67 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         const params = new URLSearchParams({ restype: "container", comp: "list", prefix, maxresults: "32" })
         if (delimiter) params.set("delimiter", delimiter)
         if (cursor) params.set("marker", cursor.marker)
-        const response = await get("?" + params)
-        if (response.status === 404) return { missing: true }
-        const xml = (await bounded(response)).toString()
-        if (!xml.includes("</EnumerationResults>")) throw new ServiceError("unavailable")
-        const entries = []
-        for (const match of xml.matchAll(/<(BlobPrefix|Blob)>([\s\S]*?)<\/\1>/g)) {
-          const part = match[2]!, name = decodeXml(/<Name>([^<]+)<\/Name>/.exec(part)?.[1] ?? "")
-          const directory = match[1] === "BlobPrefix"
-          const path = directory ? name.slice(0, -1) : name
-          if (!safe(path) || !name.startsWith(prefix)) continue
-          if (container === audit) {
-            if (directory || !auditName(name) || !await auditFile(name)) continue
-          } else {
-            const info = parse(path)
-            if (!info || !readable(rights, info.path + (directory && info.path ? "/" : "")) || !await manifest(info.folder)) continue
+        let next = cursor?.marker ?? ""
+        const rows = cursor?.remaining.slice() ?? []
+        if (!rows.length) {
+          const response = await get("?" + params)
+          if (response.status === 404) return { missing: true }
+          const xml = (await bounded(response)).toString()
+          if (!xml.includes("</EnumerationResults>")) throw new ServiceError("unavailable")
+          next = decodeXml(/<NextMarker>([^<]+)<\/NextMarker>/.exec(xml)?.[1] ?? "")
+          if (next.length > 8192) return invalid()
+          for (const match of xml.matchAll(/<(BlobPrefix|Blob)>([\s\S]*?)<\/\1>/g)) {
+            const part = match[2]!, name = decodeXml(/<Name>([^<]+)<\/Name>/.exec(part)?.[1] ?? "")
+            if (rows.length >= 32) return invalid()
+            if (name.length <= 1024) rows.push({ name, prefix: match[1] === "BlobPrefix",
+              modified: /<Last-Modified>([^<]+)/.exec(part)?.[1]?.slice(0, 128) })
           }
-          entries.push({ name, prefix: directory,
-            modified: /<Last-Modified>([^<]+)/.exec(part)?.[1] })
         }
-        const next = decodeXml(/<NextMarker>([^<]+)<\/NextMarker>/.exec(xml)?.[1] ?? "")
-        if (!next) return { entries }
+        const entries: Row[] = []
+        const started = performance.now()
+        while (rows.length) {
+          const folders = new Map<string, Promise<unknown>>()
+          const group = await Promise.all(rows.splice(0, 4).map(async row => {
+            const { name, prefix: directory } = row
+            const path = directory ? name.slice(0, -1) : name
+            if (!safe(path) || !name.startsWith(prefix)) return
+            if (container === audit) return !directory && auditName(name) && await auditFile(name) ? row : undefined
+            const info = parse(path)
+            if (!info || !readable(rights, info.path + (directory && info.path ? "/" : ""))) return
+            if (!folders.has(info.folder)) folders.set(info.folder, manifest(info.folder))
+            return await folders.get(info.folder) ? row : undefined
+          }))
+          signal.throwIfAborted()
+          for (const row of group) if (row) entries.push(row)
+          if (performance.now() - started >= 1000) break
+        }
+        if (!next && !rows.length) return { entries }
         const own = [...markers].filter(([, value]) => value.actor === actor)
         if (own.length >= 32) markers.delete(own[0]![0])
         if (markers.size >= 256) markers.delete(markers.keys().next().value!)
         const id = randomUUID()
-        markers.set(id, { actor, key, marker: next })
+        markers.set(id, { actor, key, marker: next, remaining: rows })
         return { entries, marker: id }
       }
       if (operation !== "get" || !safe(query.name)) return deny()
       const { name, offset = 0 } = query
+      const transferKey = (digest: string) => JSON.stringify([account, container, actor, rights, name, digest])
+      const chunk = (bytes: Buffer, digest: string, redacted: boolean) => {
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.length || (offset && query.digest !== digest)) invalid()
+        const end = Math.min(offset + 192 * 1024, bytes.length)
+        return { data: bytes.subarray(offset, end).toString("base64"), size: bytes.length, redacted, digest, next: end < bytes.length ? end : undefined }
+      }
+      const info = parse(name)
+      if (container === audit ? !auditName(name) : !info || !info.path || !readable(rights, info.path)) return deny()
+      if (offset && query.digest) {
+        const cached = transfers.get(transferKey(query.digest))
+        if (cached) return chunk(cached.bytes, query.digest, cached.redacted)
+      }
       let bytes: Buffer | null, redacted = false
       if (container === audit) {
-        if (!auditName(name)) deny()
         bytes = await auditFile(name)
       } else {
-        const info = parse(name)
-        if (!info || !info.path || !readable(rights, info.path)) return deny()
-        const { folder, path } = info
+        const { folder, path } = info!
         const record = await manifest(folder)
         if (!record) return { missing: true }
         if (path === "metadata.json") bytes = manifestView(record, rights, secret)
@@ -333,7 +380,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
             digest = files.get(path)
           }
           if (container === LARGE_BACKUP_CONTAINER && !digest) {
-            bytes = await largeFile(record, path, relative => read(backupBlobName(folder + "/" + relative)))
+            bytes = await largeFile(record, path, relative => read(backupBlobName(folder + "/" + relative)), verified)
           } else {
             if (!digest) invalid()
             bytes = await read(name)
@@ -349,10 +396,12 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         }
       }
       if (!bytes) return { missing: true }
+      signal.throwIfAborted()
+      if (bytes.length > MAX_BACKUP_ARCHIVE_BYTES) return invalid()
       const digest = sha(bytes)
-      if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.length || (offset && query.digest !== digest)) invalid()
-      const end = Math.min(offset + 192 * 1024, bytes.length)
-      return { data: bytes.subarray(offset, end).toString("base64"), size: bytes.length, redacted, digest, next: end < bytes.length ? end : undefined }
+      const page = chunk(bytes, digest, redacted)
+      if (page.next) transfers.put(transferKey(digest), actor, bytes, redacted)
+      return page
     } catch (error) {
       if (error instanceof ServiceError) throw error
       throw new ServiceError("unavailable")

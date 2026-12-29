@@ -621,7 +621,7 @@ export default function BackupRestorePage() {
       {tenant && (
         <div hidden={activeTab !== "restore"} className="space-y-6">
           {restoreDenied && !restoreRunning ? <p role="status">{restoreDenied}</p> : <>
-          <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />
+          {!reason("restore", ["entra"]) && <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />}
           {!isLoading && !blockingError && <RestoreWizard
             key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
             service={service}
@@ -641,7 +641,7 @@ export default function BackupRestorePage() {
       )}
 
       {tenant && !isLoading && !blockingError && activeTab === "drill" && (
-        reason("restore", ["intune", "entra"]) ? <p>{reason("restore", ["intune", "entra"])}</p> : <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
+        reason("restore", ["intune"]) ? <p>{reason("restore", ["intune"])}</p> : <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
       )}
 
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}

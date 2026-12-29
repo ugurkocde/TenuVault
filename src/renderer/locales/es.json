@@ -500,6 +500,7 @@
     "acceptGap": "Aceptar vacío en el historial",
     "accept": "Aceptar",
     "knownGap": "Vacío conocido",
+    "desktopBackupReader": "Backup Reader de la aplicación de escritorio",
     "deviceDamage": "Cola dañada en este dispositivo",
     "queueDamage": "Entrada de cola dañada",
     "timeUnknown": "Hora desconocida",

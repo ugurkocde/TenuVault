@@ -438,3 +438,21 @@ describe("report privacy and coverage in every output", () => {
     for (const output of [changeReportMarkdown(report), buildChangeReportDocument(report).html]) expect(output).not.toContain("No changes between the two backups")
   })
 })
+
+it("reports ordinary masked settings added, removed and changed without disclosing their values", () => {
+  const field = "fileVaultRecoveryKeyEscrowLocationDescription"
+  const snapshot = { [field]: "private value" }
+  expect(documentItem(snapshot, "added")).toContainEqual({ field, oldValue: undefined, newValue: "[redacted]" })
+  expect(documentItem(snapshot, "deleted")).toContainEqual({ field, oldValue: "[redacted]", newValue: undefined })
+  expect(redactedChanges(snapshot, { [field]: null })).toContainEqual({ field, oldValue: "[redacted]", newValue: null })
+  expect(redactedChanges({ value: "[redacted]" }, { value: null })).toEqual([{ field: "value", oldValue: "[redacted]", newValue: null }])
+})
+
+it("excludes only service-projected fields from a report comparison", async () => {
+  const { serviceComparison, SERVICE_REDACTED } = await import("../src/shared/redaction")
+  const before = { wifiPassword: SERVICE_REDACTED, state: "on" }
+  const after = { wifiPassword: "value", state: "off" }
+  expect(redactedChanges(...serviceComparison(true, before, after)).map(row => row.field)).toEqual(["state"])
+  expect(redactedChanges(...serviceComparison(true, { items: [SERVICE_REDACTED] }, { items: [] }))).toEqual([])
+  expect(redactedChanges(...serviceComparison(false, before, after)).map(row => row.field)).toEqual(["state", "secretValues"])
+})

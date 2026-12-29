@@ -21,7 +21,7 @@ import * as changes from "../src/portal/app/api/backup-changes/route"
 import * as preview from "../src/portal/app/api/restore-preview/route"
 import { compareObjects } from "../src/portal/app/api/detect-drifts/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
-import { SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
+import { serviceComparison, SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
 
 const tenant = randomUUID(), target = randomUUID(), account = "examplestorage"
 const folder = "backup-2026-04-04-010101", previous = "backup-2026-04-03-010101"
@@ -210,7 +210,7 @@ it("coalesces reads, isolates missing and invalid files, rechecks manifests and 
     .toMatchObject({ files: [{ missing: true }, { unverified: true }] })
   files.set(folder + "/metadata.json", JSON.stringify({ TenantId: target, BackupFolder: folder }))
   expect((await reader.read(BACKUP_CONTAINER, folder + "/metadata.json", false)).status).toBe(404)
-  expect(compareObjects({ password: REDACTED }, { password: "value" })).toEqual([])
+  expect(compareObjects(...serviceComparison(true, { password: REDACTED }, { password: "value" }))).toEqual([])
 })
 
 it("serves real list, compare and restore preview routes through the bridge without Azure credentials", async () => {
@@ -482,4 +482,12 @@ it("validates only restorable inventory through the service even with broader Vi
   expect(report.items.map((row: { path: string }) => row.path)).toEqual([path])
   expect(JSON.stringify(report)).not.toContain(other)
   expect(network).not.toHaveBeenCalled()
+})
+
+it("records a refusal when a stored restore scope cannot be resolved", async () => {
+  const audit = vi.fn()
+  const gate = new AccessGate({ ...setup("restoreOperator").options, audit })
+  const response = await gate.guard(request("restore-safety", { action: "reconcile", tenantId: tenant }))
+  expect(response?.status).toBe(403)
+  expect(audit).toHaveBeenCalledExactlyOnceWith(tenant, "restore", WORKLOADS, true)
 })

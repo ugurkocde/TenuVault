@@ -349,6 +349,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [assignments, setAssignments] = useState(false)
   const [copyTargets, setCopyTargets] = useState<string[]>([])
   const copying = copyTargets.length > 0
+  const { reason } = useTenantAccess([tenant.credentials.tenantId, ...copyTargets])
+  const canDetect = !reason("restore", ["intune"])
   const prefixProblem = mode === "copy" && !copying ? copyPrefixProblem(copyPrefix) : null
   const [mappingJson, setMappingJson] = useState("[]")
   const [mappingsConfirmed, setMappingsConfirmed] = useState(false)
@@ -376,7 +378,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [justification, setJustification] = useState("")
   useEffect(() => {
     setUsesApproval(false)
-    if (step !== "review" || copying) return
+    if (step !== "review" || copying || !canDetect) return
     const controller = new AbortController()
     void post<{ enabled: boolean }>("/api/restore-backup", { ...tenant.credentials, approvalAction: "detect" }, controller.signal).then(data => {
       if (!controller.signal.aborted) {
@@ -386,7 +388,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       }
     }).catch(() => {})
     return () => controller.abort()
-  }, [step, copying, tenant.credentials.tenantId])
+  }, [step, copying, canDetect, tenant.credentials.tenantId])
 
   const [validating, setValidating] = useState(false)
   const [validation, setValidation] = useState<BackupValidation | null>(null)
@@ -572,7 +574,6 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
   const itemBlocker = (item: BackupItem) => mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
   // What can be selected is decided here, never by the text that explains it.
-  const { reason } = useTenantAccess([tenant.credentials.tenantId, ...copyTargets])
   const denied = (item: BackupItem) => reason("restore", workloadsForFolder(item.folder))
   const isBlocked = (item: BackupItem) => !!denied(item) || Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
   const selectionBlocker = (item: BackupItem) =>

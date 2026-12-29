@@ -1,3 +1,4 @@
+import { backupAudit } from "../src/main/backup/audit"
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -303,6 +304,7 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       for (let i = 0; i < 3; i++) await expect(worker.dispatch(viewer, { request: { action: "recovery" } })).rejects.toMatchObject({ code: "denied" })
+      for (let i = 0; i < 4; i++) await expect(worker.dispatch(viewer, { request: { action: "audit", entry: null! } })).rejects.toMatchObject({ code: "invalid" })
       vi.setSystemTime(Date.now() + 60000)
       await worker.dispatch(actor, { request: { action: "recoverAudit" } }, undefined, [admin])
     } finally { vi.useRealTimers() }
@@ -315,6 +317,12 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
       resource: { type: "backup" as const, id: tenant, name: "private input" },
       context: { ipAddress: "private input", userAgent: "private input" },
     }
+    const run = { tenantId: tenant, storageAccountName: localStorageAccountName(tenant), clientId: tenant }
+    const { binding, input, stamp } = backupAudit({ ...run, id: randomUUID(), status: "Completed", progress: 100,
+      progressMessage: "", startTime: entry.timestamp, log: [] }, run,
+      { mode: "app-only", registrationId: tenant, storage: vi.fn(), graph: vi.fn() }, entry.user, "1.0.0")
+    await worker.dispatch(viewer, { request: { action: "audit", entry: { ...input, ...stamp,
+      user: { ...binding.user, tenantId: tenant }, context: entry.context } } })
     const submit = (value: typeof entry) => worker.dispatch(viewer, { request: { action: "audit", entry: value } })
     for (const action of ["Windows service activity", "Change service access"]) await expect(submit({ ...entry, action })).rejects.toMatchObject({ code: "invalid" })
     await expect(submit({ ...entry, user: { ...entry.user, name: "Backup Reader service principal" } })).rejects.toMatchObject({ code: "invalid" })
@@ -322,6 +330,7 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
     entry.timestamp = "2024-01-01T00:00:00.000Z"
     await submit(entry)
     await submit(entry)
+    await expect(submit({ ...entry, result: AuditResult.FAILURE })).rejects.toMatchObject({ code: "invalid" })
     await expect(submit({ ...entry, user: { ...entry.user, tenantId: randomUUID() } })).rejects.toMatchObject({ code: "invalid" })
     await expect(submit({ ...entry, action: "x".repeat(61000) })).rejects.toMatchObject({ code: "invalid" })
     await worker.stop()
@@ -337,6 +346,11 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
       entries.push(...unpack(result.page!).entries)
     }
     expect(entries.filter(row => row.details?.serviceAction === "recovery").map(row => row.details.count)).toContain(3)
+    expect(entries.find(row => row.details?.serviceAction === "audit" && row.details.count === 4)).toMatchObject({
+      details: { outcome: "failed" }, user: { id: viewer },
+    })
+    expect(entries.find(row => row.id === stamp.id)).toMatchObject({ windowsSid: viewer, desktopReceivedAt: expect.any(String),
+      user: { name: "Desktop Backup Reader", id: "desktop" }, job: { producer: "desktop" }, details: { source: "desktop" } })
     const desktop = entries.filter(row => row.id === entry.id)
     expect(desktop).toHaveLength(1)
     expect(desktop[0]).toMatchObject({ windowsSid: viewer, timestamp: entry.timestamp, desktopReceivedAt: expect.any(String), details: { source: "desktop" }, user: { tenantId: tenant, email: entry.user.email } })
@@ -487,10 +501,14 @@ it("bounds history even when storage token acquisition ignores cancellation", as
   vi.useFakeTimers()
   try {
     const broker = historyBroker(tenant, "example", vi.fn(), () => new Promise(() => {}))
-    const result = expect(broker({ operation: "list", container: BACKUP_CONTAINER }, effectiveRights(assignments, [viewer]), viewer))
-      .rejects.toMatchObject({ code: "unavailable" })
-    await vi.advanceTimersByTimeAsync(3000)
-    await result
+    const query = { operation: "list", container: BACKUP_CONTAINER } as const
+    const rights = effectiveRights(assignments, [viewer])
+    const result = broker(query, rights, viewer)
+    await vi.advanceTimersByTimeAsync(450)
+    const page = await result
+    if (!("continuation" in page)) throw new Error("Missing continuation")
+    await vi.advanceTimersByTimeAsync(30000)
+    await expect(broker({ ...query, ...page }, rights, viewer)).rejects.toMatchObject({ code: "denied" })
   } finally { vi.useRealTimers() }
 })
 

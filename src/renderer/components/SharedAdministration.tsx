@@ -1,4 +1,4 @@
-import { can } from "../../shared/managed-access"
+import { ACCESS_ERRORS, can, workloadsForSelection } from "../../shared/managed-access"
 import { Assignments, ServiceActivity, YourAccess } from "./ServiceAccess"
 import { ServiceChannels } from "./ServiceChannels"
 import { useTenantAccess } from "../lib/tenant-access"
@@ -32,6 +32,11 @@ const operations: Record<string, UiKey> = {
   index: uiSource("settings.exportRecoveryIndex"),
 }
 
+// IPC may wrap a service error with the channel name.
+function lostAccess(message?: string) {
+  return message?.includes(ACCESS_ERRORS.denied) || message?.includes("Incompatible Windows service.") || message?.includes("Access denied.") // i18n-ignore: service error matching
+}
+
 function ServiceSettings({ tenant }: { tenant: string }) {
   const ui = useUiText()
   const license = tenantLicense(useLicense().status, tenant)
@@ -42,6 +47,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const [revision, setRevision] = useState(0)
   const { confirm, confirmDialog } = useConfirm()
   const [callerName, setCallerName] = useState<string>()
+  const [offline, setOffline] = useState(false)
   const [problem, setProblem] = useState("")
   const [busy, setBusy] = useState(false)
   const [reader, setReader] = useState("")
@@ -54,18 +60,19 @@ function ServiceSettings({ tenant }: { tenant: string }) {
     setProblem("")
     try {
       const result = action.action === "runNow" ? await bridge.backups.runManaged(tenant) : await bridge.backups.managed(tenant, action)
-      if (action.action === "read") setCallerName(result.callerName)
+      if (action.action === "read") { setCallerName(result.callerName); setOffline(false) }
       setStatus(result)
       if (action.action === "read" || action.action === "save" || action.action === "discard") {
         // Reconnecting after a busy service must not throw away edits made to an unchanged policy.
-        const keepEdits = action.action === "read" && problem === SERVICE_BUSY && !!status && result.revision === revision
+        const keepEdits = action.action === "read" && (offline || problem === SERVICE_BUSY) && !!status && result.revision === revision
         setRevision(result.revision)
         if (result.policy && !keepEdits) setDraft({ ...result.policy, secondaryId: result.policy.secondaryId === result.secondaryId ? result.secondaryId : null })
         setReader(result.reader?.clientId ?? "")
       }
       if (action.action === "save") toast(ui("settings.sharedSettingsSaved"), "success")
     } catch (e) {
-      if (action.action === "read" && status?.mode === "roles") setStatus(undefined)
+      if (status?.mode === "roles" && e instanceof Error && lostAccess(e.message)) setStatus(undefined)
+      else if (status?.mode === "roles" && (action.action === "read" || e instanceof Error && e.message === SERVICE_BUSY)) setOffline(true)
       setProblem(e instanceof Error ? e.message : String(e))
     } finally { setBusy(false) }
   }
@@ -89,9 +96,11 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const selection = draft.selection ?? DEFAULT_SELECTION
   const off = new Set(disabledFolders(selection))
   const roles = status?.mode === "roles" || !!access?.governed
-  const rights = roles && access?.governed ? access.rights : status?.rights
+  const unavailable = !!access?.governed && !access.available
+  const rights = roles && access?.governed && access.available ? access.rights : status?.rights
   const config = !roles || can(rights, "config.edit")
-  const scheduleAllowed = !roles || config || !status?.policyUnreadable && can(rights, "schedule.edit", status?.workloads) && !!status?.policy
+  const scheduleAllowed = !roles || (config || !!status?.policy && !status.policyUnreadable) &&
+    (!status?.policy || can(rights, "schedule.edit", status.workloads)) && can(rights, "schedule.edit", workloadsForSelection(selection))
   const recovery = !roles || can(rights, "recovery.key")
   const audit = can(rights, "audit.read")
   const manage = can(rights, "access.manage")
@@ -120,6 +129,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         setBusy(true)
         try {
           await bridge.backups.disconnectManaged(tenant)
+          setOffline(false)
           setStatus(undefined)
           setProblem("")
           toast(ui("settings.disconnectedThisProfile"), "success")
@@ -130,7 +140,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
     {confirmDialog}
     {problem && <p role="alert">{uiKnown(problem)}</p>}
     {!problem && access?.governed && !access.available && <p role="alert">{uiKnown(access.message) || ui("known.managedBackup.cannotVerifyWindowsServiceAccess")}</p>}
-    {status && !(access?.governed && !access.available) && <>
+    {status && !lostAccess(access?.message) && <fieldset className="min-w-0 space-y-4" disabled={offline || unavailable}>
       {!roles && <p className="rounded-xl bg-muted p-3">{ui("roles.operators")} <button type="button" className="underline" onClick={() => void bridge.app.openExternal("https://docs.tenuvault.com/getting-started/multiple-admins/#give-each-admin-a-role")}>{ui("common.learnMore")}</button></p>}
       {roles && <>
         {!licensed && <p role="alert">{ui("roles.expired")}</p>}
@@ -265,7 +275,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
       </div>
         {save}
       </fieldset>}
-    </>}
+    </fieldset>}
   </fieldset>
 }
 

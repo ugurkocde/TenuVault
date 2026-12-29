@@ -13,7 +13,7 @@ import { AccessGate, apiRule, intuneRoute, namedTenants, requestWorkloads, resol
 import { rules } from "./managed-backup/rules"
 import { sharedHistory } from "./managed-backup/history"
 import { ACCESS_ERRORS, can, WORKLOADS, type Assignment, type ManagedChannel } from "../shared/managed-access"
-import { historySession, managedRequest, ManagedConnections } from "./managed-backup/client"
+import { historySession, managedRequest, ManagedConnections, submitDesktopAudit } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation, visibleCopyStatus } from "./managed-backup/desktop"
@@ -118,7 +118,7 @@ import { basename, dirname, join } from "node:path"
 import type { ApiRequest, AppPreferences, BackupRetention, ScheduleInput, SignedInAccount } from "../shared/ipc"
 import { BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
 import { parseObject, captureDownloadAudit, createAuditRecorder } from "./api/audit"
-import { acknowledgeEvent, setAuditOutboxStore } from "../portal/lib/audit/outbox"
+import { setAuditOutboxStore } from "../portal/lib/audit/outbox"
 import { backupRoutes, surfaceTokenErrors } from "./api/desktop-routes"
 import { createBridgedFetch } from "./api/fetch-bridge"
 import { rejectProxyAuthResponses, withNetworkErrors } from "./api/network-error"
@@ -1522,8 +1522,9 @@ async function bootstrap(): Promise<void> {
       if (!tenantId || !isGuid(tenantId)) throw new Error("Audit tenant is unavailable")
       if ((await gate.status(tenantId))?.account === storageAccountName) {
         return { deliver: async item => {
-          await managedRequest(managedExecutable, tenantId, { action: "audit", entry: item }, null)
-          acknowledgeEvent(storageAccountName, item.id)
+          await submitDesktopAudit(storageAccountName, item,
+            () => managedRequest(managedExecutable, tenantId, { action: "audit", entry: item }, null),
+            () => auditFacts(appStore).gap(tenantId, "queue", 1))
         } }
       }
       if (isLocalAccount(storageAccountName)) {

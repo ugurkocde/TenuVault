@@ -130,8 +130,8 @@ export class ServiceAccess {
         SELECT id FROM activity WHERE actor=? AND action=? AND result=? AND time>=? AND substr(time,1,16)=? ORDER BY id DESC LIMIT 1) RETURNING id`)
         .get(time, actor, action, result, time.slice(0, 16) + ":00.000Z", time.slice(0, 16))
       if (row) {
-        // The encrypted outbox adds one occurrence to the open refusal window.
-        if (result === "refused") this.publish({ id: Number(row.id), time, actor, action, result, count: 1, detail })
+        // The encrypted outbox adds one occurrence to the open failure or refusal window.
+        if (result !== "succeeded") this.publish({ id: Number(row.id), time, actor, action, result, count: 1, detail })
         return
       }
     }

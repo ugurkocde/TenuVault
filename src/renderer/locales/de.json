@@ -500,6 +500,7 @@
     "acceptGap": "Protokolllücke akzeptieren",
     "accept": "Akzeptieren",
     "knownGap": "Bekannte Lücke",
+    "desktopBackupReader": "Backup Reader der Desktop-App",
     "deviceDamage": "Beschädigte Warteschlange auf diesem Gerät",
     "queueDamage": "Beschädigter Warteschlangeneintrag",
     "timeUnknown": "Zeit unbekannt",
