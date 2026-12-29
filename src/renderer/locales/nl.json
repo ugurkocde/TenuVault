@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Weglaten wie elke wijziging heeft aangebracht",
     "licenceVerifiedThroughExpires": "Licentie geverifieerd tot en met {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Gebruik afzonderlijke Windows-accounts. Een installatie voor alle gebruikers houdt persoonlijke instellingen gescheiden. Installeer de tenantservice om een schema te delen. Laat alleen vertrouwde beheerders deelnemen, want ze kunnen de herstelsleutel van de service exporteren.",
+    "manageThisWindowsHostWith": "Gebruik afzonderlijke Windows-accounts. Een installatie voor alle gebruikers houdt persoonlijke instellingen gescheiden. Installeer de tenantservice om een schema te delen. Zonder rollen kan elke operator de herstelsleutel van de service exporteren.",
     "managedIdentity": "Beheerde identiteit",
     "managedIdentityOfThisComputer": "Beheerde identiteit van deze computer",
     "microsoftGraphSignIn": "Aanmelding bij Microsoft Graph",

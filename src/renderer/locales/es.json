@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Omitir quién realizó cada cambio",
     "licenceVerifiedThroughExpires": "Licencia verificada hasta {{expires}}",
     "logo": "Logotipo",
-    "manageThisWindowsHostWith": "Use cuentas de Windows independientes. La instalación para todos los usuarios mantiene separados sus ajustes. Instale el servicio del inquilino para compartir la programación. Solo deben unirse operadores de confianza, ya que pueden exportar la clave de recuperación del servicio.",
+    "manageThisWindowsHostWith": "Use cuentas de Windows independientes. La instalación para todos los usuarios mantiene separados sus ajustes. Instale el servicio del inquilino para compartir la programación. Sin roles, todos los operadores pueden exportar la clave de recuperación del servicio.",
     "managedIdentity": "Identidad administrada",
     "managedIdentityOfThisComputer": "Identidad administrada de este equipo",
     "microsoftGraphSignIn": "Inicio de sesión de Microsoft Graph",

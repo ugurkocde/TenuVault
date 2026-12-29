@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Nicht angeben, wer jede Änderung vorgenommen hat",
     "licenceVerifiedThroughExpires": "Lizenz überprüft bis {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Verwenden Sie separate Windows-Konten. Auch bei einer Installation für alle Benutzer bleiben persönliche Einstellungen getrennt. Installieren Sie den Mandantendienst für einen gemeinsamen Zeitplan. Nur vertrauenswürdige Personen sollten beitreten, da sie den Wiederherstellungsschlüssel des Dienstes exportieren können.",
+    "manageThisWindowsHostWith": "Verwenden Sie separate Windows-Konten. Auch bei einer Installation für alle Benutzer bleiben persönliche Einstellungen getrennt. Installieren Sie den Mandantendienst für einen gemeinsamen Zeitplan. Ohne Rollen kann jede Person in der Operatorgruppe den Wiederherstellungsschlüssel des Dienstes exportieren.",
     "managedIdentity": "Verwaltete Identität",
     "managedIdentityOfThisComputer": "Verwaltete Identität dieses Computers",
     "microsoftGraphSignIn": "Microsoft Graph-Anmeldung",

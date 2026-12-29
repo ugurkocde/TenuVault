@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Değişiklikleri kimin yaptığını dahil etme",
     "licenceVerifiedThroughExpires": "Lisansın doğrulandığı son tarih: {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Ayrı Windows hesapları kullanın. Tüm kullanıcılar için kurulum yapılsa da kişisel ayarlar ayrı tutulur. Zamanlamayı paylaşmak için kiracı hizmetini yükleyin. Hizmet kurtarma anahtarını dışarı aktarabildikleri için yalnızca güvenilir operatörler katılmalıdır.",
+    "manageThisWindowsHostWith": "Ayrı Windows hesapları kullanın. Tüm kullanıcılar için kurulum yapılsa da kişisel ayarlar ayrı tutulur. Zamanlamayı paylaşmak için kiracı hizmetini yükleyin. Roller olmadan her operatör hizmet kurtarma anahtarını dışarı aktarabilir.",
     "managedIdentity": "Yönetilen kimlik",
     "managedIdentityOfThisComputer": "Bu bilgisayarın yönetilen kimliği",
     "microsoftGraphSignIn": "Microsoft Graph oturum açma",

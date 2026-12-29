@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Leave out who made each change",
     "licenceVerifiedThroughExpires": "Licence verified through {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Use separate Windows accounts. An all-users installation keeps personal settings separate. Install the tenant service to share a schedule. Only trusted operators should join because they can export the service recovery key.",
+    "manageThisWindowsHostWith": "Use separate Windows accounts. An all-users installation keeps personal settings separate. Install the tenant service to share a schedule. Without roles, every operator can export the service recovery key.",
     "managedIdentity": "Managed identity",
     "managedIdentityOfThisComputer": "Managed identity of this computer",
     "microsoftGraphSignIn": "Microsoft Graph sign-in",

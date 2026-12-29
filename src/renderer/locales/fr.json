@@ -13621,7 +13621,7 @@
     "leaveOutWhoMadeEach": "Ne pas indiquer l'auteur de chaque modification",
     "licenceVerifiedThroughExpires": "Licence vérifiée jusqu'au {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Utilisez des comptes Windows distincts. Une installation pour tous les utilisateurs conserve les paramètres personnels de chacun. Installez le service du locataire pour partager une planification. Réservez ce groupe aux opérateurs de confiance, car ils peuvent exporter la clé de récupération du service.",
+    "manageThisWindowsHostWith": "Utilisez des comptes Windows distincts. Une installation pour tous les utilisateurs conserve les paramètres personnels de chacun. Installez le service du locataire pour partager une planification. Sans rôles, chaque opérateur peut exporter la clé de récupération du service.",
     "managedIdentity": "Identité managée",
     "managedIdentityOfThisComputer": "Identité managée de cet ordinateur",
     "microsoftGraphSignIn": "Connexion à Microsoft Graph",
