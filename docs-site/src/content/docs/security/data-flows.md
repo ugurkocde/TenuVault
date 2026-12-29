@@ -13,7 +13,7 @@ Each feature below is **off by default**.
 
 | Destination | What goes there |
 | --- | --- |
-| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop app uses your profile's AWS credentials. The Windows service uses AWS credentials available to its service account. Each writes a small `.check` file to test its destination, then uploads encrypted backup parts (`.part`) and an encrypted catalog (`.tvc`) to the bucket and prefix you choose. |
+| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop uses your profile's AWS credentials. The Windows service uses its service account's credentials. Setup writes and reads a small `.check` file. New destinations default to readable JSON data and catalogs, which can include sensitive settings. With TenuVault encryption, S3 receives a `.tvc` file and any encrypted `.part` files. Recovery reads the selected catalog and its parts. |
 | [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure a separate secondary copy for the service. |
 | [Local MCP client](#local-mcp-access) and its provider | TenuVault returns tool results to the client on this computer. If the client uses a cloud provider, it forwards those results outside your Microsoft tenant. Even read-only results can include policy settings, identifiers and assignments. |
 

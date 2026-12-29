@@ -163,17 +163,39 @@ Use the admin center named in the confirmation to check the target tenant before
 
 <!-- nightly-0.7 -->
 
-Starting with 0.7.0, Pro and Enterprise can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
+Pro and Enterprise can send a second copy of each successful backup to a separate folder, a network share or Amazon S3. Keep local or Azure storage as the primary. Under **Storage and recovery** > **Secondary copies**, select a tenant, choose a destination and confirm it. TenuVault writes a small `.check` file and reads it back. The file stays there.
+
+* **Folder or network share** always uses TenuVault encryption. Save your recovery key separately first. Use NTFS or a compatible share that supports atomic hard links and allows removal of temporary files.
+* **Amazon S3** defaults to **Readable JSON** for new destinations. Anyone who can read the objects can see sensitive settings. To protect the contents with TenuVault as well, choose **Encrypted with the TenuVault recovery key** and save the key separately first. Older destinations without a format stay encrypted. Changing the format affects future copies only. See [How secondary copies are protected](/security/encryption/#secondary-copies).
 
 Desktop copies cover new, successful backups made in that profile. For both desktop and shared Windows schedules, types the Backup Reader skips because it lacks an optional permission stay listed as unread. Those exclusions alone do not make the service report **Partial** or prevent a copy, and neither does Windows 365 (available in TenuVault 0.7 or later) without a license or, for the Backup Reader, without its permission. A failed or incomplete read or any other skipped type prevents a copy. TenuVault also excludes item retries, old backups and Azure Automation runs. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destination and recovery key.
 
-For **Amazon S3**, use an existing bucket, its region, the 12-digit owner account ID and a dedicated prefix such as `tenuvault/production`. Use letters, digits, underscores, hyphens and single slashes between path components. The AWS SDK uses the operating system account's credentials. Grant `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` for the prefix. For optional SSE-KMS, supply the key ARN and grant `kms:GenerateDataKey` and `kms:Decrypt`. Enable bucket versioning or Object Lock as needed. S3 holds recovery copies. Continue using local or Azure storage as the primary.
+#### Set up Amazon S3
+
+1. Enter an existing bucket, its region, the 12-digit bucket owner account ID and a dedicated prefix such as `tenuvault/production`. Use letters, digits, underscores, hyphens and single slashes between path components.
+2. Grant the AWS identity `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` for that prefix. TenuVault needs neither bucket listing nor object deletion rights. For optional SSE-KMS with either format, supply the KMS key ARN and grant `kms:GenerateDataKey` and `kms:Decrypt`.
+3. Check **Copy format**, select **Review S3 destination** and confirm **Enable copies**. Use **Check bucket settings** to see versioning, Object Lock and the latest catalog's expiration date when S3 reports them. The optional bucket permissions are `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration`. **Unavailable** can mean the identity cannot read that setting. Object Lock alone does not guarantee a retention period.
+
+The AWS SDK uses credentials available to the operating system account running the app. Creating an IAM user or configuring GitHub Actions does not sign in the desktop app. On macOS, apps opened from Finder do not inherit credentials exported in Terminal. If you use the default AWS profile, check it with `aws sts get-caller-identity --profile default`, then quit and reopen TenuVault after updating the profile.
+
+If AWS rejects the credentials, check the profile or renew the session. For a region mismatch, check the bucket's actual region. S3 can return **Access denied** for both an incorrect owner account ID and missing permissions. Check the owner, the exact prefix and any KMS permissions. If a recovery file is missing, check the catalog name, its parts and the bucket lifecycle.
+
+#### Monitor delivery and keep a recovery index
+
+Check the latest verified backup, upload time, size, data segment count and, for encrypted copies, the key fingerprint. During a transfer you can also see progress and speed. A successful destination check alone does not mean a backup has arrived.
 
 A delivery failure leaves the primary backup intact. Keep free disk space for the encrypted queue. TenuVault retries automatically while running. After 24 failed reads from the primary, automatic retries stop. Retention stays paused until you retry successfully or discard the unfinished copies. **Retry now** retries without another Microsoft backup if the primary still exists. If access is permanently lost, **Discard pending and stop** clears undelivered work after confirmation. It leaves the primary and any remote files in place. Manage secondary retention at the destination. Retain all matching parts for as long as their catalogs and configure cleanup of abandoned multipart uploads.
 
-Before changing destinations or stopping copies, select **Save recovery index**. You can export the index only for the current destination. Selecting the same location again keeps its index. Another KMS key counts as a new destination, even for the same bucket and prefix. Keep `kms:Decrypt` on the previous key to read copies made with it.
+After a verified copy, select **Save recovery index** and store the file off the computer, separately from any recovery key. Refresh it after new copies and before changing destinations or stopping copies. Only the current destination's index can be exported. Selecting the same destination keeps its index. Changing the format or KMS key starts a new index even for the same bucket and prefix. Keep `kms:Decrypt` on the previous key to read copies made with it.
 
-To recover, import the original recovery key. Choose **Recover from Amazon S3** for read-only access without enrollment, **Recover a copy** on the configured destination or **Open encrypted copy** for a downloaded `.tvc` file. Keep its original name and all accompanying `.part` files in the same folder. Review the tenant and backup ID before importing into encrypted local storage. Large imports read the data twice and may incur transfer fees. Import does not write to Microsoft. Use restore preview separately.
+#### Recover a backup
+
+1. Select the original tenant. For an encrypted copy on a new computer, [import the original recovery key](/security/encryption/#import-a-recovery-key-on-another-machine). Readable JSON needs no TenuVault recovery key. Use only a trusted source because a writer can replace both the JSON data and its checksums.
+2. Open **Recover a backup**. TenuVault fills in the current destination and latest verified copy when available. Choose an earlier capture by date or select **Import recovery index** to load another set of copies. This leaves future deliveries unchanged. For a folder index, choose the folder when prompted.
+3. Without an index, you can enter another S3 destination and the exact catalog name or choose **File on disk** for a downloaded catalog. Keep the original `.tvc` and any `.part` files together, or the `.json` catalog and all its `.json` data files together. S3 recovery only needs `s3:GetObject` for those objects and `kms:Decrypt` if applicable. It writes no check file.
+4. Choose **Verify recoverability** to read the entire backup without importing it. To recover it, choose **Review and import locally**, confirm the tenant, capture date and backup ID, then choose **Import locally**. Large imports read the data twice. Both verification and import can incur transfer fees.
+
+The import saves an encrypted local backup. To preview a restore, select local storage for that tenant and open **Backup History**. Verification and import leave Microsoft settings unchanged.
 
 ## Background backups
 

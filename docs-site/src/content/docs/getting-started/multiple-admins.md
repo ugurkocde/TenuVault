@@ -47,7 +47,9 @@ Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
   -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
 ```
 
-Replace the example bucket, region, account ID and prefix. Optional parameters are `-S3KmsKey`, `-AwsProfile` and `-AwsConfigFile`. Use an existing config file under Program Files. Administrators or Windows must control the file and its parent folders.
+Replace the example bucket, region, account ID and prefix. The default `-S3Format json` lets anyone with read access to the objects see the backup contents, including sensitive settings. Add `-S3Format encrypted` to encrypt with the service's recovery key. Older deployments with no saved format stay encrypted on update. When reinstalling, pass the format you want for future copies. Existing copies stay as they are.
+
+Use `-S3KmsKey` for optional AWS KMS encryption at rest with either format. To select a service profile or configuration file, use `-AwsProfile` or `-AwsConfigFile`. Use an existing config file under Program Files. Administrators or Windows must control the file and its parent folders.
 
 **Azure primary storage**
 
@@ -67,7 +69,7 @@ Replace the example account with the same account used in each desktop profile t
 ### 4. Enroll the first operator
 
 1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. For Azure, use a profile configured for the service’s storage account the first time. Later saves from other profiles keep those storage details. Save again after changing the registration or tenant name.
-2. Save the service recovery key separately from the backups. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
+2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
 
 ### 5. Verify the schedule and hand off
@@ -82,11 +84,11 @@ The next operator selects **Join this computer’s shared setup**, enters the te
 
 ### Keep a recovery index
 
-After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing or disabling a destination. Each JSON file lists the current destination and its verified backup IDs, UTC capture dates and exact `.tvc` catalog names. It contains no recovery key.
+After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing the format, KMS key or destination or stopping copies. Each index lists the current destination, verified backup IDs, UTC capture dates and exact catalog names. The index is a JSON file for both formats. It contains no recovery key.
 
 If Windows cannot restrict the key or index to your account, select **Choose another location**. Use **Save here anyway** only if you control access to the destination. Anyone with access can read the file.
 
-Include both files in your recovery plan. Store the index off the computer in a protected location separate from the key and backups. On a replacement computer, import the matching recovery key. For S3, choose **Recover from Amazon S3**, enter the destination details from the index and paste the catalog name for the capture you want. Check the capture date before importing. No bucket listing permission is needed.
+Store the index off the computer in a protected location separate from the backups and any recovery key. On a replacement computer, import the matching recovery key for encrypted copies. Open [Recover a backup](/settings/#recover-a-backup), select **Import recovery index** and choose the capture you want. S3 recovery uses the desktop user's AWS credentials and needs no bucket listing permission. Use **Verify recoverability** to test access and check the data without importing a backup.
 
 ### Upgrade or remove
 
@@ -98,7 +100,7 @@ Each tenant service restarts separately. Windows keeps the previous copy until t
 
 To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
 
-Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Remove` for each tenant. Removal keeps encrypted state and backup data. Removing the last service deletes the update task. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy. A change of primary storage pauses the schedule. Save the service recovery key again before resuming local backups or secondary copies.
+Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Remove` for each tenant. Removal keeps encrypted state and backup data. Removing the last service deletes the update task. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy. A change of primary storage pauses the schedule. Save the service recovery key again before resuming local backups or encrypted secondary copies.
 
 ## What the admins share
 
@@ -146,7 +148,7 @@ Treat write access to backup containers as privileged. An admin may restore conf
 | Retention | Each computer has its own **Keep backups for** setting. Agree on the same [retention period](/backups/storage/#retention) because a shorter period can remove Azure backups for everyone. |
 | Backup Reader | A Backup Reader certificate belongs to one computer. See [Backup Reader for scheduled backups](/backups/backup-reader/). |
 | Sign-in | Each admin's sign-in and token cache stay on their computer. |
-| Recovery key | Only for backups kept on that computer, and for older Azure backups that an earlier TenuVault version encrypted. Azure backups made by this version do not need it. See [Encryption and recovery key](/security/encryption/). |
+| Recovery key | Needed to open encrypted local backups, encrypted secondary copies and older encrypted Azure backups on another device. Readable JSON copies and current Azure backups need no TenuVault recovery key. See [Encryption and recovery key](/security/encryption/). |
 
 ## Backups from earlier versions
 

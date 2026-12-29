@@ -3,8 +3,9 @@ import { auditedSetter, auditChange, operationAudit } from "./api/operation-audi
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
-import { folderTarget } from "./managed-backup/targets"
-import { reviewStoredCopy } from "./managed-backup/copies"
+import { folderTarget, s3ErrorMessage } from "./managed-backup/targets"
+import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
+import { parseRecoveryIndex, readRecoveryIndex } from "./managed-backup/recovery-index"
 import { ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
@@ -2996,6 +2997,20 @@ async function bootstrap(): Promise<void> {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
     if (action.action === "status") return copies.status(id)
+    if (action.action === "inspect") return copies.inspect(id)
+    if (action.action === "history") {
+      const current = copies.status(id)
+      if (!current.lastObject) return current
+      const text = await recoveryIndex(id, async before => copies.recoveryPage(id, before))
+      return { ...current, history: parseRecoveryIndex(text, id) }
+    }
+    if (action.action === "openIndex") {
+      const { filePaths } = await dialog.showOpenDialog(mainWindow!, {
+        title: "Import recovery index", properties: ["openFile"], filters: [{ name: "Recovery index", extensions: ["json"] }],
+      })
+      const history = filePaths[0] ? await readRecoveryIndex(filePaths[0], id) : undefined
+      return { ...copies.status(id), history }
+    }
     const saveIndex = () => saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
     if (action.action === "index") {
       await saveIndex()
@@ -3018,20 +3033,35 @@ async function bootstrap(): Promise<void> {
       return copies.status(id)
     }
     if (action.action === "recover" || action.action === "file") {
-      const file = action.action === "file" ? (await dialog.showOpenDialog(mainWindow!, {
-        title: "Choose an encrypted secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc"] }],
+      // An imported folder index can suggest a catalog, never authorize reading its path.
+      const file = action.action === "file" ? (await dialog.showOpenDialog(mainWindow!, action.name ? {
+        title: "Choose the folder containing the backup", properties: ["openDirectory"],
+      } : {
+        title: "Choose a secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc", "json"] }],
       })).filePaths[0] : undefined
       if (action.action === "file" && !file) return copies.status(id)
       assertLocalFolderIdle(false)
       importingArchive = true
       let close: (() => void) | undefined
       try {
-        const archive = action.action === "recover" ? await copies.review(id, action.name, action.backup, action.source)
-          : await reviewStoredCopy(folderTarget(randomUUID(), dirname(file!)), basename(file!), backupKeys.existingKeyring(), id, "")
+        const name = action.action === "recover" ? action.name : action.name || basename(file!)
+        if (typeof name !== "string" || !/^[a-f0-9]{64}\.(?:tvc|json)$/.test(name)) throw new Error("Choose a recovery object")
+        const json = name.endsWith(".json")
+        const archive = action.action === "recover" ? await copies.review(id, name, action.backup, action.source)
+          : await reviewStoredCopy(folderTarget(randomUUID(), action.name ? file! : dirname(file!), json), name, json ? [] : backupKeys.existingKeyring(), id, action.backup ?? "")
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
+        if (action.verifyOnly === true) {
+          return { ...copies.status(id), verifiedCopy: { backupId: archive.backupId, count: archive.count } }
+        }
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
           message: `Import ${archive.backupId} to encrypted local storage?`,
-          detail: `Captured ${new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString(sayLocale("") || undefined)}\nTenant ${id}\n${archive.count} snapshots. This does not change Microsoft Intune.${"path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""}`,
+          detail: [
+            json && nativeText("JSON copies can be modified by anyone with write access. Only import a trusted backup."),
+            nativeText(`Captured ${new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString(sayLocale("") || undefined)}`),
+            nativeText(`Tenant ${id}`),
+            nativeText(`${archive.count} snapshots. This does not change Microsoft Intune.`),
+            "path" in archive && nativeText("Import reads the archive a second time and may incur storage transfer costs."),
+          ].filter(Boolean).join("\n"),
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
         if ("path" in archive) {
           if (await confirm()) {
@@ -3043,7 +3073,7 @@ async function bootstrap(): Promise<void> {
       return copies.status(id)
     }
     if (action.action === "retry") {
-      try { await copies.deliver(id, true) } catch { throw new Error("Delivery failed. Check destination access and retry.") }
+      try { await copies.deliver(id, true) } catch (error) { throw new Error(s3ErrorMessage(error) ?? "Delivery failed. Check destination access and retry.") }
       return copies.status(id)
     }
     let location: CopyLocation | null = null
@@ -3058,7 +3088,9 @@ async function bootstrap(): Promise<void> {
     const current = copies.status(id)
     const offer = current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
     const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
-      message: location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
+      message: location?.kind === "s3" && location.format === "json"
+        ? "Send readable JSON backups here? Anyone with permission to read these objects can see sensitive settings."
+        : location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
       detail: [`Tenant ${id}`, label, ...(location ? ["Creates a small .check file to verify write and read access."] : [])].map(nativeText).join("\n"), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
     if (consent.response === 2) await saveIndex()
     if (consent.response === 1) {
