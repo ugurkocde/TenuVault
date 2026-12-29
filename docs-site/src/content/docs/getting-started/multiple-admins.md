@@ -148,6 +148,8 @@ Shared retention applies to the service account. Cleanup waits if the desktop ca
 
 The service shares the schedule, backup scope, retention, approved copy destination, service notifications, connection details, role assignments, activity and backup history. Each Windows profile keeps its own Microsoft sign-in, preferences, personal schedule, local backups and key, personal alerts, change watching and Local MCP setup. A settings export carries no assignments, channel secrets or recovery keys.
 
+Every role can view, edit and turn off personal alerts and change watching in its Windows profile, manage channels and rules, and review or retry its own deliveries. Alerts from shared history show only the data that role can read. Updating or pausing the Azure watcher requires Administrator access. Copying rules requires Administrator access in each governed tenant. Deploying the watcher also requires Restore Operator access to both workloads.
+
 ### Choose a role and workload
 
 Every role can check status and list backup names, dates and results. The table shows what else each role includes.
@@ -199,12 +201,14 @@ Start with these rights for the person. Give storage access to the service ident
 
 ### Install with roles
 
+PowerShell asks once before installing with roles, switching to roles or resetting access. Review the group and the change before answering Yes. Answer No to leave the service unchanged. Add `-WhatIf` to preview the change.
+
 Complete [the prerequisites](#1-check-prerequisites). Create a dedicated local or domain group for service Administrators. Add the first admin and have them sign out of Windows and back in. In elevated Windows PowerShell, open the installation's `resources\managed` folder. For a new local service run the following command.
 
 ```powershell
 $tenant = Read-Host 'Tenant ID'
 $group = Read-Host 'Windows administrator group'
-.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group -Confirm
+.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group
 ```
 
 For Azure or secondary copies, add the [storage options](#2-install-the-tenant-service) to this command. Omit `-OperatorGroup`. Complete steps 3 to 5 as the first Administrator. Use **Configuration** for storage and the certificate, then **Schedule** for run times. In **Notifications**, enter every webhook or Teams workflow you want to keep. **Replace all channels** replaces the entire list. The service shows the host and whether a secret is set. Keep the full addresses and header values in a vault.
@@ -227,10 +231,10 @@ $group = Read-Host 'New Windows administrator group'
 ![The notice for a service that still uses one operator group](/images/shared-administration/operators-light.png)
 
 3. Choose how to handle the previous group. By default it loses service access unless its members also belong to the new group. To keep full access during handover, append `-KeepOperatorAccess` to the install command below. This gives the old group **all five roles, both workloads and both sensitive permissions**. Either choice removes the old group's direct read grant on the local Backups folder.
-4. Review the change and confirm. Use no storage options during the switch. The service restarts. If startup fails, the installer restores the previous registration, file permissions, deployment settings and database.
+4. Review the change and confirm. Use no storage options during the switch. The service restarts. If startup fails, the installer restores the previous registration, file permissions, deployment settings and database. If rollback fails, keep the snapshot folder named in the error for recovery.
 
 ```powershell
-.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group -Confirm
+.\Install-TenuVaultService.ps1 -TenantId $tenant -EnableRoles -AdministratorGroup $group
 .\TenuVault.Service.exe mode $tenant
 ```
 
@@ -267,7 +271,7 @@ If no Administrator can connect, a Windows administrator can add a trusted group
 ```powershell
 $tenant = Read-Host 'Tenant ID'
 $group = Read-Host 'Windows recovery group'
-.\Install-TenuVaultService.ps1 -TenantId $tenant -ResetAccess -AdministratorGroup $group -Confirm
+.\Install-TenuVaultService.ps1 -TenantId $tenant -ResetAccess -AdministratorGroup $group
 ```
 
 The service keeps existing assignments and records the reset. Sign in as a group member, verify **Access** and **Activity**, restore the regular Administrator assignment and remove any temporary access from a regular Administrator account.

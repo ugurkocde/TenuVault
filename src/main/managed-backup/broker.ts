@@ -1,4 +1,4 @@
-import { brokerListing } from "../storage/blob-emulator"
+import { brokerListing, brokerMarker } from "../storage/blob-emulator"
 import { historyOperations, rightsKey, transferCache } from "./history-operations"
 import { stoppedEarly } from "../../shared/intune/backup-status"
 import { comparableSnapshot } from "../../shared/intune/compare"
@@ -269,7 +269,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       return response.status === 404 ? null : bounded(response)
     }
     const markerFor = async (folder: string) => {
-      const bytes = await read(folder + "/" + BACKUP_OWNER_FILE)
+      const bytes = await brokerMarker.run(local, () => read(folder + "/" + BACKUP_OWNER_FILE))
       if (!bytes) return null
       const value = json(bytes)
       if (typeof value?.TenantId !== "string" || !value.TenantId.trim() ||
@@ -488,7 +488,13 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         const { folder, path } = info!
         if (path === BACKUP_OWNER_FILE) {
           const owner = await markerFor(folder)
-          if (!owner || !ours(owner.TenantId) || await manifest(folder) === undefined) return { missing: true }
+          if (!owner || !ours(owner.TenantId)) return { missing: true }
+          // A marker can identify a damaged run, never authorize its contents.
+          try {
+            if (await manifest(folder) === undefined) return { missing: true }
+          } catch (error) {
+            if (!damaged(error)) throw error
+          }
           const view = encode({ TenantId: tenant, BackupFolder: folder,
             RunId: typeof owner.RunId === "string" ? owner.RunId : undefined,
             CompanionBackup: isBackupName(owner.CompanionBackup) ? owner.CompanionBackup : undefined })

@@ -897,6 +897,7 @@ export class LocalBlobStore {
   private hardLinks = true
   private readonly blobWrites = new Map<string, Promise<void>>()
   /** Damage found by the read that built each inventory. */
+  private readonly invalidManifestJson = new WeakSet<Entry>()
   private readonly damageOf = new WeakMap<Map<string, Entry>, InventoryDamage>()
   /** When every file of each folder was last checked; see delete. */
   private readonly checkedAt = new Map<string, number>()
@@ -1069,6 +1070,23 @@ export class LocalBlobStore {
     const damage = this.damageOf.get(entries)
     if (!damage?.unattributed) return new BlobNotFoundError(name)
     return new IncompleteInventoryError(damage.files.length, `${name} could not be found, and ${damage.unattributed} file${damage.unattributed === 1 ? "" : "s"} in the backup folder could not be read, so it may be in one of them. ${RECOVERY}`)
+  }
+
+  // Only the service can use an independent ownership marker for discovery when
+  // an authenticated manifest is malformed. A quarantined folder stays closed.
+  async historyMarker(account: string, container: string, name: string) {
+    const folder = backupFolderOf(name)
+    if (!folder || name !== folder + "/" + BACKUP_OWNER_FILE) throw new BlobNotFoundError(name)
+    try { return await this.get(account, container, name) }
+    catch (error) {
+      if (!(error instanceof IncompleteInventoryError) || error.backup !== folder) throw error
+      const entries = await this.checkedEntries(account, container)
+      const marker = entries.get(name)
+      const manifest = entries.get(folder + "/metadata.json")
+      if (!marker || !manifest || !this.invalidManifestJson.has(manifest) ||
+          this.damageOf.get(entries)?.files.some(file => file.backup === folder && file.file !== manifest.file)) throw error
+      return this.readBody(account, container, marker, entries)
+    }
   }
 
   async get(account: string, container: string, name: string): Promise<{ blob: StoredBlob; data: Buffer }> {
@@ -2670,6 +2688,7 @@ export class LocalBlobStore {
         // A manifest removed since the listing no longer describes a backup.
         if (isMissing(error)) { entries.delete(entry.name); continue }
         damage.hasNonConflictDamage = true
+        if (error instanceof SyntaxError) this.invalidManifestJson.add(entry)
         damage.files.push(damagedFile(entry.file, unreadable(error), folder))
         unavailable(folder, "its manifest (metadata.json) could not be read.")
         continue

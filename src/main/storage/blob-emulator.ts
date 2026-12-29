@@ -118,6 +118,7 @@ function blobXml(blob: StoredBlob, includeMetadata = false): string {
 
 // Internal service calls only. A request header cannot select the reduced
 // listing or bypass the ordinary inventory checks used for retention.
+export const brokerMarker = new AsyncLocalStorage<boolean>()
 export const brokerListing = new AsyncLocalStorage<boolean>()
 
 async function listBlobs(store: LocalBlobStore, account: string, container: string, query: URLSearchParams) {
@@ -314,7 +315,7 @@ export async function handleLocalBlobRequest(store: LocalBlobStore, request: Req
       return new Response(null, { status: 201, headers: { etag: etag(blob), "last-modified": blob.lastModified.toUTCString() } })
     }
     if (method === "GET" || method === "HEAD") {
-      const { blob, data } = await store.get(account, container, blobName)
+      const { blob, data } = brokerMarker.getStore() ? await store.historyMarker(account, container, blobName) : await store.get(account, container, blobName)
       const headers = {
         "content-type": blob.contentType,
         "content-length": String(blob.size),

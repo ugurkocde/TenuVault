@@ -221,3 +221,129 @@ try {
         if (!$config.access.resetId -or $config.access.operator) { throw 'Reset did not replace bootstrap options' }
     }
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+
+# Use the installer's real parameter binding, confirmation and switch functions.
+# Replace only the Windows boundaries and inject filesystem faults in Copy-Item.
+. "$PSScriptRoot/managed-service-roles.ps1"
+$text = $ast.Extent.Text
+$header = $text.Substring($text.IndexOf('[CmdletBinding'),$text.IndexOf('# Load modules') - $text.IndexOf('[CmdletBinding'))
+$confirmation = $text.Substring($text.LastIndexOf('if ($EnableRoles -or $ResetAccess) {'))
+$confirmation = $confirmation.Substring(0,$confirmation.IndexOf('if (!$Remove) { Assert-InstallPath }'))
+$functions = $text.Substring($text.IndexOf('function Get-AccessRegistration'),$text.IndexOf('function Install-OrRemoveService') - $text.IndexOf('function Get-AccessRegistration'))
+$fixture = @'
+$name = 'Fixture'
+$existing = @{ PathName=$original; State='Running' }
+function Stop-Service { $state.Running = $false; $state.Stops++ }
+function Start-CheckedService {
+    if ($state.Image -ne $original -or ($ResetAccess -and $state.Stops -eq 1)) {
+        [IO.File]::WriteAllText("$root/managed.sqlite",'migrated')
+        [IO.File]::WriteAllText("$root/managed.sqlite-wal",'created')
+        if ($fault -in @('start','restore','missing','reset')) {
+            if ($fault -eq 'missing') { Remove-Item -Path "$root/switch-*/state.bin" }
+            throw 'start failed'
+        }
+    }
+    $state.Running = $true
+}
+function Set-ServiceImage($Image) { if ($fault -ne 'mode') { $state.Image = $Image } }
+function Get-CimInstance { @{ PathName=$state.Image } }
+function Get-Acl {
+    $acl = [pscustomobject]@{ Read=$state.Read; Sddl=[string]$state.Read }
+    $acl | Add-Member ScriptMethod GetAccessRules {
+        if ($this.Read) { @{IdentityReference=@{Value='S-1-5-21-10-20-30-1027'};AccessControlType='Allow';FileSystemRights=1} }
+    }
+    $acl | Add-Member ScriptMethod RemoveAccessRuleSpecific { $this.Read = $false }
+    return $acl
+}
+function Set-Acl($AclObject,$LiteralPath) {
+    $state.Changes++
+    if ($fault -ne 'acl') { $state.Read = $AclObject.Read }
+}
+function Set-AccessDeployment($Path) {
+    [IO.File]::WriteAllText($Path,'changed')
+    if ($fault -eq 'disk') { throw [IO.IOException]::new('disk full') }
+}
+function Copy-Item($LiteralPath,$Destination,[switch]$Force) {
+    if (!$Force -and $LiteralPath -like '*state.bin') {
+        if ($fault -eq 'skip') { return }
+        if ($fault -eq 'copy') { Write-Error 'copy failed' }
+        if ($fault -eq 'short') { [IO.File]::WriteAllText($Destination,''); return }
+        if ($fault -eq 'hash') { [IO.File]::WriteAllText($Destination,'BAD'); return }
+    }
+    if ($Force -and $fault -eq 'restore') { throw 'restore failed' }
+    Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
+}
+Set-RoleAccess 'S-1-5-32-544'
+'@
+$command = '$ConfirmPreference = $preference; & {' + $header + $functions + $confirmation + $fixture + '} @params'
+foreach ($action in @('Install','Remove','Update','UpdateAll')) {
+    $params = @{TenantId=$id; Confirm=$true}
+    if ($action -eq 'UpdateAll') { $params.Remove('TenantId') }
+    if ($action -ne 'Install') { $params[$action]=$true }
+    $probe = '$ConfirmPreference = "Low"; & {' + $header + $confirmation + 'New-Item $root -ItemType Directory} @params'
+    try {
+        Invoke-InstallerPromptTest $probe @{ root=$root; params=$params } 1
+        if (!(Test-Path $root)) { throw "$action did not run" }
+    } finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+    $params.WhatIf = $true
+    Invoke-InstallerPromptTest $probe @{ root=$root; params=$params } 0
+    if (Test-Path $root) { throw "$action WhatIf changed files" }
+}
+foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy','short','hash','disk','start','restore','missing','mode','acl','reset')) {
+    [void][IO.Directory]::CreateDirectory("$root/Backups")
+    try {
+        $params = @{TenantId=$id; AdministratorGroup='Administrators'; EnableRoles=$true}
+        $original = $line
+        if ($case -eq 'reset') { $params.Remove('EnableRoles'); $params.ResetAccess=$true; $original += ' roles' }
+        if ($case -eq 'copy') { $params.ErrorAction='Continue' }
+        if ($case -eq 'explicit') { $params.Confirm=$true }
+        if ($case -eq 'silent') { $params.Confirm=$false }
+        if ($case -eq 'whatif') { $params.WhatIf=$true }
+        $preference = if ($case -in @('low','silent')) { 'Low' } else { 'High' }
+        $expected = if ($case -in @('silent','whatif')) { 0 } else { 1 }
+        $state = @{ Image=$original; Read=$true; Running=$true; Stops=0; Changes=0 }
+        $files = @{'state.bin'='key';'deployment.json'='config';'managed.sqlite'='database';'managed.sqlite-shm'='shm'}
+        foreach ($file in $files.Keys) { [IO.File]::WriteAllText("$root/$file",$files[$file]) }
+        $vars = @{ params=$params; original=$original; state=$state; fault=$case; root=$root; preference=$preference }
+        $failure = $null
+        try { Invoke-InstallerPromptTest $command $vars $expected ($case -ne 'no') } catch { $failure = $_.Exception.Message }
+        $unchanged = $case -in @('no','whatif')
+        $success = $case -in @('yes','explicit','silent','low')
+        $retained = $case -in @('restore','missing')
+        if ([bool]$failure -ne (!$success -and !$unchanged) -or $failure -like '*confirmations*') { throw "$case unexpected result: $failure" }
+        if ($case -in @('start','reset') -and $failure -notlike '*start failed*') { throw "$case missed startup failure: $failure" }
+        if ($case -eq 'disk' -and $failure -notlike '*disk full*') { throw "Missed disk error: $failure" }
+        if ($case -eq 'acl' -and $failure -notlike '*still has read access*') { throw "Missed ACL error: $failure" }
+        if ($case -eq 'mode' -and $failure -notlike '*roles mode*') { throw "Missed registration error: $failure" }
+        if ($unchanged -and $state.Stops) { throw "$case stopped service" }
+        if ($case -in @('skip','copy','short','hash') -and $state.Changes) { throw "$case changed access before snapshot" }
+        $saved = Get-ChildItem -LiteralPath $root -Directory -Filter 'switch-*'
+        if ($retained) {
+            if (!$saved -or !$failure.Contains($saved.FullName) -or $state.Running) { throw "$case lost recovery location: $failure" }
+            if ([IO.File]::ReadAllText("$($saved.FullName)/managed.sqlite") -ne 'database') { throw 'Lost database' }
+            if ($case -eq 'restore' -and [IO.File]::ReadAllText("$($saved.FullName)/state.bin") -ne 'key') { throw 'Lost saved key' }
+        } elseif ($saved -or !$state.Running -or $state.Read -eq $success -or ($state.Image -ne $original) -ne $success) {
+            throw "$case incorrect service state: $failure"
+        }
+        if ([IO.File]::ReadAllText("$root/state.bin") -ne 'key') { throw "$case lost key" }
+        if (!$success -and !$retained) {
+            foreach ($file in $files.Keys) {
+                if ([IO.File]::ReadAllText("$root/$file") -cne $files[$file]) { throw "$case changed $file" }
+            }
+            if (Test-Path "$root/managed.sqlite-wal") { throw "$case kept a new sidecar" }
+        }
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+# A failed first install has no previous key or database to restore.
+try {
+    [void][IO.Directory]::CreateDirectory($root)
+    $snapshot = Join-Path $root 'install-test'
+    $entries = Save-ServiceData $root $snapshot
+    foreach ($file in @('state.bin','managed.sqlite','deployment.json')) { [IO.File]::WriteAllText("$root/$file",$file) }
+    Restore-ServiceData $entries
+    if (Test-Path "$root/deployment.json") { throw 'New deployment survived rollback' }
+    foreach ($file in @('state.bin','managed.sqlite')) {
+        if ([IO.File]::ReadAllText("$snapshot/$file") -ne $file) { throw "Lost first installation $file" }
+    }
+} finally { Remove-Item -LiteralPath $root -Recurse -Force }
+Write-Output 'PASS confirmation, dry run, snapshot integrity, failed switches, reset and recovery'

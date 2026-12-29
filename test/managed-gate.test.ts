@@ -16,7 +16,7 @@ import { handleLocalBlobRequest, withRouteTenant } from "../src/main/storage/blo
 import { effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
 import { visibleCopyStatus } from "../src/main/managed-backup/desktop"
 import type { CopyAction, ManagedAction, ManagedStatus } from "../src/shared/managed-backup"
-import { BACKUP_CONTAINER, DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, localStorageAccountName } from "../src/shared/constants"
+import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, localStorageAccountName } from "../src/shared/constants"
 import * as list from "../src/portal/app/api/list-backups/route"
 import * as changes from "../src/portal/app/api/backup-changes/route"
 import * as preview from "../src/portal/app/api/restore-preview/route"
@@ -195,7 +195,7 @@ function historyFixture() {
         "</Blobs><NextMarker>" + (end < unique.length ? end : "") + "</NextMarker></EnumerationResults>")
     }
     const value = files.get(parts.join("/"))
-    return value ? new Response(value) : new Response(null, { status: 404 })
+    return value !== undefined ? new Response(value) : new Response(null, { status: 404 })
   })
   const broker = historyBroker(tenant, account, storage, async () => "")
   return { files, storage, broker }
@@ -514,6 +514,13 @@ it.each(roles.flatMap(role => [false, true].map(local => ({ role, local }))))(
     files.set(wrongDigest + "/" + type + "/one.json", "{}")
     files.set(foreign + "/metadata.json", JSON.stringify({ ...original, TenantId: target, BackupFolder: foreign }))
     files.set(foreign + "/" + type + "/one.json", files.get(path)!)
+    const marked = ["backup-2026-03-01-010101", "backup-2026-03-02-010101", "backup-2026-03-03-010101"]
+    const missing = "backup-2026-03-04-010101"
+    for (const id of [...marked, missing, foreign]) {
+      files.set(id + "/" + BACKUP_OWNER_FILE, JSON.stringify({ TenantId: tenant, BackupFolder: id, secret: "hidden" }))
+      files.set(id + "/" + type + "/one.json", files.get(path)!)
+    }
+    for (const [i, text] of ["not JSON", '{"TenantId":', ""].entries()) files.set(marked[i] + "/metadata.json", text)
     let broker = fixture.broker
     if (local) {
       const root = mkdtempSync(join(tmpdir(), "shared-routes-"))
@@ -554,11 +561,28 @@ it.each(roles.flatMap(role => [false, true].map(local => ({ role, local }))))(
     const post = (route: string, extra: object = {}) => bridge(request(route, { tenantId: tenant, storageAccountName: destination,
       appId: tenant, clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", backupId: folder, ...extra }))
     const listed = await (await post("list-backups", { summary: true })).json()
-    if (local) expect(listed.damagedFiles, JSON.stringify(listed)).toBe(2)
+    if (local) expect(listed.damagedFiles, JSON.stringify(listed)).toBe(2 + marked.length)
     expect(JSON.stringify(listed)).not.toContain("private.json")
     expect(JSON.stringify(listed)).not.toContain(foreign)
     expect(JSON.stringify(listed)).not.toContain(broken)
     expect(listed.unresolved).toBe(local ? 2 : 1)
+    const reader = new HistoryReader(query => broker(query, status(role, ["intune"]).rights!, tenant))
+    expect((await reader.read(BACKUP_CONTAINER, foreign + "/" + BACKUP_OWNER_FILE, false)).status).toBe(404)
+    for (const id of [...marked, missing]) {
+      const row = listed.backups.find((entry: { id: string }) => entry.id === id)
+      expect(row?.status, id).toBe(id === missing ? "incomplete" : "unavailable")
+      expect(await (await reader.read(BACKUP_CONTAINER, id + "/" + BACKUP_OWNER_FILE, false)).json())
+        .toEqual({ TenantId: tenant, BackupFolder: id })
+      if (role === "auditor") continue
+      const payload = reader.read(BACKUP_CONTAINER, id + "/" + type + "/one.json", false)
+      if (id === missing) expect((await payload).status).toBe(404)
+      else {
+        await expect(payload).rejects.toThrow("could not verify")
+        const response = await post("list-backup-contents", { backupId: id })
+        expect(response.status).toBe(409)
+        expect((await response.json()).error).toContain("could not verify")
+      }
+    }
     if (role !== "auditor") {
       if (local) expect(JSON.stringify(listed)).not.toContain(wrongDigest)
       const diff = await (await post("backup-changes")).json()

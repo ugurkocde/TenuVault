@@ -324,3 +324,19 @@ it("covers every mapped change action from these workflows", () => {
       && key.split("/").length === 4) expect(sent.has(key), key).toBe(true)
   }
 })
+
+it.each(ROLES)("checks personal alert callers and watcher actions as %s", async role => {
+  const gate = gateFor([{ sid: tenantId, role, workloads: WORKLOADS }])
+  const config = ["push-watcher-alerts", "revoke-pause-watcher", "watcher-preflight", "get-watcher-deploy", "export-watcher-alerts", "portfolio-copy-rules"]
+  const deploy = ["watcher-deploy-start", "watcher-deploy-resume", "watcher-deploy-confirm", "revoke-watcher-deploy"]
+  const actions = calls("renderer/features/notifications/api.ts", "featureCall").map(call => evaluate(call.arguments[2]!))
+  expect(actions).toEqual(expect.arrayContaining([...config, ...deploy, "get-status", "revoke-disable-channel", "revoke-rule", "revoke-audit-watch", "get-delivery", "retry-delivery"]))
+  for (const action of actions) {
+    const metadata: ExecutionMetadata = {}
+    const blocked = await gate.guard(req({ route: "/api/notifications", scope: "any", body: { tenantId, action } }), undefined, metadata)
+    const allowed = config.includes(action) ? role === "administrator" : deploy.includes(action) ? role === "restoreOperator" : true
+    expect(blocked === null, action).toBe(allowed)
+    if (allowed) expect(metadata.historyView, action).toBeDefined()
+  }
+  await expect(gate.ipc("backups:saveChannels", [tenantId]).then(() => true, () => false)).resolves.toBe(role === "administrator")
+})

@@ -118,11 +118,12 @@ add("status", `get-status portfolio-status`, "/api/health-review/")
 add("config.edit", `list-findings list-runs run-review update-schedule acknowledge-finding set-finding-owner add-endpoint
   update-endpoint revoke-endpoint test-endpoint preview-payload`, "/api/health-review/")
 add("history.read", `list get scan acknowledge mark-false-positive reopen portfolio-summary`, "/api/hygiene/")
-add("config.edit", `get-status add-channel update-channel revoke-disable-channel revoke-channel test-channel preview-event
-  add-rule update-rule test-rule push-watcher-alerts revoke-pause-watcher watcher-preflight get-watcher-deploy
-  export-watcher-alerts list-alert-suggestions preview-rule get-delivery retry-delivery portfolio-copy-rules
+add("status", `get-status add-channel update-channel revoke-disable-channel revoke-channel test-channel preview-event
+  add-rule update-rule test-rule list-alert-suggestions preview-rule get-delivery retry-delivery
   revoke-rule update-audit-watch revoke-audit-watch run-watcher-check run-audit-watch list-audit-categories
   get-card-layout save-card-layout revoke-card-layout list-groups`, "/api/notifications/")
+add("config.edit", `push-watcher-alerts revoke-pause-watcher watcher-preflight get-watcher-deploy
+  export-watcher-alerts portfolio-copy-rules`, "/api/notifications/")
 add("restore", "watcher-deploy-start watcher-deploy-resume watcher-deploy-confirm revoke-watcher-deploy", "/api/notifications/")
 add("history.read", `list get policies target-objects target-groups target-group-counts plan preview`, "/api/promotion/")
 add("restore", `approve reject apply retry rollback-preview rollback-create rollback-review rollback-approve rollback-reject

@@ -243,6 +243,18 @@ describe("updating the Azure watcher's alerts from the app", () => {
     expect(status.reported).toBe(status.current)
   })
 
+  it("keeps a personal channel change local when watcher configuration access was removed", async () => {
+    const w = world()
+    const writes = watched(w)
+    const channelId = await webhook(w)
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Changes", eventTypes: ["intune.change"], channelIds: [channelId] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: true })
+    w.deps.background = async () => { throw new Error("Access denied") }
+    const off = await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-disable-channel", channelId })
+    expect(off.body.channel.enabled).toBe(false)
+    expect(writes).toHaveLength(1)
+  })
+
   it("updates on every alert and channel change once automatic updates are on, and only when something changed", async () => {
     const w = world()
     const writes = watched(w)

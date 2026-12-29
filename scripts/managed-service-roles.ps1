@@ -404,6 +404,86 @@ exit 0
     }
 }
 
+# Exercise ShouldProcess in a real runspace without reading a console or localizing prompt text.
+function Invoke-InstallerPromptTest([string]$Command, [hashtable]$Variables, [int]$Expected, [bool]$Yes = $true) {
+    if (!('InstallerTestHost' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Management.Automation;
+using System.Management.Automation.Host;
+using System.Security;
+
+public class InstallerTestHost : PSHost {
+    public readonly InstallerTestUI Answers = new InstallerTestUI();
+    public override PSHostUserInterface UI { get { return Answers; } }
+    public override string Name { get { return "InstallerTest"; } }
+    public override Version Version { get { return new Version(1,0); } }
+    readonly Guid id = Guid.NewGuid();
+    public override Guid InstanceId { get { return id; } }
+    public override CultureInfo CurrentCulture { get { return CultureInfo.CurrentCulture; } }
+    public override CultureInfo CurrentUICulture { get { return CultureInfo.CurrentUICulture; } }
+    public override void EnterNestedPrompt() { throw new NotSupportedException(); }
+    public override void ExitNestedPrompt() { throw new NotSupportedException(); }
+    public override void SetShouldExit(int code) { throw new NotSupportedException(); }
+    public override void NotifyBeginApplication() {}
+    public override void NotifyEndApplication() {}
+}
+public class InstallerTestUI : PSHostUserInterface {
+    public int Count;
+    public bool Yes;
+    public override int PromptForChoice(string caption, string message, Collection<ChoiceDescription> choices, int fallback) {
+        return ++Count == 1 && Yes ? 0 : 2; // Yes once, then No. The caller asserts the count.
+    }
+    public override PSHostRawUserInterface RawUI { get { return null; } }
+    public override string ReadLine() { throw new NotSupportedException(); }
+    public override SecureString ReadLineAsSecureString() { throw new NotSupportedException(); }
+    public override Dictionary<string,PSObject> Prompt(string c,string m,Collection<FieldDescription> f) { throw new NotSupportedException(); }
+    public override PSCredential PromptForCredential(string c,string m,string u,string t) { throw new NotSupportedException(); }
+    public override PSCredential PromptForCredential(string c,string m,string u,string t,PSCredentialTypes a,PSCredentialUIOptions b) { throw new NotSupportedException(); }
+    public override void Write(string s) {}
+    public override void Write(ConsoleColor f, ConsoleColor b, string s) {}
+    public override void WriteLine(string s) {}
+    public override void WriteErrorLine(string s) {}
+    public override void WriteDebugLine(string s) {}
+    public override void WriteVerboseLine(string s) {}
+    public override void WriteWarningLine(string s) {}
+    public override void WriteProgress(long id, ProgressRecord p) {}
+}
+'@
+    }
+    $testHost = [InstallerTestHost]::new()
+    $testHost.Answers.Yes = $Yes
+    $space = [RunspaceFactory]::CreateRunspace($testHost)
+    $ps = [PowerShell]::Create()
+    try {
+        $space.Open()
+        $ps.Runspace = $space
+        foreach ($key in $Variables.Keys) { $space.SessionStateProxy.SetVariable($key,$Variables[$key]) }
+        try { $null = $ps.AddScript($Command).Invoke() }
+        finally {
+            if ($testHost.Answers.Count -ne $Expected) { throw "Expected $Expected confirmations, got $($testHost.Answers.Count)." }
+        }
+        if ($ps.HadErrors) { throw $ps.Streams.Error[0] }
+    } finally { $ps.Dispose(); $space.Dispose() }
+}
+
+function Get-SwitchState {
+    $service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    $service.PathName
+    $service.State
+    $service.ProcessId
+    (Get-Acl "$data\Backups").Sddl
+    foreach ($item in Get-ChildItem -LiteralPath $data -Force | Sort-Object Name) {
+        $item.Name
+        if (!$item.PSIsContainer -and $item.Name -match '^(deployment\.json|managed\.sqlite.*|state\.bin)$') {
+            (Get-FileHash -LiteralPath $item.FullName).Hash
+        }
+    }
+}
+
 function Test-RoleProfiles {
     $clients = [Collections.ArrayList]::new()
     $usersCreated = @()
@@ -463,7 +543,10 @@ function Test-RoleProfiles {
             }
         }
         Write-Host 'Roles: Enable roles and test session'
-        & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm:$false
+        $before = Get-SwitchState
+        & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -WhatIf
+        if (Compare-Object $before (Get-SwitchState)) { throw 'WhatIf changed service, permissions or data' }
+        Invoke-InstallerPromptTest '& $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm' @{ installer=$installer; id=$id } 1
         if ((Get-HelperMode) -ne 'roles') { throw 'Missing roles registration' }
         $session = @(@('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id)
         if ($LASTEXITCODE -or $session.Count -ne 2) { throw 'Session did not handle consecutive requests' }

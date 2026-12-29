@@ -1,3 +1,4 @@
+import { ACCESS_ERRORS } from "../../../shared/managed-access"
 import { fromService, readManifest } from "../../../shared/history-response"
 import type { Item } from "../../../shared/intune/registry"
 import { localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../../../shared/constants"
@@ -60,6 +61,7 @@ export async function readOwnedBackup(read: (name: string) => Promise<Response>,
     }
     if (response.status === 404) return { kind: "missing" }
     const manifest = file === "metadata.json"
+    if (response.status === 409 && fromService(response)) return { kind: "unreadable", error: new RefusedRead(409, ACCESS_ERRORS.unverified) }
     if (!response.ok) return { kind: "unreadable", error: new RefusedRead(500, manifest ? "Failed to read backup metadata" : "The backup's ownership record could not be read.") }
     // Capped like every other backup read: an oversized or replaced body is never buffered whole.
     const body = await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES)

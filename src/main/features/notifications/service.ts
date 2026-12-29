@@ -1201,6 +1201,8 @@ export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, act
   const mustPause = pauseWhenEmpty && document.state === "paused"
   if (!mustPause && (!licensed || !watch.watcherAlertsSync?.auto)) return null
   if (watcherAlertsHash(document) === watch.watcherAlertsSync?.pushedHash) return null
+  // A personal edit or heartbeat can trigger a push even after the profile lost admin access.
+  if (deps.background && !await deps.background(tenantId, "config.edit", async () => true).catch(() => false)) return null
   return writeWatcherAlerts(deps, tenantId, actor)
 }
 
