@@ -54,6 +54,7 @@ import {
   deliverToChannel,
   describeWebhookRequest,
   emit,
+  outboxOf,
   visibleOutbox,
   pollAuditWatch,
   rulesOf,
@@ -87,11 +88,11 @@ export const RUNTIME_NOTE =
   "Desktop alerts and change watching run only while TenuVault is running on this computer and you are signed in to the tenant. For alerts while this computer is off, set up the Azure watcher runbook and copy your alerts to it. Undelivered notifications stay queued and retry on the next launch."
 
 function deliveryStatus(deps: FeatureDeps, tenantId: string) {
-  const outbox = visibleOutbox(deps, tenantId)
+  const outbox = outboxOf(deps, tenantId)
   return {
     // Sent and failed entries can be reclaimed. Only pending work can block new alerts.
     deliveryQueueFull: outbox.filter(entry => entry.state === "pending").length >= MAX_RECORDS,
-    deliveries: outbox.slice(-50).reverse().map((entry) => ({
+    deliveries: visibleOutbox(deps, tenantId, outbox).slice(-50).reverse().map((entry) => ({
       id: entry.id,
       eventId: entry.eventId,
       eventType: entry.envelope.type,

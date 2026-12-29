@@ -49,7 +49,8 @@ describe.skipIf(!file)("Lokka lab audit replay through alerts", () => {
       },
     })
     const api = routes(deps)
-    const channel = async (body: Record<string, unknown>) => (await call(api, PATH, { tenantId: TENANT_A, action: "add-channel", ...body })).body.channel.id as string
+    // Compare one envelope per event with the same attribution on every destination.
+    const channel = async (body: Record<string, unknown>) => (await call(api, PATH, { tenantId: TENANT_A, action: "add-channel", includeActor: true, ...body })).body.channel.id as string
     const webhook = await channel({ kind: "webhook", title: "Automation", url: "https://hooks.example.test/tenuvault" })
     const teams = await channel({ kind: "teams", title: "IT Ops", url: "https://contoso.webhook.office.com/workflows/alerts" })
     const email = await channel({ kind: "email", title: "Security team", recipients: [{ type: "address", address: "security@contoso.test" }] })
@@ -82,8 +83,8 @@ describe.skipIf(!file)("Lokka lab audit replay through alerts", () => {
         `$intune = @($live.intune.value | ForEach-Object { ConvertFrom-TenuVaultAuditEvent $_ } | Where-Object { $_ })`,
         `$entra = @($live.entra.value | ForEach-Object { ConvertFrom-TenuVaultEntraAuditEvent $_ } | Where-Object { $_ })`,
         `$rows = [System.Collections.Generic.List[object]]::new()`,
-        `if ($intune.Count) { foreach ($p in (Get-TvChangeAlertPlan -Service intune -Changes $intune -Alerts $alerts -TenantId '${TENANT_A}' -TenantName 'Tenant 1111')) { $rows.Add($p.envelope) } }`,
-        `if ($entra.Count) { foreach ($p in (Get-TvChangeAlertPlan -Service conditionalAccess -Changes $entra -Alerts $alerts -TenantId '${TENANT_A}' -TenantName 'Tenant 1111')) { $rows.Add($p.envelope) } }`,
+        `if ($intune.Count) { foreach ($p in (Get-TvChangeAlertPlan -Service intune -Changes $intune -Alerts $alerts.Alerts -IncludeActor $true -TenantId '${TENANT_A}' -TenantName 'Tenant 1111')) { $rows.Add($p.envelope) } }`,
+        `if ($entra.Count) { foreach ($p in (Get-TvChangeAlertPlan -Service conditionalAccess -Changes $entra -Alerts $alerts.Alerts -IncludeActor $true -TenantId '${TENANT_A}' -TenantName 'Tenant 1111')) { $rows.Add($p.envelope) } }`,
         `ConvertTo-TenuVaultCanonicalJson @($rows.ToArray())`,
       ].join("\n")
       const watcher = JSON.parse(execFileSync(pwsh, ["-NoProfile", "-Command", script], { input: exported.body.json, encoding: "utf8" })) as Array<{ eventId: string; source: string }>
