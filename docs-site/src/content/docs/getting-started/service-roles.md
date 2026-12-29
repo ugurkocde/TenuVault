@@ -44,7 +44,7 @@ Review the two **Sensitive permissions** separately.
 3. Tell colleagues when the service will restart, which workload and role they will receive and who to contact if access is missing. Ask them to finish edits and leave personal schedules paused. Wait for backups and copies to finish.
 4. [Update the all-users app and tenant service](/getting-started/multiple-admins/#upgrade-or-remove) to the same build with roles. Reload **Settings > Storage and recovery > Shared administration**. Check the running version. Updating alone leaves the service in operators mode.
 
-<figure class="docs-screenshot" data-focus="2 65 21 24">
+<figure class="docs-screenshot" data-focus="1.88 67.76 21.14 19.74">
   <a href="/images/screenshots/shared-operators.webp" aria-label="Open full-size screenshot of the service notice about full access for operators">
     <img src="/images/screenshots/shared-operators.webp" alt="The service notice about full access for operators" width="1916" height="304" loading="lazy" decoding="async" />
   </a>
@@ -102,7 +102,7 @@ If you reinstall with `-EnableRoles` over saved role assignments, the installer 
 
 In **Settings > Storage and recovery > Shared administration**, select the tenant and connect. Under **Configuration**, set the scope and retention. Save shared settings with the schedule paused. This publishes the connection for colleagues. For Azure, use a profile set up with the service’s storage account. Save the service recovery key in a vault for encrypted backups or copies. Save the public certificate, upload it to the Backup Reader registration, enter its client ID and select **Verify with Microsoft**.
 
-<figure class="docs-screenshot" data-focus="0.8 68.3 24.2 8.2">
+<figure class="docs-screenshot" data-focus="0.84 64.34 24.37 7.69">
   <a href="/images/screenshots/shared-configuration.webp" aria-label="Open full-size screenshot of the Administrator’s Configuration tab with a verified certificate, client ID and retention">
     <img src="/images/screenshots/shared-configuration.webp" alt="The Administrator’s Configuration tab with a verified certificate, client ID and retention" width="1436" height="1144" loading="lazy" decoding="async" />
   </a>
@@ -113,7 +113,7 @@ In **Settings > Storage and recovery > Shared administration**, select the tenan
 
 Pause personal schedules in every profile and check for duplicate Azure Automation runs. Under **Schedule**, choose the time and time zone, select **Run while users are signed out** and save. Check **Last successful backup** in **Status** after the first run.
 
-<figure class="docs-screenshot" data-focus="1 46 36 8">
+<figure class="docs-screenshot" data-focus="0.84 46.54 31.06 7.37">
   <a href="/images/screenshots/shared-operator-schedule.webp" aria-label="Open full-size screenshot of the Backup Operator’s Schedule tab with daily backups enabled">
     <img src="/images/screenshots/shared-operator-schedule.webp" alt="The Backup Operator’s Schedule tab with daily backups enabled" width="1436" height="868" loading="lazy" decoding="async" />
   </a>
@@ -126,7 +126,7 @@ Pause personal schedules in every profile and check for duplicate Azure Automati
 
 As an Administrator, open **Notifications**. Select **Add channel** for each webhook or Teams workflow. Include every destination you want to keep. The service shows the host and whether a secret is set. Keep full addresses and secrets in a vault. Use **Clear all channels** and confirm to stop all service deliveries.
 
-<figure class="docs-screenshot" data-focus="17 88 25 10">
+<figure class="docs-screenshot" data-focus="17.27 88.37 23.26 10.23">
   <a href="/images/screenshots/shared-notifications.webp" aria-label="Open full-size screenshot of the service Notifications tab with a saved webhook and a blank channel form">
     <img src="/images/screenshots/shared-notifications.webp" alt="The service Notifications tab with a saved webhook and a blank channel form" width="1436" height="860" loading="lazy" decoding="async" />
   </a>
@@ -141,7 +141,7 @@ Shared webhooks and Teams workflows need direct outbound HTTPS. For every attemp
 
 Connect in **Shared administration** as an Administrator. In **Access**, select **Add assignment**. Enter a local name such as `CONTOSO-PC\Backup Team`, a domain name such as `CONTOSO\Backup Team`, or an Entra object ID or SID. Choose **Check account** and verify the security identifier (SID). Broad groups such as Everyone and Domain Users are refused.
 
-<figure class="docs-screenshot" data-focus="1 25 20 5.5">
+<figure class="docs-screenshot" data-focus="0.84 24.84 19.92 5.75">
   <a href="/images/screenshots/shared-administrator.webp" aria-label="Open full-size screenshot of the Access tab with Windows accounts, group assignments and last sign-in times">
     <img src="/images/screenshots/shared-administrator.webp" alt="The Access tab with Windows accounts, group assignments and last sign-in times" width="1436" height="1530" loading="lazy" decoding="async" />
   </a>
@@ -154,7 +154,7 @@ Prefer a local or domain group over an Entra SID. We have not tested domain grou
 
 Select one role and at least one workload. Leave both sensitive permissions off unless needed. Add another assignment for a second role.
 
-<figure class="docs-screenshot" data-focus="1 65 10 6">
+<figure class="docs-screenshot" data-focus="0.84 65.42 9.61 5.06">
   <a href="/images/screenshots/shared-add.webp" aria-label="Open full-size screenshot of the assignment editor with Viewer and only Intune selected">
     <img src="/images/screenshots/shared-add.webp" alt="The assignment editor with Viewer and only Intune selected" width="1436" height="1226" loading="lazy" decoding="async" />
   </a>
@@ -165,7 +165,7 @@ Select one role and at least one workload. Leave both sensitive permissions off 
 
 Select **Review**. Check the SID, role, workloads and any sensitive permissions under **Added** or **Removed**. Choose **Confirm** to save. You must retain an Administrator assignment for your own Windows account or one of your enabled groups.
 
-<figure class="docs-screenshot" data-focus="4.5 67 39 10">
+<figure class="docs-screenshot" data-focus="4.46 66.9 37.4 10.68">
   <a href="/images/screenshots/shared-confirm.webp" aria-label="Open full-size screenshot of the confirmation summary for a Viewer with raw export added">
     <img src="/images/screenshots/shared-confirm.webp" alt="The confirmation summary for a Viewer with raw export added" width="1436" height="562" loading="lazy" decoding="async" />
   </a>
@@ -178,7 +178,7 @@ Send your colleague the server name, tenant ID, expected role and workloads. Tel
 
 Sign in to Windows on the service host. If this tenant is already connected in your profile, go straight to **Shared administration**. Otherwise choose **Connect your tenant**. On **How do you want to connect?**, expand **Join this computer’s shared setup**, enter the tenant ID and choose **Load setup and continue to sign-in**. Sign in with your own Microsoft account. If setup is missing, ask the Administrator to save shared settings first.
 
-<figure class="docs-screenshot" data-focus="38.7 71.8 22.5 3.8">
+<figure class="docs-screenshot" data-focus="38.64 71.8 22.77 3.94">
   <a href="/images/screenshots/shared-join.webp" aria-label="Open full-size screenshot of the expanded Join this computer’s shared setup option on the Windows Connect step">
     <img src="/images/screenshots/shared-join.webp" alt="The expanded Join this computer’s shared setup option on the Windows Connect step" width="2112" height="1624" loading="lazy" decoding="async" />
   </a>
@@ -189,7 +189,7 @@ Sign in to Windows on the service host. If this tenant is already connected in y
 
 Open **Settings > Storage and recovery > Shared administration**. Select the tenant and connect. In **Status > Your access**, check the Windows account, SID, permissions for both workloads and sensitive permissions. You see the combined rights from every matching assignment.
 
-<figure class="docs-screenshot" data-focus="3 68 29 7">
+<figure class="docs-screenshot" data-focus="3.2 68.2 27.02 6.91">
   <a href="/images/screenshots/shared-viewer.webp" aria-label="Open full-size screenshot of the Viewer’s access to both workloads with no sensitive permissions">
     <img src="/images/screenshots/shared-viewer.webp" alt="The Viewer’s access to both workloads with no sensitive permissions" width="1436" height="868" loading="lazy" decoding="async" />
   </a>
@@ -200,9 +200,9 @@ Open **Settings > Storage and recovery > Shared administration**. Select the ten
 
 In **Backup & Restore > History**, select a shared backup. Check **Backup Details**. A hidden change summary does not mean nothing changed. Select **View Changes** to inspect what you can read. The service checks each file as you open it. You do not need direct access to storage. **Copy service history** is unavailable with roles.
 
-<figure class="docs-screenshot" data-focus="51.5 19 9.6 14">
+<figure class="docs-screenshot" data-focus="47.6 17.69 15.14 16.92">
   <a href="/images/screenshots/shared-history.webp" aria-label="Open full-size screenshot of the Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons">
-    <img src="/images/screenshots/shared-history.webp" alt="The Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons" width="2080" height="488" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-history.webp" alt="The Backup Details panel showing Hidden · Not compared and disabled Download and Restore buttons" width="2080" height="520" loading="lazy" decoding="async" />
   </a>
   <figcaption>Select View Changes for visible settings. Point to the disabled Restore from this backup button. Its tooltip says “Requires Restore Operator for the selected workloads.”</figcaption>
 </figure>
@@ -211,7 +211,7 @@ In **Backup & Restore > History**, select a shared backup. Check **Backup Detail
 
 Before restoring, check the **Restore** entry for the intended workload and your [Microsoft write permissions](/getting-started/requirements/#admins-who-use-tenuvault). Do not start a restore just to check your access.
 
-<figure class="docs-screenshot" data-focus="3 55 54 7">
+<figure class="docs-screenshot" data-focus="3.2 55.3 49.23 6.91">
   <a href="/images/screenshots/shared-restore.webp" aria-label="Open full-size screenshot of the Restore Operator’s access with Restore for Intune and no Entra ID permissions">
     <img src="/images/screenshots/shared-restore.webp" alt="The Restore Operator’s access with Restore for Intune and no Entra ID permissions" width="1436" height="868" loading="lazy" decoding="async" />
   </a>
@@ -226,7 +226,7 @@ An Intune Restore Operator can apply supported Intune change sets without a Back
 
 As an Auditor or Administrator, open **Activity** and select **Refresh**. Check the time, Windows account and SID, action, result and count. Compare the removed and added assignments, including any sensitive permissions. Repeated refusals can appear together. Use **Next** for older entries. See the [audit trail](/audit-log/) for tenant events.
 
-<figure class="docs-screenshot" data-focus="3 44.7 52 3.8">
+<figure class="docs-screenshot" data-focus="2.79 44.51 52.02 4.19">
   <a href="/images/screenshots/shared-activity.webp" aria-label="Open full-size screenshot of the Auditor’s Activity tab showing a group change from Viewer to Backup Operator and three refused runs">
     <img src="/images/screenshots/shared-activity.webp" alt="The Auditor’s Activity tab showing a group change from Viewer to Backup Operator and three refused runs" width="1436" height="1384" loading="lazy" decoding="async" />
   </a>
@@ -291,7 +291,7 @@ The service keeps existing assignments and records the reset. Sign in as a group
 
 ## If the license expires
 
-Roles stay in force. You can still check status, read existing history and activity within your permissions, and remove access. Renew Pro or Enterprise to add rights, change the policy or run shared backups. Check the service expiry after reconnecting a licensed desktop.
+Save the service recovery key in a secure place before the license expires. You cannot export it after expiry. Roles stay in force. You can still check status, read existing history and activity within your permissions, and remove access. Renew Pro or Enterprise to add rights, change the policy or run shared backups. Check the service expiry after reconnecting a licensed desktop.
 
 ## Recover a retained service snapshot
 
@@ -307,7 +307,7 @@ After recovery, start the service and verify the mode, assignments and access to
 
 **A colleague changed access.** Record what you intended to change. Select **Reload** beside the message. This discards the draft. Check the new assignments before reapplying your change.
 
-<figure class="docs-screenshot" data-focus="73.9 79 12 19">
+<figure class="docs-screenshot" data-focus="69.22 79.17 11.84 18.33">
   <a href="/images/screenshots/shared-stale.webp" aria-label="Open full-size screenshot of the access conflict message with Reload beside the draft warning">
     <img src="/images/screenshots/shared-stale.webp" alt="The access conflict message with Reload beside the draft warning" width="1436" height="480" loading="lazy" decoding="async" />
   </a>

@@ -9,6 +9,8 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
   const { effectiveRights, MANAGED_PROTOCOL, MANAGED_SCHEMA, ROLES_SCHEMA } =
     await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].text).toString('base64'))
+  const projection = buildSync({ stdin: { contents: `export * from './src/main/managed-backup/status'; export * from './scripts/docs-shared-history'`,
+    resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'iife', globalName: 'projection', write: false })
   const preview = process.platform === 'darwin' && process.env.DOCS_WINDOWS_PREVIEW === '1'
   if (preview) await evaluate(`Object.defineProperty(navigator, 'platform', { value: 'Win32' })`)
   const sid = n => "S-1-5-21-18471342-43759120-58291102-" + n
@@ -22,17 +24,20 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
   const activity = { entries: ["saveAccess", "run", "save", "notifications"].map((action, i) => ({
     id: 8 - i, actor: sid(1105), principal: names[sid(1105)], time: new Date(Date.parse(time) - i * 3600000).toISOString(), action,
     result: i === 1 ? "refused" : "succeeded", count: i === 1 ? 3 : 1,
-    detail: i ? { revision: 2 } : { added: [assignments[1]], removed: [{ ...assignments[1], role: "viewer" }] },
+    detail: i === 1 ? {} : i ? { revision: 2 } : { revision: snapshot.revision, added: [assignments[1]], removed: [{ ...assignments[1], role: "viewer" }] },
   })) }
   const tenant = await main.evaluate(`(() => {
+    ${projection.outputFiles[0].text}
     const req = process.getBuiltinModule('module').createRequire(process.cwd() + '/docs-windows-shots.cjs')
     const { app, ipcMain } = req('electron')
     if ((process.platform !== 'win32' && !${preview}) || !req('node:path').basename(app.getPath('userData')).startsWith('tenuvault-marketing-')) throw Error('Use the disposable Windows capture runner')
     const m = globalThis.__marketingMock
     const { tenantId } = m.accounts[0]
+    m.sharedHistory = () => { m.backups[tenantId] = m.backups[tenantId].map(projection.sharedHistoryRow) }
     const version = app.getVersion()
     const { names, snapshot, activity } = ${JSON.stringify({names, snapshot, activity})}
     const backup = m.backups[tenantId].find(b => b.type === 'scheduled' && b.status === 'Completed')
+    m.revision = 3
     const schedule = { tenantId, enabled:true, frequency:'daily', time:'02:00', timeZone:'Europe/Berlin' }
     m.schedules = m.schedules.filter(s => s.tenantId !== tenantId)
     m.backupSettings.localFolder = 'C:\\\\Contoso\\\\TenuVault Backups'
@@ -41,6 +46,7 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     handle('api', (event, req) => req.path === '/api/restore-safety'
       ? {status:200, headers:{'content-type':'application/json'}, body:new TextEncoder().encode('{"accountIds":[],"runs":[]}')}
       : api(event, req))
+    m.caller = '${sid(1105)}'
     m.access = { governed:false, available:true, mode:'operators', rights:{} }
     handle('backups:effectiveAccess', (_, id) => id === tenantId ? m.access : {governed:false, available:true, mode:'none', rights:{}})
     handle('backups:access', () => snapshot)
@@ -49,26 +55,28 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     handle('backups:saveAccess', () => { throw Error('Access changed. Reload before saving.') })
     handle('backups:copies', () => ({ pending:0, failed:0 }))
     handle('settings:joinManaged', () => { throw Error('Stop before sign-in') })
-    handle('backups:saveChannels', (_, id, channels) => {
+    let channels = [{kind:'webhook', host:'alerts.contoso.example', hasSecret:true, signed:true}]
+    handle('backups:saveChannels', (_, id, next) => {
       if (id !== tenantId) throw Error('Unexpected tenant')
       if (m.rejectSave) { m.rejectSave = false; throw Error('Channel save failed') }
-      return { channels:channels.map(c => ({kind:c.kind, host:new URL(c.url).host, hasSecret:!!c.headerValue, signed:c.signRequests})) }
+      channels = next.map(c => ({kind:c.kind, host:new URL(c.url).host, hasSecret:!!c.headerValue, signed:!!c.signRequests}))
+      return { ...m.lastStatus, channels }
     })
     handle('backups:runManaged', () => ({ ...m.lastStatus, running:true }))
     handle('backups:managed', (_, id, request) => {
       if (id !== tenantId || !['read','save'].includes(request.action)) throw Error('Unexpected service request')
       if (request.action === 'save') {
         m.policy = request.policy
-        return { ...m.lastStatus, policy:m.policy }
+        return { ...m.lastStatus, revision:++m.revision, policy:m.policy }
       }
       const actor = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
       const offset = days => new Date(Date.now() + days * 86400000).toISOString()
       const status = {
         policyUnreadable:m.policyUnreadable, account:'tvlocal-' + tenantId, serviceVersion:version, desktopVersion:version, protocolVersion:${MANAGED_PROTOCOL},
         schemaVersion:m.access.governed ? ${ROLES_SCHEMA} : ${MANAGED_SCHEMA},
-        mode:m.access.mode, caller:m.caller, callerName:names[m.caller]?.name, rights:m.access.rights, workloads:['intune','entra'],
-        channels:[{kind:'webhook', host:'alerts.contoso.example', hasSecret:true, signed:true}],
-        revision:3, policy:!m.access.governed || m.access.rights["schedule.edit"] ? { schedule, selection:{services:["intune","entra","conditionalAccess"]}, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:null } : undefined,
+        mode:m.access.mode, caller:m.caller, callerName:names[m.caller]?.name, rights:m.access.governed ? m.access.rights : undefined, workloads:['intune','entra'],
+        retentionDays:m.policyUnreadable ? undefined : 90,
+        revision:m.revision, policy:m.policy ?? { schedule, selection:{services:["intune","entra","conditionalAccess"]}, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:null },
         expires:m.license.tenants[0].expiresAt, savedKey:true, secondaryId:null, pending:0,
         running:false, stagingPending:false, transferring:false, interrupted:false, lastTick:new Date().toISOString(),
         last:{ time:backup.timestamp, backup:backup.id, status:'Completed' },
@@ -76,6 +84,8 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
         actor, operations:[{actor, action:'save', completed:true, time:offset(-2)}],
         lastUpdate:{version, time:offset(-1), result:'updated'}
       }
+      status.lastSuccess = status.last
+      projection.projectStatus(status, () => channels)
       m.lastStatus = status
       return status
     })
@@ -84,8 +94,53 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
 
   const size = (width, height) => send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:2, mobile:false})
   const card = `[...document.querySelectorAll('#settings-storage h3')].find(h => h.textContent === 'Shared administration').closest('div.rounded-3xl')`
+  // Measure in the same page coordinates as the CDP clip. Use the text range
+  // for full-width rows, including any checkbox but excluding trailing space.
+  const controls = {}
+  const measure = async (name, clip) => {
+    const targets = {
+      connect: ['button', 'Connect to this computer’s service'],
+      heading: ['h3', 'Shared administration'],
+      schedule: ['label', 'Run while users are signed out'],
+      'operator-schedule': ['label', 'Run while users are signed out'],
+      status: ['p', 'Last successful backup'],
+      operators: ['p', 'All operators have full access.'],
+      configuration: ['button', 'Verify with Microsoft'],
+      notifications: ['button', 'Replace all channels'],
+      administrator: ['button', 'Add assignment'],
+      add: ['label', 'Intune'],
+      confirm: ['strong', 'Export raw files and unredacted values'],
+      join: ['summary', 'Join this computer’s shared setup'],
+      viewer: ['section p', 'Sensitive permissions · None'],
+      history: ['button', 'View Changes'],
+      restore: ['section p', 'Intune · Status, Backup History, Backup Details, Restore'],
+      activity: ['article strong', 'Added'],
+      stale: ['button', 'Reload'],
+    }
+    const key = name.slice('shared-'.length)
+    const [selector, label] = targets[key]
+    const rect = await evaluate(`(() => {
+      const clip = ${JSON.stringify(clip)}, label = ${JSON.stringify(label)}
+      const root = ${key === 'join' || key === 'history' ? 'document' : card}
+      const el = [...root.querySelectorAll('${selector}')].find(e => e.checkVisibility() &&
+        (${['operators','status'].includes(key)} ? e.innerText.startsWith(label) : e.innerText.trim() === label))
+      if (!el) throw Error('Missing focus target: ' + label)
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      if (${['operators','status'].includes(key)}) range.setEnd(el.firstChild, label.length)
+      if ('${key}' === 'activity') range.setEndAfter(el.nextElementSibling)
+      const r = el.matches('button') ? el.getBoundingClientRect() : range.getBoundingClientRect()
+      const x = scrollX - clip.x, y = scrollY - clip.y
+      const left = r.left + x - ('${key}' === 'join' ? 16 : 0)
+      if (!r.width || !r.height || left < 0 || r.top+y < 0 || r.right+x > clip.width || r.bottom+y > clip.height) throw Error('Clipped: ' + label)
+      return [left, r.top+y, r.right+x, r.bottom+y].map(n => Math.round(n * devicePixelRatio))
+    })()`)
+    controls[name] = { label, rect }
+  }
   // Clip the native renderer surface to the card, splitting the connected view before Service identity.
   const capture = async (name, clip) => {
+    await measure(name, clip)
+    if (name === 'shared-connect') await measure('shared-heading', clip)
     const { data } = await send('Page.captureScreenshot', { format:'png', clip, captureBeyondViewport:true })
     await writeFile(join(process.argv[2] ?? 'out/marketing', name + '.png'), Buffer.from(data, 'base64'))
     console.log('shot', name)
@@ -194,7 +249,11 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
       await detail('stale', shared, `${shared}.querySelector('[role=alert]')`)
     } else if (scene === 'schedule' || scene === 'activity') {
       await press(scene === 'schedule' ? 'Schedule' : 'Activity')
-      if (scene === 'activity') await assertText('Taylor Hill')
+      if (scene === 'activity') {
+        await assertText('Taylor Hill')
+        const rows = await evaluate(`[...${shared}.querySelectorAll('article')].map(e => e.innerText)`)
+        if (!rows[0]?.includes('Revision ' + snapshot.revision) || !rows[1]?.includes('Refused') || rows[1].includes('Revision')) throw Error('Wrong activity revisions')
+      }
       await detail(scene === 'schedule' ? 'operator-schedule' : scene)
       if (scene === 'schedule') {
         await evaluate(`${shared}.querySelector('input[type=checkbox]').click()`)
@@ -214,13 +273,14 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     } else {
       await detail(scene, shared, `${shared}.querySelector('section').nextElementSibling`)
       if (scene === 'viewer') {
-        await main.evaluate(`globalThis.__marketingMock.backups['${tenant}'].forEach(b => { b.redacted = true; b.shared = true; delete b.changes })`)
+        await main.evaluate(`globalThis.__marketingMock.sharedHistory()`)
         await go('#/portal/backup', 'Hidden · Not compared')
         await sleep(500)
         await evaluate(`[...document.querySelectorAll('button')].find(b => b.innerText.includes('Hidden · Not compared')).click()`)
         await assertText('Backup Details')
         // Native title tooltips are outside the CDP surface. Verify the wording quoted in the caption.
         const details = `document.querySelector('button:disabled[title="Requires Restore Operator for the selected workloads."]').closest('div.rounded-3xl')`
+        if (!await evaluate(`${details}.innerText.includes('Not recorded') && !${details}.innerText.includes('0 KB')`)) throw Error('Unexpected shared backup size')
         await detail('history', details, `[...${details}.querySelectorAll('span')].find(s => s.innerText === 'Hidden · Not compared').closest('div.rounded-2xl')`)
       }
     }
@@ -234,6 +294,8 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
   await send('Input.insertText', {text:tenant})
   await scrollAll(0)
   if (!await evaluate(`document.querySelector('details[open] input').value === '${tenant}' && !!document.querySelector('details[open] button:enabled')`)) throw Error('Join form is not ready')
+  await measure('shared-join', { x:0, y:0, width:1056, height:812 })
   await screenshot('shared-join')
+  await writeFile(join(process.argv[2] ?? 'out/marketing', 'shared-controls.json'), JSON.stringify(controls, null, 2) + '\n')
   await size(1440, 1000)
 }

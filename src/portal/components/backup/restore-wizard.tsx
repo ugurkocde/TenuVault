@@ -64,7 +64,7 @@ import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { OTHER_TENANT_RESTORE_NOTE, type Plan as LicensePlan } from "../../../shared/plans"
-import { sizeText } from "@desktop/lib/duration"
+import { backupSizeText } from "@desktop/lib/duration"
 import { backupDate } from "~/lib/backup-job-display"
 import { formatDate, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
@@ -1007,7 +1007,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                       <span className="block text-sm font-medium text-gray-900">{backupDate(entry.timestamp)}</span>
                       <span className="mt-0.5 block text-xs text-gray-500">
                         {entry.profile && `${ui("restoreWizard.profileProfile", { profile: entry.profile })}, `}
-                        {ui("restoreWizard.itemsItemsSize", { items: entry.totalPolicies, size: sizeText(entry.size) })}
+                        {ui("restoreWizard.itemsItemsSize", { items: entry.totalPolicies, size: backupSizeText(entry) })}
                         {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${ui(SCOPE_LABELS[entry.scope.description.toLowerCase()] ?? entry.scope.description.toLowerCase())}`}
                       </span>
                     </span>

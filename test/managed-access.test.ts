@@ -195,6 +195,8 @@ it("enforces edits, lockout, expiry, actor stamping and recovery isolation on th
     const refused = entries.filter(row => row.action === "recovery" && row.result === "refused")
     expect(refused.reduce((sum, row) => sum + row.count, 0)).toBe(6)
     expect(refused.length).toBeLessThan(6)
+    expect(refused.every(row => row.detail.revision === undefined)).toBe(true)
+    expect(entries.find(row => row.action === "saveAccess" && row.result === "succeeded")?.detail.revision).toBe(access.revision)
     expect(entries.some(row => row.action === "save" && row.result === "failed")).toBe(true)
     expect(entries.find(row => row.action === "saveAccess" && row.result === "succeeded")?.detail.added).toHaveLength(3)
     for (const secret of [key, token, channel.headerValue, channel.url]) {

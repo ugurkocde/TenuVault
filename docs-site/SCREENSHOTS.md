@@ -89,7 +89,7 @@ Check the updated figures on narrow and wide screens in the built site. Check th
 
 ## Capture shared administration on a Windows runner
 
-For a temporary job under `jobs` in the CI workflow, use the same revision as the guide. The runner captures the light interface at twice the display density. The crops follow the controls. The publisher requires every shared image referenced by the guides. Only final WebPs go into the artifact.
+For a temporary job under `jobs` in the CI workflow, use the same revision as the guide. The runner captures the light interface at twice the display density. The crops follow the controls. The publisher requires every shared image referenced by the guides. Include the measured control rectangles with the final WebPs. The capture records the left, top, right and bottom edges in image pixels. Publishing adds a margin and updates each shared figure’s `data-focus`. Use `data-control` for a second target on the same image, as in Settings.
 
 ```yaml
   shared-screenshots:
@@ -116,7 +116,9 @@ For a temporary job under `jobs` in the CI workflow, use the same revision as th
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: shared-windows
-          path: docs-site/public/images/screenshots/shared-*.webp
+          path: |
+            docs-site/public/images/screenshots/shared-*.webp
+            docs-site/shared-controls.json
           if-no-files-found: error
 ```
 
@@ -125,7 +127,8 @@ With the docs dependencies installed, set `RUN_ID` to the numeric run ID shown i
 ```sh
 shots=$(mktemp -d) &&
 gh run download "$RUN_ID" -n shared-windows -D "$shots" &&
-cp "$shots"/shared-*.webp docs-site/public/images/screenshots/ &&
+cp "$shots"/public/images/screenshots/shared-*.webp docs-site/public/images/screenshots/ &&
+cp "$shots"/shared-controls.json docs-site/ &&
 node scripts/docs-shots-publish.mjs --sync-shared &&
 npx vitest run test/docs-screenshots.test.ts &&
 npm --prefix docs-site run build

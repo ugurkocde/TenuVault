@@ -1,0 +1,155 @@
+{
+  "shared-connect": {
+    "label": "Connect to this computer’s service",
+    "rect": [
+      618,
+      452,
+      1116,
+      516
+    ]
+  },
+  "shared-heading": {
+    "label": "Shared administration",
+    "rect": [
+      618,
+      94,
+      1062,
+      140
+    ]
+  },
+  "shared-status": {
+    "label": "Last successful backup",
+    "rect": [
+      122,
+      846,
+      414,
+      882
+    ]
+  },
+  "shared-schedule": {
+    "label": "Run while users are signed out",
+    "rect": [
+      90,
+      876,
+      510,
+      916
+    ]
+  },
+  "shared-operators": {
+    "label": "All operators have full access.",
+    "rect": [
+      48,
+      218,
+      429,
+      254
+    ]
+  },
+  "shared-configuration": {
+    "label": "Verify with Microsoft",
+    "rect": [
+      24,
+      748,
+      350,
+      812
+    ]
+  },
+  "shared-notifications": {
+    "label": "Replace all channels",
+    "rect": [
+      260,
+      772,
+      570,
+      836
+    ]
+  },
+  "shared-administrator": {
+    "label": "Add assignment",
+    "rect": [
+      24,
+      392,
+      286,
+      456
+    ]
+  },
+  "shared-add": {
+    "label": "Intune",
+    "rect": [
+      24,
+      814,
+      138,
+      852
+    ]
+  },
+  "shared-confirm": {
+    "label": "Export raw files and unredacted values",
+    "rect": [
+      76,
+      388,
+      589,
+      424
+    ]
+  },
+  "shared-stale": {
+    "label": "Reload",
+    "rect": [
+      1006,
+      392,
+      1152,
+      456
+    ]
+  },
+  "shared-operator-schedule": {
+    "label": "Run while users are signed out",
+    "rect": [
+      24,
+      416,
+      446,
+      456
+    ]
+  },
+  "shared-activity": {
+    "label": "Added",
+    "rect": [
+      52,
+      628,
+      775,
+      662
+    ]
+  },
+  "shared-viewer": {
+    "label": "Sensitive permissions · None",
+    "rect": [
+      58,
+      604,
+      422,
+      640
+    ]
+  },
+  "shared-history": {
+    "label": "View Changes",
+    "rect": [
+      1002,
+      104,
+      1293,
+      168
+    ]
+  },
+  "shared-restore": {
+    "label": "Intune · Status, Backup History, Backup Details, Restore",
+    "rect": [
+      58,
+      492,
+      741,
+      528
+    ]
+  },
+  "shared-join": {
+    "label": "Join this computer’s shared setup",
+    "rect": [
+      828,
+      1178,
+      1285,
+      1218
+    ]
+  }
+}

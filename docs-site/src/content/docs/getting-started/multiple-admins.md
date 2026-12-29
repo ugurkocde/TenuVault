@@ -76,7 +76,7 @@ Replace the example account with the same account used in each desktop profile t
 
 ### 4. Enroll the first operator
 
-<figure class="docs-screenshot" data-focus="25.2 72.5 22.6 14.8">
+<figure class="docs-screenshot" data-focus="25.42 72.61 21.9 14.52">
   <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration card on Windows with Contoso selected and Connect to this computer’s service">
     <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="606" loading="lazy" decoding="async" />
   </a>
@@ -87,7 +87,7 @@ Replace the example account with the same account used in each desktop profile t
 2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
 
-<figure class="docs-screenshot" data-focus="3.6 61.3 23.7 5">
+<figure class="docs-screenshot" data-focus="3.81 61.98 21.68 4.59">
   <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
     <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1394" loading="lazy" decoding="async" />
   </a>
@@ -98,7 +98,7 @@ Replace the example account with the same account used in each desktop profile t
 
 Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. In operators mode, review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
-<figure class="docs-screenshot" data-focus="5.1 58.7 16.5 4.3">
+<figure class="docs-screenshot" data-focus="5.37 58.9 15.43 4.24">
   <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
     <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1416" loading="lazy" decoding="async" />
   </a>
@@ -109,7 +109,7 @@ Reload shared settings. If another request is keeping the service busy, wait a m
 
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
-<figure class="docs-screenshot" data-focus="38.7 71.8 22.5 3.8">
+<figure class="docs-screenshot" data-focus="38.64 71.8 22.77 3.94">
   <a href="/images/screenshots/shared-join.webp" aria-label="Open full-size screenshot of the expanded Join this computer’s shared setup option on the Windows Connect step">
     <img src="/images/screenshots/shared-join.webp" alt="The expanded Join this computer’s shared setup option on the Windows Connect step" width="2112" height="1624" loading="lazy" decoding="async" />
   </a>

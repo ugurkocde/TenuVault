@@ -4,6 +4,7 @@ import { basename, join } from "node:path"
 import { lstat } from "node:fs/promises"
 import { readdirSync, truncateSync, mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
 import { afterEach, onTestFinished, expect, expectTypeOf, it, vi } from "vitest"
+import { sharedHistoryRow } from "../scripts/docs-shared-history"
 import { AccessGate, serviceMode, apiRule, requestWorkloads } from "../src/main/managed-backup/gate"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { auditGateOperation } from "../src/main/api/operation-audit"
@@ -17,7 +18,7 @@ import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { executionMetadata, type ExecutionMetadata } from "../src/main/api/execution-metadata"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { handleLocalBlobRequest, withRouteTenant } from "../src/main/storage/blob-emulator"
-import { effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
+import { ACCESS_ERRORS, effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
 import { visibleCopyStatus } from "../src/main/managed-backup/desktop"
 import type { CopyAction, ManagedAction, ManagedStatus } from "../src/shared/managed-backup"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, localStorageAccountName } from "../src/shared/constants"
@@ -69,6 +70,15 @@ it.each(["refused", "started"])("records both watcher deployment permissions whe
   expect(events).toHaveLength(1)
   expect(events[0]).toMatchObject({ action: outcome === "started" ? "Desktop operation" : "Write refused",
     details: { outcome, permission: "restore+config.edit" } })
+})
+
+it("distinguishes revoked watcher access from an unavailable service on fresh reads", async () => {
+  const { options, gate } = setup("administrator")
+  expect(await gate.canEditConfig(tenant)).toBe(true)
+  options.read.mockRejectedValueOnce(new Error(ACCESS_ERRORS.denied))
+  expect(await gate.canEditConfig(tenant)).toBe(false)
+  options.read.mockRejectedValueOnce(new Error("Service offline"))
+  await expect(gate.canEditConfig(tenant)).rejects.toThrow("Cannot verify Windows service access")
 })
 
 it("refreshes both watcher grants on recheck and probes automatic updates without auditing", async () => {
@@ -292,7 +302,7 @@ it("serves real list, compare and restore preview routes through the bridge with
     return result.json()
   }
   const listed = (await post("list-backups", { summary: true })).backups
-  expect(listed[0].shared).toBe(true)
+  expect(listed[0]).toMatchObject(sharedHistoryRow({ totalPolicies: 1, changes: { modified: 1 }, comparedWith: previous }))
   expect(listed.map((row: { id: string }) => row.id)).toEqual([folder, previous])
   const diff = await post("backup-changes", {})
   expect(diff.changes).toHaveLength(1)

@@ -1,3 +1,4 @@
+import { projectStatus } from "./status"
 import { isDeepStrictEqual } from "node:util"
 import { ServiceAccess, ServiceError, type Bootstrap } from "./access"
 import { historyBroker } from "./broker"
@@ -470,20 +471,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
-    if (!roles || can(rights, "config.edit")) status.channels = alerts.status()
-    if (roles && !can(rights, "config.edit")) {
-      delete status.reader
-      delete status.destination
-      delete status.copies
-      status.secondaryId = null
-      status.pending = 0
-      status.transferring = false
-      if (!can(rights, "schedule.edit", status.workloads)) delete status.policy
-      if (!can(rights, "recovery.key")) status.savedKey = false
-    }
-    if (roles && !can(rights, "audit.read")) {
-      for (const key of ["operations", "actor", "auditInstance", "auditLatest", "auditFailures", "auditGaps", "auditFailure", "auditPending"] as const) delete status[key]
-    }
+    projectStatus(status, () => alerts.status())
     return { status, file, index, access: snapshot, activity, page }
   }
   const dispatch = async (actor: string, input: Input, mark?: (step: RequestStep) => void, groups: string[] = []) => {

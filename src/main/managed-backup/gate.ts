@@ -191,8 +191,13 @@ export class AccessGate {
 
   // Automatic watcher sync is optional. A skipped push is not a refused user operation.
   async canEditConfig(id: string) {
-    const status = await this.status(id, true)
-    return !status || can(status.rights, "config.edit")
+    try {
+      const status = await this.status(id, true)
+      return !status || can(status.rights, "config.edit")
+    } catch (error) {
+      if (error instanceof Error && error.message === ACCESS_ERRORS.denied) return false
+      throw error
+    }
   }
 
   async authorizeRun(id: string, selection: ServiceSelection) {

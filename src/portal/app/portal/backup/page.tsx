@@ -26,7 +26,7 @@ import { NO_CHANGES_IN_COMPARED_TYPES, typesNotCompared } from "~/components/bac
 import { PendingDirectoryRestores } from "~/components/backup/directory-restore"
 import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { RecoveryDrill } from "~/components/backup/recovery-drill"
-import { sizeText } from "@desktop/lib/duration"
+import { backupSizeText, sizeText } from "@desktop/lib/duration"
 import { backupDate, backupDuration } from "~/lib/backup-job-display"
 import { statusKind, statusLabel, TRIGGER_LABEL, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
@@ -570,7 +570,7 @@ export default function BackupRestorePage() {
                           </div>
                           <div>
                             <span className="text-xs text-gray-500">{ui("backup.size")}</span>
-                            <p className="mt-0.5 font-medium text-gray-900">{sizeText(backup.size)}</p>
+                            <p className="mt-0.5 font-medium text-gray-900">{backupSizeText(backup)}</p>
                           </div>
                           <div>
                             <span className="text-xs text-gray-500">{ui("common.duration")}</span>
@@ -909,7 +909,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       <div className="mb-6 grid grid-cols-2 gap-4 text-sm lg:grid-cols-4">
         {[
           [ui("common.items"), String(backup.totalPolicies)],
-          [ui("backup.size"), sizeText(backup.size)],
+          [ui("backup.size"), backupSizeText(backup)],
           [ui("common.duration"), backupDuration(backup.duration)],
         ].map(([label, value]) => (
           <div key={label} className="flex flex-col rounded-2xl bg-gray-50 p-4">
