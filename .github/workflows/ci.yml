@@ -169,7 +169,15 @@ jobs:
 
       - name: Verify the Local MCP setup screen with a disposable client profile
         timeout-minutes: 3
-        run: xvfb-run -a npm run smoke:mcp:setup
+        run: |
+          # Ubuntu restricts unprivileged user namespaces. Use the runner's installed
+          # Chrome sandbox for this smoke test without elevating files from the checkout.
+          node scripts/install-electron.mjs
+          test -u /opt/google/chrome/chrome-sandbox
+          export ELECTRON_OVERRIDE_DIST_PATH="$RUNNER_TEMP/mcp-electron"
+          cp -a --reflink=auto node_modules/electron/dist "$ELECTRON_OVERRIDE_DIST_PATH"
+          ln -sf /opt/google/chrome/chrome-sandbox "$ELECTRON_OVERRIDE_DIST_PATH/chrome-sandbox"
+          xvfb-run -a npm run smoke:mcp:setup
 
       - name: Test release bundle guard
         run: |
