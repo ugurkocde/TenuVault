@@ -8,7 +8,7 @@ import type { KeyValueStore } from "../storage/secure-store"
 import { unfinishedCopies, type CopyLocation, type CopyStatus, type S3Location } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 import { CopyQueue, reviewStoredCopy } from "./copies"
-import { checkDestination, folderTarget, s3Target } from "./targets"
+import { checkDestination, folderTarget, inspectS3, s3ErrorMessage, s3Target } from "./targets"
 
 type Config = { id: string; location: CopyLocation }
 interface Options {
@@ -23,9 +23,10 @@ interface Options {
 }
 
 export function checkedS3(input: S3Location): S3Location {
-  const { bucket, owner, region, prefix, kmsKey } = input
+  const { bucket, owner, region, prefix, kmsKey, format } = input
+  if (format !== undefined && format !== "json" && format !== "encrypted") throw new Error("Invalid S3 destination")
   if (![bucket, owner, region, prefix, kmsKey ?? ""].every(field => typeof field === "string" && field.length < 1024)) throw new Error("Invalid S3 destination")
-  const location = { kind: "s3" as const, bucket, owner, region, prefix, ...(kmsKey ? { kmsKey } : {}) }
+  const location = { kind: "s3" as const, bucket, owner, region, prefix, ...(format && { format }), ...(kmsKey ? { kmsKey } : {}) }
   s3Target({ ...location, id: randomUUID() }).close?.()
   return location
 }
@@ -33,7 +34,11 @@ export function checkedS3(input: S3Location): S3Location {
 export function sameCopyLocation(a: CopyLocation, b: CopyLocation): boolean {
   if (a.kind === "folder" && b.kind === "folder") return resolve(a.root) === resolve(b.root)
   return a.kind === "s3" && b.kind === "s3" && a.bucket === b.bucket && a.prefix === b.prefix &&
-    a.region === b.region && a.owner === b.owner && a.kmsKey === b.kmsKey
+    a.region === b.region && a.owner === b.owner && a.kmsKey === b.kmsKey && (a.format ?? "encrypted") === (b.format ?? "encrypted")
+}
+
+function readableJson(location: CopyLocation) {
+  return location.kind === "s3" && location.format === "json"
 }
 
 export class DesktopCopies {
@@ -63,8 +68,12 @@ export class DesktopCopies {
     const raw = this.options.store.get(this.key(tenant))
     if (!raw) return null
     try {
-      const config: Config = JSON.parse(raw)
-      if (isGuid(config.id) && (config.location.kind === "folder" || config.location.kind === "s3")) return config
+      const { id, jsonId, location } = JSON.parse(raw)
+      if (location.kind === "s3" && location.format === "json") {
+        if (isGuid(jsonId)) return { id: jsonId, location }
+      } else if (isGuid(id) && (location.kind === "folder" || (location.kind === "s3" && (location.format === undefined || location.format === "encrypted")))) {
+        return { id, location }
+      }
     } catch { /* Report damaged settings without exposing their contents. */ }
     throw new Error("Review the secondary destination in Storage and recovery. Its settings could not be read.")
   }
@@ -87,12 +96,16 @@ export class DesktopCopies {
   }
 
   async enroll(tenant: string, location: CopyLocation) {
-    if (!this.options.allowed(tenant) || !this.options.keys.recoveryExportRecorded()) throw new Error("Activate Pro or Enterprise and save the current recovery key.")
+    if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or Enterprise.")
+    if (!readableJson(location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Activate Pro or Enterprise and save the current recovery key.")
     const current = this.config(tenant)
     if (current && unfinishedCopies(this.queue.status(current.id, tenant))) throw new Error("Finish pending transfers first.")
     const target = this.target({ id: randomUUID(), location })
     try { await checkDestination(target) }
-    catch { throw new Error("Could not write and read back a check file. Verify destination, credentials and permissions.") }
+    catch (error) {
+      const problem = location.kind === "s3" ? s3ErrorMessage(error) : undefined
+      throw new Error(problem ?? "Could not write and read back a check file. Verify destination, credentials and permissions.")
+    }
     finally { target.close?.() }
     if (this.config(tenant)?.id !== current?.id) throw new Error("The destination changed. Review it again.")
     this.configure(tenant, location)
@@ -106,12 +119,15 @@ export class DesktopCopies {
     if (!location) this.options.store.delete(this.key(tenant))
     else {
       if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or Enterprise.")
-      if (!this.options.keys.recoveryExportRecorded()) throw new Error("Save your current recovery key before enabling secondary copies.")
+      if (!readableJson(location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Save your current recovery key before enabling secondary copies.")
       const config = { id: previous && sameCopyLocation(previous.location, location) ? previous.id : randomUUID(), location }
       this.target(config).close?.()
-      this.options.store.set(this.key(tenant), JSON.stringify(config))
+      // Older versions must not deliver encrypted catalogs into a JSON queue on downgrade.
+      const saved = readableJson(location) ? { jsonId: config.id, location } : config
+      this.options.store.set(this.key(tenant), JSON.stringify(saved))
     }
     this.options.store.delete(this.key(tenant) + ".problem")
+    this.options.store.delete(this.key(tenant) + ".transfer")
   }
 
   recoveryPage(tenant: string, before?: number) {
@@ -119,10 +135,19 @@ export class DesktopCopies {
     if (config) return this.queue.recoveryPage(config.id, tenant, config.location, before)
   }
 
+  async inspect(tenant: string): Promise<CopyStatus> {
+    const config = this.config(tenant)
+    const current = this.status(tenant)
+    if (config?.location.kind !== "s3") return current
+    const bucketStatus = await inspectS3({ id: config.id, ...config.location }, current.lastObject)
+    const status = this.status(tenant)
+    return this.config(tenant)?.id === config.id && status.lastObject === current.lastObject ? { ...status, bucketStatus } : status
+  }
+
   status(tenant: string): CopyStatus {
     const config = this.config(tenant)
     if (!config) return { pending: 0, failed: 0 }
-    const problem = this.options.store.get(this.key(tenant) + ".problem") ?? undefined
+    const problem = this.options.store.get(this.key(tenant) + ".problem") ?? this.options.store.get(this.key(tenant) + ".transfer") ?? undefined
     return { location: config.location, ...this.queue.status(config.id, tenant), problem }
   }
 
@@ -142,7 +167,7 @@ export class DesktopCopies {
     if (!config || config.id !== expectedId || !this.options.allowed(tenant)) return
     const problem = this.key(tenant) + ".problem"
     try {
-      if (!this.options.keys.recoveryExportRecorded()) throw new Error("Save the current recovery key")
+      if (!readableJson(config.location) && !this.options.keys.recoveryExportRecorded()) throw new Error("Save the current recovery key")
       const account = this.options.account(tenant)
       if (!account || account !== run.storageAccountName) throw new Error("Primary changed")
       this.queue.prepare(config.id, run, this.options.keys.keyring()[0]!)
@@ -182,16 +207,32 @@ export class DesktopCopies {
       for (let i = 0; i < 10 && this.options.allowed(tenant); i++) {
         if (!await this.queue.deliverNext(target, tenant, Date.now(), this.options.keys.existingKeyring())) break
       }
+      if (config.location.kind === "s3" && !failure && !this.queue.status(config.id, tenant).pending) {
+        this.options.store.delete(this.key(tenant) + ".transfer")
+      }
+    } catch (error) {
+      const message = config.location.kind === "s3" && s3ErrorMessage(error)
+      if (message) this.options.store.set(this.key(tenant) + ".transfer", message)
+      throw error
     } finally { target.close?.() }
     if (failure) throw failure
   }
 
   async review(tenant: string, name: string, backup: string, source?: S3Location) {
     const config = source ? { id: randomUUID(), location: checkedS3(source) } : this.config(tenant)
-    if (!config || !/^[a-f0-9]{64}\.tvc$/.test(name) || typeof backup !== "string") throw new Error("Choose a recovery object")
+    const json = config && readableJson(config.location)
+    if (!config || typeof name !== "string" || !(json ? /^[a-f0-9]{64}\.json$/ : /^[a-f0-9]{64}\.tvc$/).test(name) || typeof backup !== "string") throw new Error("Choose a recovery object")
     const target = this.target(config)
     try {
-      const archive = await reviewStoredCopy(target, name, this.options.keys.existingKeyring(), tenant, backup)
+      // Keep SDK diagnostics out of both passes of a streamed import.
+      if (config.location.kind === "s3") {
+        const read = target.read.bind(target)
+        target.read = async object => {
+          try { return await read(object) }
+          catch (error) { throw new Error(s3ErrorMessage(error) ?? "Could not read the backup from S3.") }
+        }
+      }
+      const archive = await reviewStoredCopy(target, name, json ? [] : this.options.keys.existingKeyring(), tenant, backup)
       // The second pass of a streamed import also uses this target.
       return { ...archive, close: () => target.close?.() }
     } catch (error) { target.close?.(); throw error }

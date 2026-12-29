@@ -107,6 +107,8 @@ The script tries to create the audit container and grant access. If Azure denies
 
 ### Copy future backups to a second storage account
 
+This option copies Azure Automation backups between Azure storage accounts. For a desktop or shared Windows schedule, see [Secondary copies to a folder or Amazon S3](/settings/#secondary-copies).
+
 A separate account keeps a recovery copy if the primary account is deleted or compromised by ransomware. Choose another region to keep copies available during a regional outage, and limit who can administer the secondary account. [Versioning and immutability](/backups/storage/#immutable-storage) help protect the copy from changes or deletion. Azure bills for the added storage and blob operations, and may charge for transfers between regions.
 
 1. Prepare a separate storage account in the same Microsoft Entra tenant. It can be in another subscription. Neither account may have the hierarchical namespace (Data Lake Storage) turned on. To protect the secondary copy with immutability, run `New-TenuVaultStorage.ps1 -Immutable` for the secondary account before running cloud backup setup. The storage script enables version-level immutability when it creates the default `intune-backups` container. For a custom container, enable it when creating the container in Azure. An existing container requires a migration. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope)

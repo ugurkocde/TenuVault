@@ -5,9 +5,26 @@ export interface S3Location {
   prefix: string
   owner: string
   kmsKey?: string
+  /** Destinations saved before JSON support are always encrypted. */
+  format?: "json" | "encrypted"
 }
 export type CopyLocation = S3Location | { kind: "folder"; root: string }
+export interface RecoveryEntry { backupId: string; capturedAt: string; catalog: string }
+export interface RecoveryIndex { destination: CopyLocation; entries: RecoveryEntry[] }
+export interface BucketStatus {
+  versioning?: "enabled" | "suspended" | "disabled"
+  objectLock?: boolean
+  expiresAt?: number
+}
 export interface CopyStatus {
+  lastUploaded?: number
+  sizeBytes?: number
+  segmentCount?: number
+  keyFingerprint?: string
+  progress?: { sentBytes: number; totalBytes: number; bytesPerSecond: number }
+  bucketStatus?: BucketStatus
+  history?: RecoveryIndex
+  verifiedCopy?: { backupId: string; count: number }
   location?: CopyLocation
   pending: number
   failed: number
@@ -22,9 +39,10 @@ export function unfinishedCopies(status: CopyStatus) {
   return status.pending + (status.needsAttention ?? 0)
 }
 
-export type CopyAction = { action: "status" | "index" | "file" | "abandon" | "disable" | "retry" | "folder" } |
+export type CopyAction = { action: "status" | "index" | "history" | "openIndex" | "inspect" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
-  { action: "recover"; name: string; backup: string; source?: S3Location }
+  { action: "file"; verifyOnly?: boolean; name?: string; backup?: string } |
+  { action: "recover"; name: string; backup: string; source?: S3Location; verifyOnly?: boolean }
 
 export interface SharedDraft {
   selection?: import("./services/modules").ServiceSelection

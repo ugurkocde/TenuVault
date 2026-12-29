@@ -157,6 +157,8 @@ If an earlier Lab build used the stable backup folder, Lab can still browse it. 
 
 ### Restore from a secondary cloud copy
 
+For an Amazon S3 or folder copy from a desktop or shared Windows schedule, use [Recover a backup](/settings/#recover-a-backup). The steps below apply to Azure Automation.
+
 When [a second cloud copy](/backups/cloud/#copy-future-backups-to-a-second-storage-account) is in `intune-backups`, use **Change storage** to select the secondary account. Confirm access, save, then open Backup History and select the backup to restore. You need access to the account even if it is in another subscription. When both accounts are available, switch back to the primary after recovery to resume desktop backups and see the cloud schedule status there.
 
 If setup used a custom container, first [copy the complete backup folder](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-copy), including its ownership marker and `metadata.json`, into `intune-backups` in the recovery account. Keep the folder name and its paths intact. Then select that account with **Change storage** and restore from Backup History.

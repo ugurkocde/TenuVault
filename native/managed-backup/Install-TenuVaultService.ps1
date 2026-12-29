@@ -11,6 +11,7 @@ param(
     [string]$S3Prefix,
     [string]$S3AccountId,
     [string]$S3KmsKey,
+    [ValidateSet("json", "encrypted")][string]$S3Format = "json",
     [string]$AwsProfile,
     [string]$AwsConfigFile,
     [Parameter(ParameterSetName='Tenant')][switch]$Update,
@@ -427,6 +428,9 @@ function Install-OrRemoveService {
     if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
     if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
     if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
+    if ($S3Bucket -and $S3Format -eq "json") {
+        Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
+    }
     $sid = Resolve-OperatorGroupSid $OperatorGroup
     Assert-OperatorGroup $sid
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
@@ -479,7 +483,7 @@ function Install-OrRemoveService {
         Set-Acl -LiteralPath $history -AclObject $historyAcl
         $target = $null
         if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
-        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
+        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() } }
         $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null

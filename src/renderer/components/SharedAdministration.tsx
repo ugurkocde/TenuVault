@@ -14,6 +14,7 @@ import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
 import { bridge } from "../lib/bridge"
 import { scheduleTimeZones } from "../lib/schedule-draft"
 import { weekdayName } from "../lib/schedules"
+import { CopyDetails } from "./CopyDetails"
 import { toast } from "../lib/toast"
 
 const field = "block w-full rounded-lg border bg-background px-3 py-2 text-sm"
@@ -136,7 +137,8 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         {status.destination && <p className="break-all">{status.destination} · {ui("settings.pendingCopiesCount", { count: status.copies?.pending ?? status.pending })}</p>}
         {status.policy?.secondaryId && status.policy.secondaryId !== status.secondaryId && <p role="alert">{ui("settings.theApprovedDestinationChangedReview")}</p>}
         {!!status.copies?.needsAttention && <p role="alert"><UiText id="settings.copiesAreFailingRetentionIs" values={{ needsAttention: status.copies.needsAttention }} components={{ strong: <strong /> }} /></p>}
-        {!!status.copies?.failed && <p role="alert">{ui("settings.checkPrimaryAndDestinationAccess")}</p>}
+        {status.copies && <CopyDetails state={status.copies} />}
+        {status.copies?.problem ? <p role="alert">{uiKnown(status.copies.problem)}</p> : !!status.copies?.failed && <p role="alert">{ui("settings.checkPrimaryAndDestinationAccess")}</p>}
         {status.copies?.lastObject && <p className="break-all">{ui("settings.newestVerifiedBackupLastBackup", { lastBackup: status.copies.lastBackup, lastObject: status.copies.lastObject })}</p>}
         {(status.copies?.capturedAt || !!status.pending) && <div className="flex flex-wrap gap-2 pt-2">
           {status.copies?.capturedAt && <Button size="sm" variant="outline" onClick={() => void run({ action: "index" })}>{ui("settings.saveServiceRecoveryIndex")}</Button>}
@@ -180,6 +182,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         </select></label>
         <label>{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
       </div>
+      {status.copies?.location?.kind === "s3" && status.copies.location.format === "json" && <p className="font-medium">{ui("settings.jsonAccess")}</p>}
       {status.secondaryId && <label className="flex gap-2"><input type="checkbox" checked={!!draft.secondaryId} onChange={e => setDraft({ ...draft, secondaryId: e.target.checked ? status.secondaryId : null })} /> {ui("settings.sendCopiesToTheAdministrator")}</label>}
       <details>
         <summary className="cursor-pointer">{ui("settings.backupScopeCountTypesExcluded", { count: draft.scope.excluded.length })}</summary>

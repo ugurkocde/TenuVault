@@ -1,15 +1,16 @@
 ---
 title: "Encryption and recovery key"
-description: How TenuVault protects configuration and directory backups on your device and in your Azure storage account, and when you need the recovery key.
+description: How TenuVault protects backups on your device, in Azure and in Amazon S3, and when you need the recovery key.
 ---
 
-TenuVault encrypts every backup it keeps on your device. Backups in your own Azure storage account are stored as plain JSON policies: Azure encrypts them at rest, and your Azure role assignments decide who can read them. The recovery key only matters for backups on this device, and for older Azure backups that an earlier TenuVault version encrypted. This page explains what is protected, how, and how to use the recovery key.
+TenuVault encrypts every backup it keeps on your device. Azure encrypts your JSON backups at rest, and your Azure role assignments decide who can read them. For [secondary copies](#secondary-copies), the destination and copy format determine whether you also need a TenuVault recovery key.
 
 ## What is encrypted, and how
 
 | Data | Where it lives | Protection |
 | --- | --- | --- |
 | Backups on this device | The backup folder you choose | AES-256-GCM, with the TenuVault backup key |
+| [Secondary copies](#secondary-copies) | A separate folder, network share or Amazon S3 prefix | TenuVault encrypts folder copies. S3 provides encryption at rest with optional TenuVault encryption before upload. |
 | Backups in Azure | The `intune-backups` container in your storage account | Not encrypted by TenuVault. Azure Storage encryption at rest, HTTPS in transit, and your Azure role assignments. See [Backups in Azure](#backups-in-azure). |
 | Azure backups made by TenuVault versions before plain Azure backups | The same container | AES-256-GCM with the backup key of the device that made them. See [Older encrypted Azure backups](#older-encrypted-azure-backups). |
 | Cloud backups | The `intune-backups` container in your storage account | See [Cloud backups](/backups/cloud/). |
@@ -83,6 +84,17 @@ TenuVault versions before plain Azure backups encrypted each Azure backup file w
 
 To open older encrypted backups on a new machine, import the recovery key of the device that made them, as described in [Import a recovery key on another machine](#import-a-recovery-key-on-another-machine).
 
+## Secondary copies
+
+<!-- nightly-0.7 -->
+
+New Amazon S3 destinations default to **Readable JSON**. Like current Azure backups, the data can be read by anyone with storage read access, including sensitive values such as secret OMA-URI settings. S3 encrypts objects at rest. You can also specify a KMS key for server-side encryption in either format. Recovery then requires permission to use that KMS key.
+
+* **Readable JSON** uses a `.json` catalog and one or more `.json` data files. No TenuVault recovery key is needed. Checksums detect corruption. Someone with write access could replace both the data and the checksums, so only recover copies from a source you trust.
+* **Encrypted with the TenuVault recovery key** uses AES-256-GCM before upload. Keep the `.tvc` file, all accompanying `.part` files and the original recovery key. Store the key separately. Folder and network share copies always use this format. For a shared Windows schedule, save the service's key.
+
+Existing S3 configurations without a format stay encrypted. Changing formats leaves earlier copies unchanged. [Save a recovery index](/settings/#monitor-delivery-and-keep-a-recovery-index) before switching. The index identifies the copies and their location. It contains no key. Both formats are encrypted when imported into local backup storage.
+
 ## The recovery key
 
 The recovery key is a copy of your backup keys. You need it to:
@@ -90,6 +102,7 @@ The recovery key is a copy of your backup keys. You need it to:
 * Read backups on this device from another machine.
 * Read backups on this device after reinstalling TenuVault, or after your Windows or macOS user profile is reset.
 * Read backups on this device after choosing to start over with empty app data.
+* Recover an encrypted secondary copy on a computer that lacks the original key.
 * Open Azure backups that an earlier TenuVault version encrypted, on a machine other than the one that made them.
 
 Azure backups made by this version do not need the recovery key.
