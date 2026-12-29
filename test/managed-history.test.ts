@@ -134,8 +134,8 @@ it("bounds stalled work, lets another SID proceed, rejects changed rights and ca
   if (!("continuation" in first)) throw new Error("Missing continuation")
   await slow()
   await slow()
-  await expect(broker(query, rights, actor)).rejects.toMatchObject({ code: "unavailable" })
-  await expect(broker({ ...query, ...first }, rights, "other")).rejects.toMatchObject({ code: "denied" })
+  await expect(broker(query, rights, actor)).resolves.toEqual({ retry: "busy" })
+  await expect(broker({ ...query, ...first }, rights, "other")).resolves.toEqual({ retry: "expired" })
   expect(await broker({ ...query, prefix: "fast" }, rights, "other")).toEqual({ entries: [] })
   await expect(broker({ ...query, ...first }, {}, actor)).rejects.toMatchObject({ code: "denied" })
   expect(signals[0]!.aborted).toBe(true)
@@ -161,7 +161,7 @@ it("returns a completed batch prefix and stops polling a hanging read on abort",
   abort.abort()
   await expect(read).rejects.toMatchObject({ name: "AbortError" })
   await vi.advanceTimersByTimeAsync(60_000)
-  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls.at(-1)?.[0]).toMatchObject({ cancel: true, continuation: expect.any(String) })
 })
 
 it("never resumes an original transfer with viewer rights and expires cached bytes", async () => {
@@ -192,6 +192,85 @@ it("bounds operation slots globally as well as by caller", async () => {
   await vi.advanceTimersByTimeAsync(450)
   const active = await pending
   expect(active.every(page => "continuation" in page)).toBe(true)
-  await expect(list("extra")).rejects.toMatchObject({ code: "unavailable" })
+  await expect(list("extra")).resolves.toEqual({ retry: "busy" })
   shutdown.abort()
 })
+
+it("reclaims only the caller's abandoned operation and treats foreign and expired IDs alike", async () => {
+  const signals: AbortSignal[] = []
+  const shutdown = new AbortController()
+  const broker = historyBroker(tenant, "example", async (_, init) => {
+    signals.push(init!.signal!)
+    return new Promise(() => {})
+  }, async () => "", undefined, shutdown.signal)
+  const query = { operation: "list", container } as const
+  const start = () => simulate(broker(query, rights, actor))
+  const first = await start()
+  if (!("continuation" in first)) throw new Error()
+  const poll = { ...query, ...first }
+  await broker({ ...poll, cancel: true }, rights, "other")
+  expect(signals[0]!.aborted).toBe(false)
+  const reordered = Object.fromEntries(Object.entries(rights).reverse().map(([key, scopes]) => [key, [...scopes].reverse()]))
+  expect(await simulate(broker(poll, reordered, actor))).toEqual(first)
+  await start()
+  await start()
+  expect(await broker(query, rights, actor)).toEqual({ retry: "busy" })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(await start()).toHaveProperty("continuation")
+  expect(signals.map(signal => signal.aborted)).toEqual([true, false, false, false])
+  expect(await broker(poll, rights, actor)).toEqual({ retry: "expired" })
+  shutdown.abort()
+})
+
+it("cancels both desktop reads, immediately restarts and retries a busy poll without losing its ID", async () => {
+  const abort = new AbortController()
+  const signals: AbortSignal[] = []
+  const broker = historyBroker(tenant, "example", async (_, init) => {
+    signals.push(init!.signal!)
+    return new Promise(() => {})
+  }, async () => "")
+  const reader = new HistoryReader(query => broker(query, rights, actor))
+  const pending = Promise.allSettled([1, 2].map(() => reader.list(container, new URLSearchParams(), undefined, abort.signal)))
+  await vi.advanceTimersByTimeAsync(500)
+  abort.abort()
+  expect((await pending).every(row => row.status === "rejected")).toBe(true)
+  expect(signals.map(signal => signal.aborted)).toEqual([true, true])
+  const calls: (string | undefined)[] = []
+  const restart = new HistoryReader(async query => {
+    calls.push(query.continuation)
+    switch (calls.length) {
+      case 1: return { retry: "busy" }
+      case 2: return { continuation: "operation" }
+      case 3: return { retry: "busy" }
+      case 4: return { retry: "expired" }
+      default: return { entries: [] }
+    }
+  })
+  expect((await simulate(restart.list(container, new URLSearchParams()))).ok).toBe(true)
+  expect(calls).toEqual([undefined, undefined, "operation", "operation", undefined])
+})
+it("lists and opens 100 manifests of 1,000 items at 100 ms without downloading payloads", async () => {
+  const files = new Map<string, string>()
+  const snapshot = JSON.stringify({ id: "one", displayName: "Example" })
+  const items = Object.fromEntries(Array.from({ length: 1000 }, (_, i) =>
+    ["DeviceConfigurations/" + i, { file: i + ".json", hash: "a".repeat(22), sha256: sha(snapshot) }]))
+  const names = Array.from({ length: 100 }, (_, i) => {
+    const id = "backup-2026-01-01-" + new Date(i * 1000).toISOString().slice(11, 19).replaceAll(":", "")
+    files.set(id + "/metadata.json", JSON.stringify({ TenantId: tenant, BackupFolder: id, Status: "Success", Items: items }))
+    return id + "/"
+  })
+  const { reader, report, reads } = fixture(files, 100, 20, names)
+  const xml = await simulate(listBlobPages("https://example.test/?delimiter=/", "", undefined, async input => {
+    const params = new URL(String(input)).searchParams
+    return reader.list(container, params, params.get("marker")?.slice(8) || undefined)
+  }))
+  const listed = [...xml.matchAll(/<Name>([^<]+)<\/Name>/g)].map(row => row[1]!)
+  expect(listed).toEqual(names)
+  for (let i = 0; i < listed.length; i += 4) {
+    const responses = await simulate(Promise.all(listed.slice(i, i + 4).map(name => reader.read(container, name + "metadata.json", false))))
+    for (const response of responses) expect(Object.keys((await response.json()).Items)).toHaveLength(1000)
+  }
+  report("100 x 1000, list and manifests")
+  expect(reads).toHaveLength(204)
+  expect(reads.every(path => !path || path.endsWith("/metadata.json"))).toBe(true)
+}, 60000)

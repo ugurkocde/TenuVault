@@ -224,3 +224,30 @@ it("quarantines permanent desktop rejections, records the gap and retries transi
     expect(JSON.parse(store.get(key)!)).toMatchObject({ account, rejected: { id: "invalid" } })
   } finally { setAuditOutboxStore() }
 })
+
+it.skipIf(process.platform === "win32")("reopens a helper that exits 5 and polls the same continuation", async () => {
+  const { mkdtempSync, writeFileSync, rmSync, readFileSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const { tmpdir } = await import("node:os")
+  const { historySession } = await import("../src/main/managed-backup/client")
+  const { HistoryReader } = await import("../src/main/managed-backup/history")
+  const dir = mkdtempSync(join(tmpdir(), "history-session-"))
+  try {
+    const program = join(dir, "helper")
+    writeFileSync(program, `#!/usr/bin/env node
+const fs = require("node:fs")
+const path = __filename + ".log"
+require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  const query = JSON.parse(line).request.query
+  fs.appendFileSync(path, (query.continuation || "start") + "\\n")
+  if (fs.readFileSync(path, "utf8").split("\\n").length === 3) process.exit(5)
+  console.log(JSON.stringify({ status: { revision: 1, mode: "roles", rights: { status: ["intune"] }, protocolVersion: 2, schemaVersion: 3, serviceVersion: "1" },
+    page: query.continuation ? { entries: [] } : { continuation: "poll" } }))
+  if (query.continuation) process.exit(0)
+})
+`, { mode: 0o700 })
+    const reader = new HistoryReader(historySession(program, tenant))
+    expect((await reader.list("intune-backups", new URLSearchParams())).ok).toBe(true)
+    expect(readFileSync(program + ".log", "utf8")).toBe("start\npoll\npoll\n")
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

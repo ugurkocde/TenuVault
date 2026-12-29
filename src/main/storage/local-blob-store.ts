@@ -923,6 +923,16 @@ export class LocalBlobStore {
     this.keyring = masterKeys.map(deriveKeys)
   }
 
+  private partialAuditReads = false
+
+  get reportsAuditGaps() { return this.partialAuditReads }
+
+  static sharedAuditReader(root: string, masterKeys: Buffer[]) {
+    const reader = new LocalBlobStore(root, masterKeys)
+    reader.partialAuditReads = true
+    return reader
+  }
+
   async containerExists(account: string, container: string): Promise<boolean> {
     try {
       return (await stat(this.dir(account, container))).isDirectory()
@@ -2565,7 +2575,16 @@ export class LocalBlobStore {
     // Other containers fail closed, as the backup container did before damage could be traced.
     if (![BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container)) {
       const count = retired.length + unreadableFiles.length + [...claims.values()].reduce((sum, list) => sum + list.length, 0)
-      if (count) throw new IncompleteInventoryError(count)
+      if (count && this.partialAuditReads && container === "audit-logs") {
+        // Only the service's separate audit reader can see a partial inventory.
+        // Never install this inventory in a writer or cleanup process.
+        const files = [...retired, ...unreadableFiles.map(({ file, why }) => damagedFile(file, why, null))]
+        for (const duplicates of claims.values()) {
+          for (const file of duplicates) files.push({ file, reason: DUPLICATE_REASON, kind: "duplicate", backup: null })
+        }
+        this.damageOf.set(entries, { files, unavailable: new Map(), unattributed: count })
+        this.damagedStamps.set(entries, new Map(files.map(({ file }) => [file, before.get(file) ?? "missing"])))
+      } else if (count) throw new IncompleteInventoryError(count)
       return entries
     }
 

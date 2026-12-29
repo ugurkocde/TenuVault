@@ -341,6 +341,10 @@ it("reads the service's own encrypted tenant audit over the broker and never tru
     const container = "audit-logs"
     const list = { action: "broker", query: { operation: "list", container } } as const
     await expect(worker.dispatch(viewer, { request: list })).rejects.toMatchObject({ code: "denied" })
+    const lost = { ...list, query: { ...list.query, continuation: randomUUID() } }
+    expect((await worker.dispatch(auditor, { request: lost })).page).toEqual({ retry: "expired" })
+    const recent = (await worker.dispatch(auditor, { request: { action: "activity" } })).activity!
+    expect(recent.entries.some(row => row.actor === auditor && row.action === "broker")).toBe(false)
     const page = (await worker.dispatch(auditor, { request: list })).page!
     if (!("entries" in page)) throw new Error("Missing audit entries")
     const entries = []
@@ -511,7 +515,7 @@ it("bounds history even when storage token acquisition ignores cancellation", as
     const page = await result
     if (!("continuation" in page)) throw new Error("Missing continuation")
     await vi.advanceTimersByTimeAsync(30000)
-    await expect(broker({ ...query, ...page }, rights, viewer)).rejects.toMatchObject({ code: "denied" })
+    await expect(broker({ ...query, ...page }, rights, viewer)).resolves.toEqual({ retry: "expired" })
   } finally { vi.useRealTimers() }
 })
 

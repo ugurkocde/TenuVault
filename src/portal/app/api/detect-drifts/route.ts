@@ -16,6 +16,8 @@ import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shar
 import { backupRef, DriftPairError, selectBackupPair, summarizeDrifts, type BackupMetadata, type Drift, type DriftChange, type DriftResult, type DriftScanProgress, type DriftWarning, type SelectedBackup } from "../../../../shared/intune/drift"
 import { CANCELLED_HEADER, driftScanHooks, type DriftScanHooks } from "~/lib/drift/scan-hooks"
 import { mapLimit } from "../../../../shared/map-limit"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { ACCESS_ERRORS, historyTransportFailed } from "../../../../shared/managed-access"
 import { serviceComparison } from "../../../../shared/redaction"
 import { REDACTED, redactEncryptedValues, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
@@ -121,6 +123,11 @@ export async function POST(request: NextRequest) {
         throw error
       }
       if (response.status === 404) return { kind: 'missing' }
+      // The service can also be unable to open the ownership marker for the
+      // same folder. Skip that candidate without claiming it was deleted.
+      if (response.status === 409 && response.headers.has("x-tenuvault-shared")) {
+        return { kind: "unreadable", error: new Error(ACCESS_ERRORS.unverified) }
+      }
       // A backup on this device that damaged files made unavailable is skipped like one without a manifest.
       if (file === 'metadata.json' && response.status === 409 && ['BackupUnavailable', 'InventoryIncomplete'].includes(response.headers.get('x-ms-error-code') ?? '')) return { kind: 'missing' }
       if (!response.ok) {
@@ -560,7 +567,7 @@ async function detectDrifts(
       try {
         return await fetchPolicyContent(file.url, accessToken, signal)
       } catch (error) {
-        if (signal?.aborted) throw error
+        if (signal?.aborted || historyTransportFailed(error)) throw error
         warnings.push({ file: relative(file), backup, message: error instanceof Error ? error.message : 'The file could not be read.' })
         return null
       }
@@ -572,6 +579,7 @@ async function detectDrifts(
         Array.isArray(metadata.RedactedFolders) && metadata.RedactedFolders.includes(folder))
       if (task.change === 'added') {
         const policyContent = await read(task.newer!, newerBackup.name)
+        if (!policyContent && executionMetadata.getStore()?.sharedRead) return null
         const likelyRestoredCopy = [policyContent?.displayName, policyContent?.name].some(name => typeof name === 'string' && name.startsWith('[Restored]'))
         return {
           ...base,
@@ -589,6 +597,7 @@ async function detectDrifts(
       }
       if (task.change === 'deleted') {
         const policyContent = await read(task.older!, olderBackup.name)
+        if (!policyContent && executionMetadata.getStore()?.sharedRead) return null
         return {
           ...base,
           severity: determineSeverity(policyType, "deleted", policyContent),

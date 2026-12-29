@@ -1,10 +1,11 @@
-import { historyOperations, transferCache } from "./history-operations"
+import { historyOperations, rightsKey, transferCache } from "./history-operations"
+import { stoppedEarly } from "../../shared/intune/backup-status"
 import { comparableSnapshot } from "../../shared/intune/compare"
 import { indexPath, largeIndexes, LARGE_MAX_ITEMS, LARGE_SHARD_ITEMS, readIndexShard, relationPath, safeLargeId } from "../../shared/large-backup"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { projectEntry, projectItem } from "~/lib/audit/projection"
 import { decodeXml } from "~/lib/storage/list"
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, localStorageAccountName, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { backupBlobName, backupContainer, LARGE_BACKUP_CONTAINER, logicalBackupName } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
@@ -20,7 +21,12 @@ const deny = (): never => { throw new ServiceError("denied") }
 const invalid = (): never => { throw new ServiceError("unverified") }
 const safe = (path: string) => typeof path === "string" && path.length <= 1024 && !/[\\%?#:]/.test(path) &&
   path.split("/").every(part => !!part && part !== "." && part !== ".." && !/[. ]$/.test(part) && ![...part].some(c => c.charCodeAt(0) < 32))
-const json = (bytes: Buffer) => JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes))
+// Only decoding and validation failures are file damage. Keep transport errors outside this boundary.
+function decode<T>(work: () => T): T {
+  try { return work() } catch { return invalid() }
+}
+const json = (bytes: Buffer) => decode(() => JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(bytes)))
+const damaged = (error: unknown) => error instanceof ServiceError && error.code === "unverified"
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value))
 
 function itemFolder(path: string) {
@@ -32,14 +38,14 @@ function itemFolder(path: string) {
 async function largeFile(record: Record<string, unknown>, path: string, read: (path: string) => Promise<Buffer | null>,
   verified: Map<string, string[]>) {
   const type = itemFolder(path)
-  const index = largeIndexes(record)[type]
+  const index = decode(() => largeIndexes(record))[type]
   const hashes = record.LargeIndexHashes as Record<string, string> | undefined
   if (!index?.complete || !hashes || !/^[a-zA-Z0-9]+$/.test(type)) return invalid()
   async function shard(at: number) {
     if (at >= index!.shards) return invalid()
     const name = indexPath(type, at), bytes = await read(name)
     if (!bytes || sha(bytes) !== hashes![name]) return invalid()
-    const rows = readIndexShard(json(bytes), Math.min(LARGE_SHARD_ITEMS, index!.count - at * LARGE_SHARD_ITEMS))
+    const rows = decode(() => readIndexShard(json(bytes), Math.min(LARGE_SHARD_ITEMS, index!.count - at * LARGE_SHARD_ITEMS)))
     return { rows, bytes }
   }
   const page = /^_index\/[a-zA-Z0-9]+\/(\d{6})\.json$/.exec(path)
@@ -57,7 +63,7 @@ async function largeFile(record: Record<string, unknown>, path: string, read: (p
       const entry = rows.find(row => row.id === id)
       if (!entry?.sha256) return invalid()
       const bytes = await read(type + "/" + entry.file)
-      if (!bytes || sha(bytes) !== entry.sha256 || json(bytes).id !== id) return invalid()
+      if (!bytes || sha(bytes) !== entry.sha256 || json(bytes)?.id !== id) return invalid()
       if (!relation) return bytes
       // Relationship shards have a single aggregate digest in the verified parent.
       const property = relation[2]!, target = Number(relation[3])
@@ -96,7 +102,7 @@ async function largeFile(record: Record<string, unknown>, path: string, read: (p
 }
 
 export function readable(rights: Rights, path: string) {
-  if (!path || path === "metadata.json" || path === BACKUP_RUN_RECORD_FILE) return can(rights, "history.list")
+  if (!path || path === "metadata.json" || path === BACKUP_OWNER_FILE || path === BACKUP_RUN_RECORD_FILE) return can(rights, "history.list")
   if (path === AUDIT_ARCHIVE_FILE || path === "AuditEvents/") return can(rights, "audit.read")
   return can(rights, "history.read", workloadsForFolder(itemFolder(path)))
 }
@@ -144,6 +150,9 @@ export function manifestView(record: Record<string, unknown>, rights: Rights, se
   const hidden = [...folders].filter(folder => workloadsForFolder(folder).some(id =>
     !can(rights, "raw.export", [id]) && !can(rights, "restore", [id])))
   if (hidden.length) view.RedactedFolders = hidden
+  for (const key of ["AuditArchivePartial", "AuditArchiveWarning"]) {
+    if (record[key] === true && can(rights, "audit.read")) view[key] = true
+  }
   if (record.Import) view.Import = true
   const scope = record.Scope as { Included?: string[]; Excluded?: string[] } | undefined
   if (scope || !can(rights, "history.read", WORKLOADS)) view.Scope = {
@@ -179,6 +188,7 @@ async function bounded(response: Response) {
 }
 
 export function historyBroker(tenant: string, account: string, fetcher: typeof fetch, token: () => Promise<string>, secret: Buffer = randomBytes(32), shutdown?: AbortSignal) {
+  const local = account === localStorageAccountName(tenant)
   // Local storage markers can be the next (possibly hidden) filename.
   type Row = { name: string; prefix: boolean; modified?: string }
   const markers = new Map<string, { actor: string; key: string; marker: string; remaining: Row[] }>()
@@ -206,10 +216,10 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       const fetchFile = async (name: string) => {
         try {
           const file = await serve({ operation: "get", container, name }, rights, actor, batch, signal)
-          if ("continuation" in file || "entries" in file || "files" in file) return deny()
+          if (!("data" in file || "missing" in file)) return deny()
           return file
         } catch (error) {
-          if (!(error instanceof ServiceError && error.code === "unverified")) throw error
+          if (!damaged(error)) throw error
           return { unverified: true as const }
         }
       }
@@ -219,15 +229,17 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         for (const pending of group) {
           const file = await pending
           if ("error" in file) {
-            if (files.length) return { files }
+            if (files.length && file.error instanceof ServiceError && file.error.code === "unavailable") return { files }
             throw file.error
           }
+          // Keep completed downloads from this group while leaving room for
+          // file headers and the response envelope in the 1 MiB pipe frame.
+          if ("data" in file && length + file.data.length > 990_000) return { files }
           files.push(file)
           if ("data" in file) length += file.data.length
           progress?.({ files: [...files] })
-          if (length >= 480000) return { files }
         }
-        if (performance.now() - started >= 400) break
+        if (length >= 480_000 || performance.now() - started >= 400) break
       }
       return { files }
     }
@@ -247,8 +259,18 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
     }
     const read = async (name: string) => {
       const response = await get("/" + blobPath(name))
+      if (response.status === 409 || response.status === 412 && response.headers.get("x-ms-error-code") === "BlobQuarantined") return invalid()
       return response.status === 404 ? null : bounded(response)
     }
+    const markerFor = async (folder: string) => {
+      const bytes = await read(folder + "/" + BACKUP_OWNER_FILE)
+      if (!bytes) return null
+      const value = json(bytes)
+      if (typeof value?.TenantId !== "string" || !value.TenantId.trim() ||
+        value.BackupFolder !== undefined && value.BackupFolder !== folder) return invalid()
+      return value
+    }
+    const ours = (value: unknown) => typeof value === "string" && value.toLowerCase() === tenant.toLowerCase()
     // A flat listing can span many large manifests. Retain only the current folder.
     const manifest = async (folder: string) => {
       if (batch.has(folder)) return batch.get(folder)
@@ -256,7 +278,9 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       if (!bytes) return null
       const digest = sha(bytes)
       const record = parsed.get(digest) ?? json(bytes)
-      if (record?.TenantId !== tenant || record.BackupFolder !== folder) return null
+      if (!record || typeof record !== "object" || Array.isArray(record)) return invalid()
+      if (record.TenantId && !ours(record.TenantId)) return undefined
+      if (!ours(record.TenantId) || record.BackupFolder !== folder) return invalid()
       if (bytes.length <= 8 * 1024 * 1024) {
         if (parsed.size >= 3) parsed.delete(parsed.keys().next().value!)
         parsed.set(digest, record)
@@ -265,6 +289,39 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       batch.set(folder, record)
       return record
     }
+    const manifestFiles = (record: Record<string, any>) => {
+      let files = filesByManifest.get(record)
+      if (!files) {
+        files = new Map()
+        for (const [id, item] of Object.entries<{ file: string; sha256: string }>(record.Items ?? {})) {
+          if (!id.includes("/") || typeof item?.file !== "string" || item.file.includes("/")) continue
+          const key = id.split("/")[0] + "/" + item.file
+          files.set(key, files.has(key) ? undefined : item.sha256)
+        }
+        filesByManifest.set(record, files)
+      }
+      return files
+    }
+    // Metadata powers discovery and fingerprint comparisons. Verify payloads
+    // and inventory shards only when a caller actually requests their bytes.
+    const checkedManifest = (record: Record<string, any>) => {
+      if (record.Items !== undefined && (!record.Items || typeof record.Items !== "object" || Array.isArray(record.Items))) return invalid()
+      if (!record.Items && !record.LargeItems && record.Status === "Success" && rights["history.read"]?.length) return invalid()
+      const view = decode(() => manifestView(record, rights, secret))
+      const paths = new Set<string>()
+      for (const [id, item] of Object.entries<{ file: string; sha256: string }>(record.Items ?? {})) {
+        const type = id.split("/")[0]!
+        if (!readable(rights, type + "/")) continue
+        if (!id.includes("/") || !type || type.startsWith("_") || typeof item?.file !== "string" ||
+          item.file.includes("/") || !item.file.endsWith(".json") || !item.sha256) return invalid()
+        const path = type + "/" + item.file
+        if (!safe(path) || paths.has(path)) return invalid()
+        paths.add(path)
+      }
+      const indexes = decode(() => largeIndexes(record))
+      if (container !== LARGE_BACKUP_CONTAINER && Object.keys(indexes).length) return invalid()
+      return view
+    }
     const parse = (name: string) => {
       const logical = logicalBackupName(name)
       const [folder, ...rest] = logical.split("/")
@@ -272,14 +329,19 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
       return { folder, path: rest.join("/") }
     }
     const auditName = (name: string) => /^(?:\d{4}\/\d\d\/\d\d\/audit-log-\d{8}(?:-event-[\w-]+)?|job-details\/\d{4}-\d\d-\d\d\/[\w-]+\/\d+)\.json$/.test(name)
-    const auditFile = async (name: string) => {
+    const auditFile = async (name: string, listed = false) => {
       const bytes = await read(name)
-      if (!bytes) return null
+      if (!bytes) return listed ? invalid() : null
       const record = json(bytes)
-      if (name.startsWith("job-details/")) return record.tenantId === tenant && Array.isArray(record.items) ? encode({ tenantId: tenant, items: record.items.map(projectItem) }) : null
-      if (!Array.isArray(record.entries)) return null
-      const entries = record.entries.filter((entry: { user?: { tenantId?: string } }) => entry?.user?.tenantId === tenant)
-      return entries.length ? encode({ entries: entries.map(projectEntry), metadata: { entryCount: entries.length } }) : null
+      if (name.startsWith("job-details/")) {
+        if (!Array.isArray(record?.items)) return invalid()
+        return ours(record.tenantId) ? decode(() => encode({ tenantId: tenant, items: record.items.map(projectItem) })) : null
+      }
+      if (!Array.isArray(record?.entries) || record.entries.some((entry: { user?: { tenantId?: string } }) =>
+        !entry || typeof entry.user?.tenantId !== "string") || record.metadata?.entryCount !== undefined &&
+        record.metadata.entryCount !== record.entries.length) return invalid()
+      const entries = record.entries.filter((entry: { user?: { tenantId?: string } }) => ours(entry?.user?.tenantId))
+      return entries.length ? decode(() => encode({ entries: entries.map(projectEntry), metadata: { entryCount: entries.length } })) : null
     }
     try {
       if (operation === "list") {
@@ -293,9 +355,19 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         if (cursor) params.set("marker", cursor.marker)
         let next = cursor?.marker ?? ""
         const rows = cursor?.remaining.slice() ?? []
+        let unreadable = 0, inventoryGaps = 0
         if (!rows.length) {
           const response = await get("?" + params)
-          if (response.status === 404) return { missing: true }
+          if (response.status === 404 && !marker) return { missing: true }
+          if (response.status === 409 && container !== audit && prefix.includes("/")) return { unverified: true }
+          if (local && !marker && (container === audit || !prefix.includes("/"))) {
+            const properties = await get("?restype=container")
+            if (!properties.ok) throw new ServiceError("unavailable")
+            const count = Number(properties.headers.get("x-tenuvault-unreadable-files"))
+            if (!Number.isSafeInteger(count) || count < 0) throw new ServiceError("unavailable")
+            if (container === audit) inventoryGaps = count
+            else unreadable = count
+          }
           const xml = (await bounded(response)).toString()
           if (!xml.includes("</EnumerationResults>")) throw new ServiceError("unavailable")
           next = decodeXml(/<NextMarker>([^<]+)<\/NextMarker>/.exec(xml)?.[1] ?? "")
@@ -310,32 +382,76 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         const entries: Row[] = []
         const started = performance.now()
         while (rows.length) {
-          const folders = new Map<string, Promise<unknown>>()
+          const records = new Map<string, Record<string, any>>()
+          const folders = new Map<string, Promise<"owned" | "incomplete" | "damaged" | "omit">>()
+          const inspect = async (folder: string) => {
+            try {
+              const record = await manifest(folder)
+              if (record) { records.set(folder, record); return "owned" }
+              // A foreign manifest always wins, even over a matching marker.
+              if (record === undefined) return "omit"
+              return ours((await markerFor(folder))?.TenantId) ? "incomplete" : "omit"
+            } catch (error) {
+              if (!damaged(error)) throw error
+              // Expose only the backup date when its contents cannot be authenticated.
+              try {
+                const owner = await markerFor(folder)
+                if (owner && !ours(owner.TenantId)) return "omit"
+              } catch (markerError) { if (!damaged(markerError)) throw markerError }
+              return "damaged"
+            }
+          }
           const group = await Promise.all(rows.splice(0, 4).map(async row => {
             const { name, prefix: directory } = row
             const path = directory ? name.slice(0, -1) : name
             if (!safe(path) || !name.startsWith(prefix)) return
-            if (container === audit) return !directory && auditName(name) && await auditFile(name) ? row : undefined
+            if (container === audit) {
+              if (directory || !auditName(name)) return
+              try { return await auditFile(name, true) ? row : undefined }
+              catch (error) {
+                if (!damaged(error)) throw error
+                unreadable++
+                return
+              }
+            }
             const info = parse(path)
-            if (!info || !readable(rights, info.path + (directory && info.path ? "/" : ""))) return
-            if (!folders.has(info.folder)) folders.set(info.folder, manifest(info.folder))
-            return await folders.get(info.folder) ? row : undefined
+            if (!info) return
+            const root = !info.path || info.path === "metadata.json" || info.path === BACKUP_OWNER_FILE
+            if (!root && !readable(rights, info.path + (directory ? "/" : "")) && (!local || prefix.includes("/"))) return
+            if (!folders.has(info.folder)) folders.set(info.folder, inspect(info.folder))
+            const state = await folders.get(info.folder)
+            if (state === "damaged") {
+              if (!root && !local) return
+              if (prefix.includes("/")) return root ? row : undefined
+              return directory ? { name: info.folder + "/", prefix: true } : { name: info.folder + "/metadata.json", prefix: false }
+            }
+            if (state === "incomplete") return root ? row : undefined
+            if (state !== "owned" || !readable(rights, info.path + (directory && info.path ? "/" : ""))) return
+            // Do not offer orphaned payloads or files left by unfinished runs.
+            if (!root && !directory && container === BACKUP_CONTAINER && info.path !== BACKUP_RUN_RECORD_FILE &&
+              info.path !== BACKUP_ASSIGNED_GROUPS_FILE && info.path !== AUDIT_ARCHIVE_FILE) {
+              const record = records.get(info.folder)
+              if (!record || stoppedEarly(record.Status) || ["running", "incomplete"].includes(String(record.Status).toLowerCase())) return
+              if (!manifestFiles(record).get(info.path)) return
+            }
+            return row
           }))
           signal.throwIfAborted()
-          for (const row of group) if (row) entries.push(row)
+          for (const row of group) if (row && !entries.some(entry => entry.name === row.name)) entries.push(row)
           if (performance.now() - started >= 1000) break
         }
-        if (!next && !rows.length) return { entries }
+        const result = { entries, ...(unreadable ? { unreadable } : {}), ...(inventoryGaps ? { inventoryGaps } : {}) }
+        if (!next && !rows.length) return result
         const own = [...markers].filter(([, value]) => value.actor === actor)
         if (own.length >= 32) markers.delete(own[0]![0])
         if (markers.size >= 256) markers.delete(markers.keys().next().value!)
         const id = randomUUID()
         markers.set(id, { actor, key, marker: next, remaining: rows })
-        return { entries, marker: id }
+        return { ...result, marker: id }
       }
       if (operation !== "get" || !safe(query.name)) return deny()
       const { name, offset = 0 } = query
-      const transferKey = (digest: string) => JSON.stringify([account, container, actor, rights, name, digest])
+      const transferKey = (digest: string) => JSON.stringify([account, container, actor, rightsKey(rights), name, digest])
       const chunk = (bytes: Buffer, digest: string, redacted: boolean) => {
         if (!Number.isSafeInteger(offset) || offset < 0 || offset >= bytes.length || (offset && query.digest !== digest)) invalid()
         const end = Math.min(offset + 192 * 1024, bytes.length)
@@ -352,40 +468,39 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         bytes = await auditFile(name)
       } else {
         const { folder, path } = info!
+        if (path === BACKUP_OWNER_FILE) {
+          const owner = await markerFor(folder)
+          if (!owner || !ours(owner.TenantId) || await manifest(folder) === undefined) return { missing: true }
+          const view = encode({ TenantId: tenant, BackupFolder: folder,
+            RunId: typeof owner.RunId === "string" ? owner.RunId : undefined,
+            CompanionBackup: isBackupName(owner.CompanionBackup) ? owner.CompanionBackup : undefined })
+          return chunk(view, sha(view), false)
+        }
         const record = await manifest(folder)
         if (!record) return { missing: true }
-        if (path === "metadata.json") bytes = manifestView(record, rights, secret)
+        if (path === "metadata.json") bytes = checkedManifest(record)
         else if (path === BACKUP_RUN_RECORD_FILE) {
           const body = await read(name)
           if (!body) return { missing: true }
           const run = json(body)
-          if (!record.RunId || run.RunId !== record.RunId || run.TenantId !== tenant || run.BackupFolder !== folder) invalid()
-          bytes = manifestView(run, rights, secret)
+          if (!record.RunId || run?.RunId !== record.RunId || !ours(run.TenantId) || run.BackupFolder !== folder) invalid()
+          bytes = decode(() => manifestView(run, rights, secret))
         } else {
+          if (stoppedEarly(record.Status) || ["running", "incomplete"].includes(String(record.Status).toLowerCase())) return invalid()
           const [type, file, extra] = path.split("/")
           let digest: unknown
           if (path === BACKUP_ASSIGNED_GROUPS_FILE && record.AssignedGroups?.file === path) digest = record.AssignedGroups.sha256
           else if (path === AUDIT_ARCHIVE_FILE) digest = record.AuditArchive?.sha256
           else if (type && file && !extra && !type.startsWith("_")) {
-            let files = filesByManifest.get(record)
-            if (!files) {
-              files = new Map()
-              for (const [id, item] of Object.entries<{ file: string; sha256: string }>(record.Items ?? {})) {
-                if (!id.includes("/") || typeof item.file !== "string" || item.file.includes("/")) continue
-                const key = id.split("/")[0] + "/" + item.file
-                files.set(key, files.has(key) ? undefined : item.sha256)
-              }
-              filesByManifest.set(record, files)
-            }
-            digest = files.get(path)
+            digest = manifestFiles(record).get(path)
           }
           if (container === LARGE_BACKUP_CONTAINER && !digest) {
             bytes = await largeFile(record, path, relative => read(backupBlobName(folder + "/" + relative)), verified)
           } else {
             if (!digest) invalid()
             bytes = await read(name)
-            if (!bytes) return { missing: true }
-            if (sha(bytes) !== digest) return invalid()
+            if (!bytes || sha(bytes) !== digest) return invalid()
+            if (raw(rights, itemFolder(path))) json(bytes)
           }
           redacted = !raw(rights, itemFolder(path))
           if (redacted) {

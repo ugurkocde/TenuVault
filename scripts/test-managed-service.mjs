@@ -55,7 +55,17 @@ try {
     format: "esm", outfile: join(dir, "seed.mjs") })
   const smoke = spawn(process.argv.includes("--pwsh") ? "pwsh.exe" : "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-FixtureRuntime", process.execPath],
-    { cwd: root, stdio: ["pipe", "pipe", "inherit"] })
+    { cwd: root, stdio: ["pipe", "pipe", "pipe"] })
+  // Windows PowerShell signature checks run in child shells with their own
+  // progress preferences. Keep error records, including mixed CLIXML frames.
+  const diagnostics = createInterface({ input: smoke.stderr })
+  diagnostics.on("line", line => {
+    const record = line.replace(/#< CLIXML$/, "")
+    // PowerShell can append plain error text without a separating newline.
+    const frame = record.match(/^<Objs [^>]+><Obj S="progress" [^>]+>.*?<\/Obj><\/Objs>/)?.[0]
+    const message = frame && !/ S="(?!progress")/.test(frame) ? record.slice(frame.length) : record
+    if (message) console.error(message)
+  })
   // Issue a newer short grant only when the worker is ready. Packaging and updates take variable time.
   const output = createInterface({ input: smoke.stdout })
   output.on("line", line => {

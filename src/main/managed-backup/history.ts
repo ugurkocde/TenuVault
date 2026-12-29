@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto"
 import { decodeXml } from "~/lib/storage/list"
 import { manifestView, readable } from "./broker"
-import { can, WORKLOADS, ACCESS_ERRORS, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
-import { BACKUP_CONTAINER, MAX_BACKUP_ARCHIVE_BYTES, localStorageAccountName } from "../../shared/constants"
+import { can, WORKLOADS, ACCESS_ERRORS, HistoryTransportError, HistoryVerificationError, type HistoryFile, type HistoryPage, type HistoryRequest } from "../../shared/managed-access"
+import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, MAX_BACKUP_ARCHIVE_BYTES, localStorageAccountName } from "../../shared/constants"
 import { logicalBackupName, LARGE_BACKUP_CONTAINER } from "../../shared/backup-storage"
 import { currentRouteAccount, currentRouteTenant } from "../storage/blob-emulator"
 import { executionMetadata } from "../api/execution-metadata"
@@ -17,7 +17,10 @@ type Send = (query: HistoryRequest, signal?: AbortSignal) => Promise<HistoryPage
 type Waiting = { signal: AbortSignal; name: string; resolve: (file: HistoryFile) => void; reject: (error: unknown) => void }
 const xml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 const missing = () => new Response(null, { status: 404 })
-const invalid = () => new Error(ACCESS_ERRORS.unverified)
+const invalid = () => new HistoryVerificationError(ACCESS_ERRORS.unverified)
+const unavailable = () => new Response("<Error><Code>BackupUnavailable</Code></Error>", {
+  status: 409, headers: { "x-ms-error-code": "BackupUnavailable", "x-tenuvault-shared": "true" },
+})
 
 function deadline(signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(15 * 60_000)
@@ -44,16 +47,35 @@ export class HistoryReader {
     signal.throwIfAborted()
     if (this.active >= 2) await new Promise<void>(resolve => this.waiting.push(resolve))
     else this.active++
+    const initial = query
+    const cancel = (id: string) => {
+      void this.send({ ...initial, continuation: id, cancel: true }).catch(() => undefined)
+    }
     try {
       for (;;) {
         signal.throwIfAborted()
-        const page = await abortable(this.send(query, signal), signal)
+        const pending = this.send(query, signal).catch(error => {
+          signal.throwIfAborted()
+          throw new HistoryTransportError(error instanceof Error ? error.message : ACCESS_ERRORS.unavailable, { cause: error })
+        })
+        // The helper may still return the first operation ID after desktop cancellation.
+        if (!query.continuation) void pending.then(page => {
+          if (signal.aborted && "continuation" in page) cancel(page.continuation)
+        }, () => undefined)
+        const page = await abortable(pending, signal)
+        if ("retry" in page) {
+          if (page.retry === "expired") query = initial
+          await abortable(new Promise(resolve => setTimeout(resolve, 350)), signal)
+          continue
+        }
+        if ("cancelled" in page) throw invalid()
         if (!("continuation" in page)) return page
         if (!page.continuation) throw invalid()
         query = { ...query, continuation: page.continuation }
         await abortable(new Promise(resolve => setTimeout(resolve, 150)), signal)
       }
     } finally {
+      if (signal.aborted && query.continuation) cancel(query.continuation)
       const next = this.waiting.shift()
       if (next) next()
       else this.active--
@@ -62,19 +84,21 @@ export class HistoryReader {
 
   private first(container: string, name: string, signal: AbortSignal) {
     return new Promise<HistoryFile>((resolve, reject) => {
-      let queue = this.queues.get(container)
+      const restoreOnly = !!executionMetadata.getStore()?.restoreWorkloads
+      const key = JSON.stringify([container, restoreOnly])
+      let queue = this.queues.get(key)
       if (!queue) {
         queue = []
-        this.queues.set(container, queue)
-        setImmediate(() => void this.flush(container))
+        this.queues.set(key, queue)
+        setImmediate(() => void this.flush(container, key, restoreOnly))
       }
       queue.push({ name, signal, resolve, reject })
     })
   }
 
-  private async flush(container: string) {
-    const queue = this.queues.get(container)!
-    this.queues.delete(container)
+  private async flush(container: string, key: string, restoreOnly: boolean) {
+    const queue = this.queues.get(key)!
+    this.queues.delete(key)
     while (queue.length) {
       if (queue[0]!.signal.aborted) {
         const entry = queue.shift()!
@@ -87,12 +111,11 @@ export class HistoryReader {
       const cancel = () => { if (group.every(entry => entry.signal.aborted)) controller.abort() }
       for (const entry of group) entry.signal.addEventListener("abort", cancel, { once: true })
       try {
-        const page = await this.exchange({ operation: "batch", container, names }, controller.signal)
+        const page = await this.exchange({ operation: "batch", container, names, ...(restoreOnly && { restoreOnly: true }) }, controller.signal)
         if (!("files" in page) || !page.files.length || page.files.length > names.length) throw invalid()
         for (const file of page.files) {
           const entry = queue.shift()!
-          if ("unverified" in file) entry.reject(invalid())
-          else entry.resolve(file)
+          entry.resolve(file)
         }
       } catch (error) {
         for (const entry of queue.splice(0, names.length)) entry.reject(error)
@@ -105,13 +128,17 @@ export class HistoryReader {
     signal.throwIfAborted()
     const first = await abortable(this.first(container, name, signal), signal)
     if ("missing" in first) return missing()
+    if ("unverified" in first) {
+      if (!name.endsWith("/metadata.json") && !name.endsWith("/" + BACKUP_OWNER_FILE)) throw invalid()
+      return unavailable()
+    }
     const { size, digest, redacted } = first
     if (original && redacted) throw invalid()
     if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_BACKUP_ARCHIVE_BYTES) throw invalid()
     const parts = [Buffer.from(first.data, "base64")]
     let offset = parts[0]!.length
     while (offset < size) {
-      const part = await abortable(this.exchange({ operation: "get", container, name, offset, digest }, signal), signal)
+      const part = await abortable(this.exchange({ operation: "get", container, name, offset, digest, ...(executionMetadata.getStore()?.restoreWorkloads && { restoreOnly: true }) }, signal), signal)
       if (!("data" in part) || !part.data || part.digest !== digest || part.redacted !== redacted || part.size !== size) throw invalid()
       const bytes = Buffer.from(part.data, "base64")
       if (!bytes.length) throw invalid()
@@ -132,11 +159,14 @@ export class HistoryReader {
     if (delimiter && delimiter !== "/") throw invalid()
     const page = await abortable(this.exchange({ operation: "list", container, marker, prefix: query.get("prefix") ?? "", delimiter: delimiter ? "/" : undefined }, signal), signal)
     if ("missing" in page) return missing()
+    if ("unverified" in page) return unavailable()
     if (!("entries" in page)) throw invalid()
     const entries = page.entries.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
       `<Blob><Name>${xml(row.name)}</Name><Properties><Last-Modified>${xml(row.modified ?? "")}</Last-Modified><Content-Length>${row.size ?? 0}</Content-Length></Properties></Blob>`).join("")
     const next = page.marker ? "service:" + page.marker : ""
-    return new Response(`<EnumerationResults><Blobs>${entries}</Blobs><NextMarker>${xml(next)}</NextMarker></EnumerationResults>`,
+    const gap = page.unreadable ? `<SharedUnreadable>${page.unreadable}</SharedUnreadable>` : ""
+    const inventory = page.inventoryGaps ? `<SharedInventoryGaps>${page.inventoryGaps}</SharedInventoryGaps>` : ""
+    return new Response(`<EnumerationResults>${gap}${inventory}<Blobs>${entries}</Blobs><NextMarker>${xml(next)}</NextMarker></EnumerationResults>`,
       { headers: { "content-type": "application/xml", "x-tenuvault-shared": "true" } })
   }
 }

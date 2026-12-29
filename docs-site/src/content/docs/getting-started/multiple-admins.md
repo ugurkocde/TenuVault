@@ -138,6 +138,10 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 
 On one Windows computer, use **roles** to give people different access to a tenant. The service reads shared backups for them. They can open **History** without direct access to storage. **Copy service history** is unavailable with roles.
 
+If a shared backup is unavailable, you can still open intact backups. History uses the backup manifest to list items. Comparisons can skip files with matching fingerprints. The service verifies each file when you open it. If an Azure file fails verification, you can still use the other items. A local backup that the encrypted store has flagged as damaged remains unavailable. An unfinished run can appear in history before it has any readable items. Ask the host administrator to check the original storage. The audit log reports unreadable files alongside the events it could read.
+
+You can cancel a scan and start another one. The desktop retries busy reads and restarts expired reads automatically.
+
 Shared retention applies to the service account. Cleanup waits if the desktop cannot verify the setting.
 
 The service shares the schedule, backup scope, retention, approved copy destination, service notifications, connection details, role assignments, activity and backup history. Each Windows profile keeps its own Microsoft sign-in, preferences, personal schedule, local backups and key, personal alerts, change watching and Local MCP setup. A settings export carries no assignments, channel secrets or recovery keys.

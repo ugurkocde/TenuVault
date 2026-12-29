@@ -235,7 +235,8 @@ export async function handleLocalBlobRequest(store: LocalBlobStore, request: Req
       if (method === "GET" || method === "HEAD") {
         // Container properties say how much of the backup folder could not be read, so a list of
         // backups can say that some may be missing from it.
-        const damage: InventoryDamage = [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container) ? await store.damage(account, container) : { files: [], unavailable: new Map(), unattributed: 0 }
+        const inspect = [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container) || container === "audit-logs" && store.reportsAuditGaps
+        const damage: InventoryDamage = inspect ? await store.damage(account, container) : { files: [], unavailable: new Map(), unattributed: 0 }
         return new Response(null, {
           status: 200,
           headers: {

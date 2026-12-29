@@ -1,6 +1,7 @@
 # Dot-sourced by managed-service-smoke.ps1 on a disposable Windows runner.
 function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
     $info = [Diagnostics.ProcessStartInfo]::new("$bin\TenuVault.Service.exe", "client $id")
+    if ($Request -is [array]) { $info.Arguments = "session $id" }
     if ($FileCheck) {
         $info.FileName = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
         $check = "try { [void][IO.Directory]::GetFiles('$data\Backups'); exit 1 } catch [UnauthorizedAccessException] { exit 0 } catch { exit 2 }"
@@ -22,8 +23,10 @@ function Start-ProfileClient($User, $Request, [switch]$FileCheck) {
     $output = $child.StandardOutput.ReadToEndAsync()
     [void]$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
     if (!$FileCheck) {
-        $bytes = [Text.Encoding]::UTF8.GetBytes((@{request=$Request} | ConvertTo-Json -Compress -Depth 20) + "`n")
-        $child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+        foreach ($frame in @($Request)) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject @{request=$frame} -Compress -Depth 20) + "`n")
+            $child.StandardInput.BaseStream.Write($bytes,0,$bytes.Length)
+        }
     }
     $child.StandardInput.Close()
     return @{Process=$child;Output=$output}
@@ -37,7 +40,9 @@ function Receive-ProfileClient($Child, [int]$Expected=0) {
     try {
         if (!$Child.Process.WaitForExit(30000)) { throw 'Profile client timed out' }
         if ($Child.Process.ExitCode -ne $Expected) { throw "Unexpected profile exit code $($Child.Process.ExitCode)" }
-        if ($Child.Output.Result) { $Child.Output.Result | ConvertFrom-Json }
+        foreach ($line in ($Child.Output.Result -split "`n")) {
+            if ($line.Trim()) { ConvertFrom-Json -InputObject $line }
+        }
     } finally { Stop-ProfileClient $Child.Process }
 }
 function Get-HelperMode {
@@ -46,9 +51,14 @@ function Get-HelperMode {
     return $mode
 }
 function Assert-Refused($User, $Request, $Code='denied') {
-    $reply = Receive-ProfileClient (Start-ProfileClient $User $Request)
-    if ($reply.code -ne $Code -or $reply.file -or $reply.page -or $reply.access -or $reply.activity) {
-        throw "Expected $Code for $($Request.action), got $($reply.code)"
+    $requests = @($Request)
+    $replies = @(Receive-ProfileClient (Start-ProfileClient $User $Request))
+    if ($replies.Count -ne $requests.Count) { throw 'Missing refusal response' }
+    for ($i=0; $i -lt $requests.Count; $i++) {
+        $reply = $replies[$i]
+        if ($reply.code -ne $Code -or $reply.file -or $reply.page -or $reply.access -or $reply.activity) {
+            throw "Expected $Code for $($requests[$i].action), got $($reply.code)"
+        }
     }
 }
 
@@ -93,7 +103,7 @@ function Test-SharedHistory {
     $item.query.name = "$folder/ConditionalAccessPolicies/other.json"
     foreach ($user in @($viewer,$raw,$restore)) { Assert-Refused $user $item }
     foreach ($user in @($viewer,$operator,$restore,$auditor,$raw)) {
-        foreach ($action in @('recovery','saved','access')) { Assert-Refused $user @{action=$action} }
+        Assert-Refused $user @(@{action='recovery'},@{action='saved'},@{action='access'})
     }
 }
 
@@ -119,16 +129,29 @@ function Test-SharedSettings {
     if ($stored.windowsSid -ne $viewer.Sid -or !$stored.desktopReceivedAt -or $stored.details.source -ne 'desktop') { throw 'Desktop submission lost its service stamp' }
     Assert-Refused $viewer @{action='activity'}
     $restricted = Receive-ProfileClient (Start-ProfileClient $viewer $read)
-    if ($restricted.status.channels) { throw 'Viewer could see service channels' }
+    if ($restricted.status.PSObject.Properties['channels']) { throw 'Viewer could see service channels' }
     $activity = Receive-ProfileClient (Start-ProfileClient $auditor @{action='activity'})
     if (!($activity.activity.entries | Where-Object { $_.action -eq 'notifications' -and $_.result -eq 'succeeded' -and $_.actor -eq $admin.Sid })) {
         throw 'Missing notification activity'
     }
     $markers = 'private-contoso-hook|contoso-private-header'
-    if ((@($saved,$restricted,$activity) | ConvertTo-Json -Compress -Depth 20) -match $markers -or
-        (Get-ChildItem "$data\Logs" -File -Recurse | Select-String -Pattern $markers -Quiet)) { throw 'Channel secret exposed' }
+    foreach ($source in @{status=$saved;restrictedStatus=$restricted;activity=$activity}.GetEnumerator()) {
+        if ((ConvertTo-Json -InputObject $source.Value -Compress -Depth 20) -match $markers) {
+            throw "Channel secret exposed in $($source.Key)"
+        }
+    }
+    function Count-ChannelMatches($Files) {
+        return @($Files | Select-String -Pattern $markers).Count
+    }
+    $probe = New-TemporaryFile
+    try {
+        [IO.File]::WriteAllText($probe.FullName, 'private-contoso-hook')
+        if ((Count-ChannelMatches $probe) -ne 1) { throw 'Log marker check failed' }
+    } finally { Remove-Item -LiteralPath $probe.FullName -Force }
+    $logs = @(Get-ChildItem "$data\Logs" -File -Recurse)
+    if ((Count-ChannelMatches $logs) -gt 0) { throw 'Channel secret exposed in logs' }
     $cleared = Receive-ProfileClient (Start-ProfileClient $admin @{action='notifications';channels=@()})
-    if (!$cleared.status -or $cleared.status.channels.Count) { throw 'Channel clear failed' }
+    if ($cleared.status.channels -isnot [array] -or $cleared.status.channels.Count -ne 0) { throw 'Channel clear failed' }
 
     foreach ($user in @($admin,$viewer,$restore,$auditor)) { Assert-Refused $user @{action='run'} }
     Write-Host 'Roles: Run and policy permissions'
@@ -160,7 +183,7 @@ function Test-ExpiredAccess {
     } finally { $reader.Dispose() }
     if (!$token) { throw 'Short license fixture missing' }
     $granted = Invoke-WorkerCheck (@{token=$token;request=$read} | ConvertTo-Json -Compress)
-    if (!$granted.status.expires -or [DateTimeOffset]::Parse($granted.status.expires) -gt [DateTimeOffset]::UtcNow.AddSeconds(12)) {
+    if (!$granted.status.expires -or [DateTimeOffset]$granted.status.expires -gt [DateTimeOffset]::UtcNow.AddSeconds(12)) {
         throw 'Short license fixture was not accepted'
     }
     for ($i=0; $i -lt 24; $i++) {
@@ -175,7 +198,7 @@ function Test-ExpiredAccess {
     Assert-Refused $viewer @{action='recovery'}
     Assert-Refused $admin @{action='recovery'} 'entitlement'
     $audit = Receive-ProfileClient (Start-ProfileClient $auditor @{action='activity'})
-    if (!$audit.activity.entries) { throw 'Expiry blocked activity' }
+    if (@($audit.activity.entries | Where-Object { $_ }).Count -eq 0) { throw 'Expiry blocked activity' }
     $snapshot = (Invoke-WorkerCheck '{"request":{"action":"access"}}').access
     $extra = @{sid=$viewer.Sid;role='auditor';workloads=@('intune')}
     Assert-Refused $admin @{action='saveAccess';expected=$snapshot.revision;assignments=@($snapshot.assignments)+@($extra)} 'entitlement'
@@ -246,7 +269,7 @@ function Test-RoleProfiles {
         Write-Host 'Roles: Enable roles and test session'
         & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm:$false
         if ((Get-HelperMode) -ne 'roles') { throw 'Missing roles registration' }
-        $session = @('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id
+        $session = @(@('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id)
         if ($LASTEXITCODE -or $session.Count -ne 2) { throw 'Session did not handle consecutive requests' }
         foreach ($reply in $session) {
             if (($reply | ConvertFrom-Json).status.mode -ne 'roles') { throw 'Session lost its access mode' }
@@ -301,7 +324,7 @@ function Test-RoleProfiles {
         Write-Host 'Roles: Reset access'
         & $installer -TenantId $id -ResetAccess -AdministratorGroup $outsideGroup.Name -Confirm:$false
         $reset = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
-        if ($reset.access.revision -ne 4 -or $reset.access.assignments.Count -ne ($entries.Count + 1)) { throw 'Reset removed assignments' }
+        if ($reset.access.revision -ne 4 -or @($reset.access.assignments).Count -ne ($entries.Count + 1)) { throw 'Reset removed assignments' }
         Write-Host 'Roles: Manual update'
         & $installer -TenantId $id -Update -Confirm:$false
         $updated = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
@@ -323,7 +346,7 @@ function Test-RoleProfiles {
         if ($automatic.status.serviceVersion -ne $version -or $automatic.status.mode -ne 'roles' -or
             $automatic.access.revision -ne 4) { throw 'Automatic update changed access' }
         Write-Host 'Roles: Packaged desktop'
-        & $FixtureRuntime (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\managed-service-desktop.mjs') "$install\TenuVault.exe" $id
+        & $FixtureRuntime --no-warnings (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts\managed-service-desktop.mjs') "$install\TenuVault.exe" $id
         if ($LASTEXITCODE) { throw 'Packaged desktop access check failed' }
         Write-Host 'Roles: Repair unreadable policy'
         # Only the disposable service database is modified. Repair through the public admin command.
@@ -352,7 +375,7 @@ db.close()
         & $installer -TenantId $id -Remove -Confirm:$false
         & $installer -TenantId $id -EnableRoles -AdministratorGroup $outsideGroup.Name -Confirm:$false
         $installed = Receive-ProfileClient (Start-ProfileClient $outside @{action='access'})
-        if ($installed.access.revision -ne ($before.revision + 1) -or $installed.access.assignments.Count -ne ($before.assignments.Count + 1)) {
+        if ($installed.access.revision -ne ($before.revision + 1) -or @($installed.access.assignments).Count -ne (@($before.assignments).Count + 1)) {
             throw 'Reinstallation did not preserve assignments and add the named administrator'
         }
         $activity = Receive-ProfileClient (Start-ProfileClient $outside @{action='activity'})

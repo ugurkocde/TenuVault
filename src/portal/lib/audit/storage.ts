@@ -1,3 +1,4 @@
+import { historyTransportFailed } from '../../../shared/managed-access'
 import { LOCAL_STORAGE_PREFIX } from '../../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { auditId, mcpExecutionContext, projectEntry, projectItem } from './projection'
@@ -67,6 +68,15 @@ interface AuditLogFile {
     entryCount: number
     compressed?: boolean
   }
+}
+
+function unreadableEvent(status: number) {
+  return new Error(`Audit history is unavailable: an event file could not be read (${status})`)
+}
+
+function sharedGaps(listing: string) {
+  return [...listing.matchAll(/<SharedUnreadable>(\d+)<\/SharedUnreadable>/g)]
+    .reduce((sum, match) => sum + Number(match[1]), 0)
 }
 
 export class AuditStorageService {
@@ -324,7 +334,8 @@ export class AuditStorageService {
           const page = await response.json()
           if (page.tenantId !== entry.user.tenantId || !Array.isArray(page.items) || page.items.length > DETAIL_PAGE_SIZE) return null
           return page.items.map(projectItem) as AuditJobItem[]
-        } catch {
+        } catch (error) {
+          if (historyTransportFailed(error)) throw error
           return null
         }
       }))
@@ -347,13 +358,13 @@ export class AuditStorageService {
       version: xml.match(/<Etag>([^<]+)<\/Etag>/i)?.[1] ?? '',
     })).filter(({ name }) => name.endsWith('.json') && !/^(job-details|producer-tests)\//.test(name))
     const rows = new Map<string, AuditLogEntry>()
-    let unreadable = 0
+    let unreadable = sharedGaps(listing)
     await mapLimit(blobs, AUDIT_READ_CONCURRENCY, async ({ name, version }) => {
       try {
         const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version })
         if (entries.some(item => !item?.id || !Number.isFinite(Date.parse(item.timestamp)) || !item.resource)) throw new Error()
         for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
-      } catch { unreadable++ }
+      } catch (error) { if (historyTransportFailed(error)) throw error; unreadable++ }
     })
     return { total: rows.size, unreadable, rows: [...rows.values()]
       .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || a.id.localeCompare(b.id))
@@ -390,11 +401,20 @@ export class AuditStorageService {
       throw new AuditRangeError(`Choose a valid audit date range of at most ${MAX_AUDIT_RANGE_DAYS} days. Export longer history in separate ranges.`)
     }
     const dates = this.getDateRange(startDate, endDate)
+    // A damaged encrypted header has no trustworthy date. Count it once per
+    // inventory, even though each daily listing reports the same gap.
+    let inventoryGaps = 0
     const listings = await mapLimit(dates, AUDIT_READ_CONCURRENCY, async (date): Promise<AuditBlob[]> => limitRead(this.credentials.storageAccountName, async () => {
       const dayPath = this.getLogFilePath(date)
       const listUrl = `${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list&include=metadata&prefix=${dayPath.replace('.json', '')}`
       try {
         const text = await listBlobPages(listUrl, this.credentials.accessToken, undefined, this.fetch)
+        const unreadable = sharedGaps(text)
+        inventoryGaps = Math.max(inventoryGaps, Number(/<SharedInventoryGaps>(\d+)</.exec(text)?.[1] ?? 0))
+        if (unreadable || inventoryGaps) {
+          if (!this.reportReadGaps || !unassigned) throw unreadableEvent(409)
+          this.auditRead.unreadable += unreadable
+        }
         return [...text.matchAll(/<Blob>[\s\S]*?<\/Blob>/g)].flatMap((match) => {
           const name = decodeXml(match[0].match(/<Name>([^<]+)<\/Name>/)?.[1] ?? '')
           if (!name) return []
@@ -409,6 +429,7 @@ export class AuditStorageService {
         throw error
       }
     }))
+    this.auditRead.unreadable += inventoryGaps
     const blobs = [...new Map(listings.flat().map((blob) => [blob.name, blob])).values()]
     const allEntries = new Map<string, AuditLogEntry>()
     const add = (blob: AuditBlob, entries: AuditLogEntry[]) => {
@@ -427,7 +448,7 @@ export class AuditStorageService {
     const read = async (blob: AuditBlob) => {
       try { add(blob, await this.readLogBlob(blob)) }
       catch (error) {
-        if (!unassigned || !this.reportReadGaps) throw error
+        if (historyTransportFailed(error) || !unassigned || !this.reportReadGaps) throw error
         this.auditRead.unreadable++
       }
     }
@@ -463,7 +484,7 @@ export class AuditStorageService {
     const key = JSON.stringify([this.credentials.storageAccountName.toLowerCase(), blob.name])
     const load = () => limitRead(this.credentials.storageAccountName, async () => {
       const response = await this.fetch(this.blobUrl(blob.name), { headers: this.getHeaders() })
-      if (!response.ok) throw new Error(`Audit history is unavailable: an event file could not be read (${response.status})`)
+      if (!response.ok) throw unreadableEvent(response.status)
       const file: AuditLogFile = await response.json()
       if (!Array.isArray(file.entries) || (blob.timestamp !== null && (file.entries.length !== 1 || Date.parse(file.entries[0]!.timestamp) !== blob.timestamp || file.entries[0]!.id !== this.eventId(blob)))) {
         throw new Error('Audit history is unavailable: an event file does not match its listing metadata')
@@ -695,6 +716,7 @@ export class AuditStorageService {
       if (error instanceof BlobListError && error.status === 404 && error.completedPages === 0) return { deleted: 0, kept: 0 }
       throw error
     }
+    if (sharedGaps(text) || text.includes("<SharedInventoryGaps>")) throw unreadableEvent(409)
     let deleted = 0
     let kept = 0
     for (const blobMatch of text.matchAll(/<Blob>[\s\S]*?<\/Blob>/g)) {

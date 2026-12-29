@@ -195,7 +195,8 @@ export function historySession(executable: string, tenant: string) {
       clean()
       child = undefined
       session.kill()
-      reject(serviceFailure(code))
+      if (code === 5) resolve({ retry: "busy" })
+      else reject(serviceFailure(code))
     }
     function receive(chunk: string) {
       bytes += chunk

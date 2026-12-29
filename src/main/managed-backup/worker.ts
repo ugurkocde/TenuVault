@@ -188,7 +188,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const task = audit.activity(event).finally(() => publishing.delete(task))
     publishing.add(task)
   }) : undefined
-  const broker = historyBroker(tenant, account, serviceFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
+  const auditReader = roles && account === local
+    ? LocalBlobStore.sharedAuditReader(join(root, "Backups"), keys.keyring()) : undefined
+  const brokerFetch: typeof fetch = (input, init) => auditReader && String(input).startsWith(`https://${local}.blob.core.windows.net/audit-logs`)
+    ? handleLocalBlobRequest(auditReader, new Request(input, init)) : serviceFetch(input, init)
+  const broker = historyBroker(tenant, account, brokerFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
     createHmac("sha256", master).update("history projection v1:" + tenant).digest(), shutdown.signal)
   const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
   let controller = new AbortController()

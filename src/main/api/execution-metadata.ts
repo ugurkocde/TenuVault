@@ -52,6 +52,12 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+/** The fetch bridge binds this credential only for a service-backed Azure read. */
+export function sharedAzureHistory(account: string) {
+  const context = executionMetadata.getStore()
+  return context?.sharedRead && context.storageCredential?.origin === "https://" + account + ".blob.core.windows.net"
+}
+
 /** Runs work that changes `tenantId` with the admin's sign-in, also where app sign-in is on. */
 export function asAdministrator<T>(tenantId: string, run: () => T): T {
   const parent = executionMetadata.getStore()

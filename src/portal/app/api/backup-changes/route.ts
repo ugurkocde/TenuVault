@@ -1,3 +1,4 @@
+import { ACCESS_ERRORS, historyVerificationFailed } from "../../../../shared/managed-access"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
@@ -95,10 +96,19 @@ export async function POST(request: NextRequest) {
         const hidden = redacted.has(change.folder)
         if (hidden && !warnings.includes("Redacted values were not compared.")) warnings.push("Redacted values were not compared.")
         if (detailed++ >= MAX_DETAILED) return hidden ? null : base
+        const checked = async (path: string) => {
+          try { return await read(path) }
+          catch (error) {
+            if (!historyVerificationFailed(error)) throw error
+            warnings.push(path + ": " + ACCESS_ERRORS.unverified)
+            return undefined
+          }
+        }
         const [before, after] = await Promise.all([
-          read(`${baselineByFolder[change.folder]}/${change.folder}/${change.previousFile}`),
-          read(`${backupId}/${change.folder}/${change.file}`),
+          checked(`${baselineByFolder[change.folder]}/${change.folder}/${change.previousFile}`),
+          checked(`${backupId}/${change.folder}/${change.file}`),
         ])
+        if (before === undefined || after === undefined) return null
         if (!before || !after) return hidden ? null : base
         // Field level changes, capped so one large policy does not flood the response.
         const fields = compareObjects(...serviceComparison(hidden, ...withoutUnreadAssignments(type, before, after))).slice(0, 50)

@@ -1,3 +1,4 @@
+import { ACCESS_ERRORS, historyTransportFailed, historyVerificationFailed } from "../../../../shared/managed-access"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { recoveryReadiness, type RecoveryReadiness } from "../../../../shared/intune/recovery"
 import { type NextRequest, NextResponse } from "next/server"
@@ -106,7 +107,10 @@ async function readItems(request: NextRequest, history: boolean) {
         try {
           const response = await readBlob(path)
           if (response.ok) return { folder, snapshot: await response.json() }
-        } catch { /* Mark the folder incomplete rather than inferring a deletion. */ }
+        } catch (error) {
+          if (historyTransportFailed(error)) throw error
+          if (historyVerificationFailed(error)) return { folder, error: ACCESS_ERRORS.unverified }
+        }
         return { folder, error: "The backup file could not be read." }
       })
       return NextResponse.json({ backupId, items })
@@ -165,6 +169,9 @@ async function readItems(request: NextRequest, history: boolean) {
     const items = await mapLimit(paths as string[], CONCURRENCY, async (path): Promise<PreviewItem> => {
       try { return withPermission(await preview(path), granted, client) }
       catch (error) {
+        if (historyTransportFailed(error)) throw error
+        if (historyVerificationFailed(error)) return { path, folder: path.split("/")[1] ?? "", live: "error",
+          error: ACCESS_ERRORS.unverified, blocker: ACCESS_ERRORS.unverified, replaceBlocker: ACCESS_ERRORS.unverified }
         // A backup sealed by an earlier version says which key it needs.
         const sealed = isLegacySealedError(error) ? (error as Error).message : null
         return { path, folder: path.split("/")[1] ?? "", name: path.split("/").pop() ?? path, live: "error", error: sealed ?? "This snapshot could not be read or assessed.", blocker: sealed ?? "This snapshot could not be assessed.", replaceBlocker: sealed ?? "This snapshot could not be assessed." }

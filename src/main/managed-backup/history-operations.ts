@@ -3,6 +3,7 @@ import type { HistoryPage, HistoryRequest, Rights } from "../../shared/managed-a
 import { ServiceError } from "./access"
 
 type Operation = {
+  lastPoll: number
   actor: string
   key: string
   controller: AbortController
@@ -10,6 +11,10 @@ type Operation = {
   limit: NodeJS.Timeout
   result: Promise<HistoryPage | Error>
   partial?: HistoryPage
+}
+
+export function rightsKey(rights: Rights) {
+  return Object.keys(rights).sort().map(key => [key, [...rights[key as keyof Rights] ?? []].sort()])
 }
 
 // The host serializes frames. Only wait briefly for I/O, then release the pipe.
@@ -29,23 +34,38 @@ export function historyOperations(run: (query: HistoryRequest, rights: Rights, a
   return async (request: HistoryRequest, rights: Rights, actor: string): Promise<HistoryPage> => {
     if (shutdown?.aborted) throw new ServiceError("unavailable")
     if (!request || typeof request !== "object") throw new ServiceError("denied")
-    const { continuation, ...query } = request
-    const key = JSON.stringify([query, rights])
+    const { continuation, cancel, restoreOnly, ...query } = request
+    if (restoreOnly !== undefined) {
+      if (restoreOnly !== true) throw new ServiceError("denied")
+      const allowed = rights.restore ?? []
+      rights = { ...rights, "history.read": rights["history.read"]?.filter(id => allowed.includes(id)) }
+    }
+    if (cancel !== undefined) {
+      if (cancel !== true || !continuation) throw new ServiceError("denied")
+      if (operations.get(continuation)?.actor === actor) remove(continuation)
+      return { cancelled: true }
+    }
+    const key = JSON.stringify([query, rightsKey(rights)])
     const id = continuation ?? randomUUID()
     let op = operations.get(id)
     if (continuation !== undefined) {
-      if (!op || op.actor !== actor) throw new ServiceError("denied")
+      if (!op || op.actor !== actor) return { retry: "expired" }
       if (op.key !== key) {
         remove(id)
         throw new ServiceError("denied")
       }
+      op.lastPoll = Date.now()
       op.expiry.refresh()
     } else {
-      if (operations.size >= 12 || [...operations.values()].filter(item => item.actor === actor).length >= 3)
-        throw new ServiceError("unavailable")
+      const own = [...operations].filter(([, item]) => item.actor === actor)
+      if (operations.size >= 12 || own.length >= 3) {
+        const oldest = own.sort((a, b) => a[1].lastPoll - b[1].lastPoll)[0]
+        if (!oldest || Date.now() - oldest[1].lastPoll < 5000) return { retry: "busy" }
+        remove(oldest[0])
+      }
       const controller = new AbortController()
       op = {
-        actor, key, controller,
+        actor, key, controller, lastPoll: Date.now(),
         expiry: setTimeout(() => remove(id), 30_000).unref(),
         limit: setTimeout(() => remove(id), 600_000).unref(),
         result: run(query, rights, actor, controller.signal, page => { op!.partial = page })
@@ -56,7 +76,7 @@ export function historyOperations(run: (query: HistoryRequest, rights: Rights, a
     let timer: NodeJS.Timeout | undefined
     try {
       const result = await Promise.race([op.result, new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), 450) })])
-      if (op.controller.signal.aborted) throw new ServiceError("unavailable")
+      if (op.controller.signal.aborted) return { retry: "expired" }
       if (!result && !op.partial) return { continuation: id }
       remove(id)
       if (result instanceof Error) throw result

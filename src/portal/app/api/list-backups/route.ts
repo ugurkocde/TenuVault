@@ -1,5 +1,6 @@
 import { AUDIT_ARCHIVE_FILE, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
-import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { historyTransportFailed } from "../../../../shared/managed-access"
+import { executionMetadata, sharedAzureHistory } from "../../../../main/api/execution-metadata"
 import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
@@ -68,6 +69,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const legacy = parsed.precision === "day"
   const date = parsed.timestamp.slice(0, 10)
   const local = storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+  const sharedFolder = !inventory && sharedAzureHistory(storageAccountName)
   const readMetadata = async (): Promise<MetadataRead> => {
     try {
       const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(`${name}/metadata.json`)}`, { headers: storageHeaders(accessToken) })
@@ -97,12 +99,12 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   // On this device a backup can become unavailable while its metadata.json stays unchanged (another
   // of its files is damaged), so its metadata is read each time: the store checks it then.
   const metadataRead: Promise<MetadataRead> = inventory?.version
-    ? (local || executionMetadata.getStore()?.sharedRead && accessToken === "tenuvault-local-storage" ? readMetadata() : metadataCache.read(inventory.cacheKey, inventory.version, readMetadata))
+    ? (local || sharedAzureHistory(storageAccountName) ? readMetadata() : metadataCache.read(inventory.cacheKey, inventory.version, readMetadata))
     // On this device a listing leaves out a metadata.json it cannot read, so a folder listed without
     // one is asked for it: the store answers 409 when damaged files made the backup unavailable.
     : inventory ? (local ? readMetadata().then((read) => read.unavailable || (isLargeBackup(name) && read.retryable) ? read : { metadata: null }) : Promise.resolve({ metadata: null })) : readMetadata()
   // A backup made unavailable by damaged files is still listed, with the reason, so the others stay usable.
-  const filesRead: Promise<string | { unavailable: string }> = inventory ? Promise.resolve(inventory.text) : listBlobPages(`https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${encodeURIComponent(`${name}/`)}`, accessToken).catch((error) => {
+  const filesRead: Promise<string | { unavailable: string }> = sharedFolder ? Promise.resolve("") : inventory ? Promise.resolve(inventory.text) : listBlobPages(`https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${encodeURIComponent(`${name}/`)}`, accessToken).catch((error) => {
     const unavailable = error instanceof BlobListError ? unavailableReason(error.status, error.body, local) : null
     if (unavailable) return { unavailable }
     throw new Error(`Backup ${name} inventory is unavailable. Check storage access and retry.`)
@@ -125,19 +127,19 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
       if (body.kind === 'invalid') return { kind: 'unreadable', error: new Error('The ownership record is not valid JSON.') }
       return { kind: 'found', value: body.value }
     } catch (error) {
+      if (historyTransportFailed(error)) throw error
       return { kind: 'unreadable', error }
     }
   }
   let claim: Record<string, any> | null = null
   const loadClaim = async (): Promise<OwnershipFile> => {
-    if (!filesText.includes(`<Name>${name}/${BACKUP_OWNER_FILE}</Name>`)) return { kind: 'missing' }
-    const marker = await (inventory?.owner ? ownerCache.read(inventory.cacheKey, inventory.owner, readMarker) : readMarker())
+    if (!sharedFolder && !filesText.includes(`<Name>${name}/${BACKUP_OWNER_FILE}</Name>`)) return { kind: 'missing' }
+    const marker = await (inventory?.owner && !executionMetadata.getStore()?.sharedRead ? ownerCache.read(inventory.cacheKey, inventory.owner, readMarker) : readMarker())
     if (marker.kind === 'found' && marker.value && typeof marker.value === 'object' && !Array.isArray(marker.value)) claim = { ...marker.value, BackupFolder: (marker.value as Record<string, unknown>).BackupFolder ?? name }
     return marker
   }
   const { manifest, owner } = await resolveBackupOwnership(async (file) => {
     if (file === 'metadata.json') return listedMetadata ? { kind: 'found', value: listedMetadata } : readError ? { kind: 'unreadable', error: new Error(readError) } : { kind: 'missing' }
-    if (!filesText.includes(`<Name>${name}/${BACKUP_OWNER_FILE}</Name>`)) return { kind: 'missing' }
     return loadClaim()
   }, tenantId)
   // A marker sealed by an earlier version that cannot be opened for this tenant is foreign (another
@@ -175,6 +177,16 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
       sizes[folder] = (sizes[folder] ?? 0) + bytes
     }
   }
+  // Shared Azure discovery lists folders. Count the caller's projected manifest
+  // entries without walking every blob in every historical backup.
+  if (sharedFolder && metadata?.Items) {
+    for (const id of Object.keys(metadata.Items)) {
+      const name = id.split("/")[0]!
+      const folder = name === "DeviceCompliancePolicies" ? "CompliancePolicies" : name
+      counts[folder] = (counts[folder] ?? 0) + 1
+      files++
+    }
+  }
   if (metadata?.LargeItems) {
     for (const [folder, value] of Object.entries(metadata.ItemCounts ?? {})) if (folder !== "TotalPolicies" && typeof value === "number") counts[folder] = value
     for (const [folder, value] of Object.entries(metadata.LargeSizes ?? {})) if (typeof value === "number") { sizes[folder] = value; size += value }
@@ -186,7 +198,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const excluded: string[] = Array.isArray(metadata?.Scope?.Excluded) ? metadata.Scope.Excluded : []
   const included = recordedBackupTypes(metadata)
   const auditWindow = auditArchiveWindow(metadata?.AuditArchive)
-  const hasAuditFile = filesText.includes(`<Name>${name}/${AUDIT_ARCHIVE_FILE}</Name>`)
+  const hasAuditFile = sharedFolder ? !!metadata?.AuditArchive : filesText.includes(`<Name>${name}/${AUDIT_ARCHIVE_FILE}</Name>`)
 
   const maskedItems = maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems)
   return {
@@ -318,7 +330,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // This avoids needing account-level permissions
 
     // List blobs in the intune-backups container
-    const summary = body.summary === true
+    const summary = body.summary === true && !sharedAzureHistory(storageAccountName)
     const blobsUrl = `https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${summary ? "" : "&delimiter=/"}`
 
     let blobsText: string
@@ -397,7 +409,8 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     const backupFolders = summary ? [...inventories.keys()] : [...new Set([...backupFoldersIn(blobsText).map((folder) => folder.name), ...inventories.keys()])]
     // Backups on this device: the store says how many files in the folder could not be read, so
     // the list can say that some backups may be missing from it or unavailable.
-    let damagedFiles = 0
+    let damagedFiles = local ? [...(blobsText + largeText).matchAll(/<SharedUnreadable>(\d+)<\/SharedUnreadable>/g)]
+      .reduce((sum, match) => sum + Number(match[1]), 0) : 0
     let damageCheckIncomplete = false
     let damagedFileNames: string[] = []
     // Why they cannot be used, by kind, so the list can say what to do about them.
@@ -405,7 +418,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     if (local) {
       const containers = ['intune-backups', LARGE_BACKUP_CONTAINER]
       const kinds: DamagedFileKinds[] = []
-      let knownKinds = true
+      let knownKinds = damagedFiles === 0
       for (const container of containers) {
         const properties = await fetch(`https://${storageAccountName}.blob.core.windows.net/${container}?restype=container`, { headers: storageHeaders(accessToken) }).catch(() => null)
         // A missing optional container is normal. A failed properties read cannot prove zero damage.

@@ -1,4 +1,5 @@
-import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { stoppedEarly } from "../../../../shared/intune/backup-status"
+import { executionMetadata, sharedAzureHistory } from "../../../../main/api/execution-metadata"
 import { McpBackupReader } from "../../../../main/mcp/backup-reader"
 import { McpRequestError } from "../../../../main/mcp/route-adapter"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
@@ -119,30 +120,35 @@ export async function POST(request: NextRequest) {
 
     if (isLargeBackup(backupId)) return NextResponse.json({ error: "This large backup has no readable inventory yet" }, { status: 409 })
 
-    // List all files in the backup folder
-    const listUrl = `https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${encodeURIComponent(`${backupId}/`)}`
-
-    const xmlText = await listBlobPages(listUrl, accessToken)
-
     const groups = new Map<string, BackupGroup>()
     const blobPattern = /<Blob>[\s\S]*?<Name>(.*?)<\/Name>[\s\S]*?<Content-Length>(\d+)<\/Content-Length>[\s\S]*?<\/Blob>/g
-    for (const match of xmlText.matchAll(blobPattern)) {
-      const blobName = decodeXml(match[1] ?? "")
+    const add = (blobName: string, size: number) => {
       const [, folder = "", fileName = ""] = blobName.split("/")
       // Backups from older app versions stored compliance policies under this name.
       const type = typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
-      if (!type || !fileName.endsWith(".json") || blobName.split("/").length !== 3) continue
+      if (!type || !fileName.endsWith(".json") || blobName.split("/").length !== 3) return
       const group = groups.get(type.folder) ?? { folder: type.folder, label: type.label, area: type.area, ...(type.restore === "metadata" ? { limitation: type.limitation } : restoreCapability(type) === "none" ? { limitation: writeBlocker(type, "create") } : {}), policies: [] }
-      group.policies.push({ name: fileName, path: blobName, size: parseInt(match[2]!), type: type.folder, displayName: fileName.replace(/\.json$/, "") })
+      group.policies.push({ name: fileName, path: blobName, size, type: type.folder, displayName: fileName.replace(/\.json$/, "") })
       groups.set(type.folder, group)
     }
 
-    // The backup's metadata, refused when the backup belongs to another tenant.
-    const owned = await readOwnedBackup((name) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
-      headers: { 'x-ms-version': '2021-12-02', 'Authorization': `Bearer ${accessToken}` },
-    }), backupId, tenantId)
-    if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
-    const metadata = owned.metadata ?? undefined
+    let metadata = owner.metadata ?? undefined
+    if (sharedAzureHistory(storageAccountName)) {
+      // The service already scoped and validated the manifest. Preview checks
+      // each selected payload, including files missing from storage.
+      if (!stoppedEarly(metadata?.Status) && !["running", "incomplete"].includes(String(metadata?.Status).toLowerCase())) {
+        for (const [id, item] of Object.entries<{ file: string }>(metadata?.Items ?? {})) {
+          add(backupId + "/" + id.split("/")[0] + "/" + item.file, 0)
+        }
+      }
+    } else {
+      const listUrl = `https://${storageAccountName}.blob.core.windows.net/intune-backups?restype=container&comp=list&prefix=${encodeURIComponent(`${backupId}/`)}`
+      const xmlText = await listBlobPages(listUrl, accessToken)
+      for (const match of xmlText.matchAll(blobPattern)) add(decodeXml(match[1] ?? ""), parseInt(match[2]!))
+      const owned = await readOwnedBackup(readBackupBlob, backupId, tenantId)
+      if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
+      metadata = owned.metadata ?? undefined
+    }
 
     const ordered = INTUNE_TYPES.map((type) => groups.get(type.folder)).filter((group): group is BackupGroup => !!group)
     for (const group of ordered) group.policies.sort((a, b) => (a.displayName || "").localeCompare(b.displayName || ""))

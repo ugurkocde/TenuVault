@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, randomUUID, randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { lstat } from "node:fs/promises"
-import { mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
-import { afterEach, expect, expectTypeOf, it, vi } from "vitest"
+import { readdirSync, truncateSync, mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
+import { afterEach, onTestFinished, expect, expectTypeOf, it, vi } from "vitest"
 import { AccessGate, serviceMode, apiRule, requestWorkloads } from "../src/main/managed-backup/gate"
 import { rules } from "../src/main/managed-backup/rules"
 import { historyBroker } from "../src/main/managed-backup/broker"
@@ -11,7 +11,8 @@ import { HistoryReader, sharedHistory } from "../src/main/managed-backup/history
 import { ApiHost } from "../src/main/api/host"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { executionMetadata } from "../src/main/api/execution-metadata"
-import { withRouteTenant } from "../src/main/storage/blob-emulator"
+import { LocalBlobStore } from "../src/main/storage/local-blob-store"
+import { handleLocalBlobRequest, withRouteTenant } from "../src/main/storage/blob-emulator"
 import { effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
 import { visibleCopyStatus } from "../src/main/managed-backup/desktop"
 import type { CopyAction, ManagedAction, ManagedStatus } from "../src/shared/managed-backup"
@@ -187,7 +188,11 @@ function historyFixture() {
       const rows = [...files.keys()].filter(name => name.startsWith(prefix)).map(name => url.searchParams.get("delimiter") ?
         "<BlobPrefix><Name>" + name.split("/")[0] + "/</Name></BlobPrefix>" :
         "<Blob><Name>" + name + "</Name><Properties><Content-Length>100</Content-Length></Properties></Blob>")
-      return new Response("<EnumerationResults><Blobs>" + [...new Set(rows)].join("") + "</Blobs></EnumerationResults>")
+      const unique = [...new Set(rows)]
+      const start = Number(url.searchParams.get("marker"))
+      const end = start + Number(url.searchParams.get("maxresults") ?? unique.length)
+      return new Response("<EnumerationResults><Blobs>" + unique.slice(start, end).join("") +
+        "</Blobs><NextMarker>" + (end < unique.length ? end : "") + "</NextMarker></EnumerationResults>")
     }
     const value = files.get(parts.join("/"))
     return value ? new Response(value) : new Response(null, { status: 404 })
@@ -207,7 +212,7 @@ it("coalesces reads, isolates missing and invalid files, rechecks manifests and 
   await expect(reader.read(BACKUP_CONTAINER, path, true)).rejects.toThrow()
   files.delete(path)
   expect(await send({ operation: "batch", container: BACKUP_CONTAINER, names: [path, path + "x"] }))
-    .toMatchObject({ files: [{ missing: true }, { unverified: true }] })
+    .toMatchObject({ files: [{ unverified: true }, { unverified: true }] })
   files.set(folder + "/metadata.json", JSON.stringify({ TenantId: target, BackupFolder: folder }))
   expect((await reader.read(BACKUP_CONTAINER, folder + "/metadata.json", false)).status).toBe(404)
   expect(compareObjects(...serviceComparison(true, { password: REDACTED }, { password: "value" }))).toEqual([])
@@ -490,4 +495,156 @@ it("records a refusal when a stored restore scope cannot be resolved", async () 
   const response = await gate.guard(request("restore-safety", { action: "reconcile", tenantId: tenant }))
   expect(response?.status).toBe(403)
   expect(audit).toHaveBeenCalledExactlyOnceWith(tenant, "restore", WORKLOADS, true)
+})
+
+const roles = ["restoreOperator", "viewer", "auditor"] as const
+it.each(roles.flatMap(role => [false, true].map(local => ({ role, local }))))(
+  "isolates damaged history across routes for $role (encrypted local store: $local)", async ({ role, local }) => {
+    const fixture = historyFixture()
+    const { files } = fixture
+    const destination = local ? localStorageAccountName(tenant) : account
+    const { gate, options } = setup(role, ["intune"])
+    options.read.mockResolvedValue({ ...status(role, ["intune"]), account: destination })
+    const broken = "backup-2026-04-04-010100", wrongDigest = "backup-2026-04-04-010059"
+    const foreign = "backup-2026-04-04-010058"
+    const original = JSON.parse(files.get(previous + "/metadata.json")!)
+    files.set(broken + "/metadata.json", "{")
+    files.set(broken + "/" + other + "/private.json", "{}")
+    files.set(wrongDigest + "/metadata.json", JSON.stringify({ ...original, BackupFolder: wrongDigest }))
+    files.set(wrongDigest + "/" + type + "/one.json", "{}")
+    files.set(foreign + "/metadata.json", JSON.stringify({ ...original, TenantId: target, BackupFolder: foreign }))
+    files.set(foreign + "/" + type + "/one.json", files.get(path)!)
+    let broker = fixture.broker
+    if (local) {
+      const root = mkdtempSync(join(tmpdir(), "shared-routes-"))
+      onTestFinished(() => rmSync(root, { force: true, recursive: true }))
+      const store = new LocalBlobStore(root, [randomBytes(32)])
+      await store.createContainer(destination, BACKUP_CONTAINER)
+      const directory = join(root, destination, BACKUP_CONTAINER)
+      const damaged = []
+      for (const [name, content] of files) {
+        const before = readdirSync(directory)
+        const text = name === broken + "/metadata.json" ? JSON.stringify({ ...original, BackupFolder: broken }) : content
+        await store.put(destination, BACKUP_CONTAINER, name, Buffer.from(text), "application/json")
+        if (name === broken + "/metadata.json" || name === wrongDigest + "/" + type + "/one.json") {
+          damaged.push(readdirSync(directory).find(file => !before.includes(file) && file.endsWith(".tvb"))!)
+        }
+      }
+      for (const file of damaged) truncateSync(join(directory, file), 3)
+      broker = historyBroker(tenant, destination, async (input, init) => handleLocalBlobRequest(store, new Request(input, init)), async () => "")
+    }
+    const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
+    const host = new ApiHost({ routes: {
+      "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
+      "/api/backup-changes": changes, "/api/detect-drifts": await import("../src/portal/app/api/detect-drifts/route"),
+      "/api/restore-preview": preview, "/api/restore-backup": await import("../src/portal/app/api/restore-backup/route"),
+    }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
+      meta.sharedRead = true
+      meta.requiresOriginal = req.url.includes("restore")
+    } })
+    const writes: string[] = []
+    const bridge = createBridgedFetch({ history, handleLocalBlob: local ? async () => new Response(null, { status: 404 }) : undefined, dispatch: req => host.dispatch(req),
+      getDelegatedToken: async () => ({ accessToken: "fixture", expiresOn: null }),
+      fetch: async (input, init) => {
+        const req = new Request(input, init)
+        if (req.method === "POST") writes.push(await req.text())
+        return Response.json({ id: randomUUID(), value: [] })
+      } })
+    vi.stubGlobal("fetch", bridge)
+    const post = (route: string, extra: object = {}) => bridge(request(route, { tenantId: tenant, storageAccountName: destination,
+      appId: tenant, clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", backupId: folder, ...extra }))
+    const listed = await (await post("list-backups", { summary: true })).json()
+    if (local) expect(listed.damagedFiles, JSON.stringify(listed)).toBe(2)
+    expect(JSON.stringify(listed)).not.toContain("private.json")
+    expect(JSON.stringify(listed)).not.toContain(foreign)
+    expect(listed.backups).toContainEqual(expect.objectContaining({ id: broken, status: "unavailable" }))
+    if (role !== "auditor") {
+      if (local) expect(listed.backups).toContainEqual(expect.objectContaining({ id: wrongDigest, status: "unavailable" }))
+      const diff = await (await post("backup-changes")).json()
+      expect(diff.comparedWith).toBe(local ? previous : wrongDigest)
+      if (!local) {
+        expect(diff.changes).toEqual([])
+        expect(JSON.stringify(diff.warnings)).toContain("could not verify")
+      }
+      const drift = await (await post("detect-drifts")).json()
+      expect(JSON.stringify(drift.baseline), JSON.stringify(drift)).toContain(local ? previous : wrongDigest)
+      if (!local) {
+        expect(drift.drifts).toEqual([])
+        expect(JSON.stringify(drift)).toContain("could not verify")
+      }
+      expect(drift.drifts.every((row: { changeType: string }) => row.changeType !== "deleted")).toBe(true)
+      expect((await post("list-backup-contents")).ok).toBe(true)
+    } else {
+      for (const route of ["backup-changes", "detect-drifts", "list-backup-contents"]) expect((await post(route)).status).toBe(403)
+    }
+    for (const backupId of [broken, wrongDigest]) {
+      const badPath = backupId + "/" + type + "/one.json"
+      const itemOnly = !local && backupId === wrongDigest
+      expect((await post("list-backup-contents", { backupId })).ok).toBe(itemOnly && role !== "auditor")
+      const result = await post("restore-preview", { backupId, paths: [badPath] })
+      if (itemOnly && role === "restoreOperator") expect((await result.json()).items[0].blocker).toContain("could not verify")
+      else expect(result.ok).toBe(false)
+      const restore = await post("restore-backup", { backupId, restoreType: "selective", selectedPolicies: [{ path: badPath }] })
+      expect((await restore.json()).success).not.toBe(true)
+    }
+    expect(writes).toEqual([])
+  })
+
+it("lists 100 shared Azure backups, opens 1,000 items and compares only changed payloads", async () => {
+  const { files, storage, broker } = historyFixture()
+  const { gate } = setup("restoreOperator", ["intune"])
+  const base = JSON.parse(files.get(previous + "/metadata.json")!)
+  const current = JSON.parse(files.get(folder + "/metadata.json")!)
+  const sibling = type + "/sibling.json"
+  const snapshot = JSON.stringify({ id: "sibling", displayName: "Healthy" })
+  const sha256 = createHash("sha256").update(snapshot).digest("hex")
+  for (const metadata of [base, current]) {
+    for (let i = 1; i < 1000; i++) {
+      const id = i === 1 ? "sibling" : String(i)
+      metadata.Items[type + "/" + id] = { file: id + ".json", hash: "a".repeat(22), sha256 }
+    }
+    files.set(metadata.BackupFolder + "/metadata.json", JSON.stringify(metadata))
+    files.set(metadata.BackupFolder + "/" + sibling, snapshot)
+  }
+  for (let i = 0; i < 98; i++) {
+    const id = "backup-2026-01-01-" + new Date(i * 1000).toISOString().slice(11, 19).replaceAll(":", "")
+    files.set(id + "/metadata.json", JSON.stringify({ ...base, BackupFolder: id }))
+  }
+  const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
+  const host = new ApiHost({ routes: {
+    "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
+    "/api/backup-changes": changes, "/api/restore-preview": preview,
+  }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
+    meta.sharedRead = true
+    meta.requiresOriginal = req.url.includes("restore")
+  } })
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req),
+    fetch: async () => { throw new Error("No direct access") }, getDelegatedToken: async () => ({ accessToken: "fixture", expiresOn: null }) })
+  vi.stubGlobal("fetch", bridge)
+  const post = async (route: string, extra: object = {}) => {
+    const result = await bridge(request(route, { tenantId: tenant, storageAccountName: account, appId: tenant,
+      clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", backupId: folder, ...extra }))
+    expect(result.status).toBe(200)
+    return result.json()
+  }
+  const payloads = () => storage.mock.calls.map(([url]) => new URL(String(url)).pathname).filter(name => name.includes("/" + type + "/"))
+  const summary = await post("list-backups", { summary: true })
+  expect(summary.backups).toHaveLength(100)
+  expect(summary.backups[0].totalPolicies).toBe(1000)
+  expect(payloads()).toEqual([])
+  expect(storage).toHaveBeenCalledTimes(205)
+  storage.mockClear()
+  expect((await post("list-backup-contents")).totalPolicies).toBe(1000)
+  expect(storage).toHaveBeenCalledTimes(1)
+  expect(payloads()).toEqual([])
+  storage.mockClear()
+  expect((await post("backup-changes")).changes).toHaveLength(1)
+  expect(payloads().sort()).toEqual([previous, folder].map(id => "/" + BACKUP_CONTAINER + "/" + id + "/" + type + "/one.json"))
+  for (const bad of ["{}", undefined]) {
+    if (bad) files.set(path, bad)
+    else files.delete(path)
+    const result = await post("restore-preview", { paths: [path, folder + "/" + sibling] })
+    expect(result.items[0].blocker).toContain("could not verify")
+    expect(result.items[1].snapshot.id).toBe("sibling")
+  }
 })

@@ -113,12 +113,23 @@ export interface ManagedChannel {
   signRequests?: boolean
 }
 export interface ChannelStatus { kind: ManagedChannel["kind"]; host: string; hasSecret: boolean; signed: boolean }
-export type HistoryRequest = { container: string; continuation?: string } & (
+// The desktop fetch bridge preserves the original error as its cause.
+export class HistoryVerificationError extends Error {}
+export function historyVerificationFailed(error: unknown) {
+  return error instanceof HistoryVerificationError || error instanceof Error && error.cause instanceof HistoryVerificationError
+}
+
+export class HistoryTransportError extends Error {}
+export function historyTransportFailed(error: unknown) {
+  return error instanceof HistoryTransportError || error instanceof Error && error.cause instanceof HistoryTransportError
+}
+
+export type HistoryRequest = { container: string; continuation?: string; cancel?: true; restoreOnly?: true } & (
   { operation: "list"; prefix?: string; marker?: string; delimiter?: "/" } |
   { operation: "batch"; names: string[] } |
   { operation: "get"; name: string; offset?: number; digest?: string })
-export type HistoryFile = { data: string; digest: string; redacted: boolean; next?: number; size: number } | { missing: true }
-export type HistoryPage = { continuation: string } | { files: (HistoryFile | { unverified: true })[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string } |
+export type HistoryFile = { unverified: true } | { data: string; digest: string; redacted: boolean; next?: number; size: number } | { missing: true }
+export type HistoryPage = { retry: "expired" | "busy" } | { cancelled: true } | { continuation: string } | { files: HistoryFile[] } | { entries: { name: string; prefix: boolean; size?: number; modified?: string }[]; marker?: string; unreadable?: number; inventoryGaps?: number } |
   HistoryFile
 export interface DesktopEvent {
   action: "restore" | "revert" | "backup" | "export" | "compare" | "report" | "settings"

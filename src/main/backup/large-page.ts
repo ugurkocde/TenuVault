@@ -1,3 +1,4 @@
+import { serviceComparison } from "../../shared/redaction"
 import { sameSnapshot } from "../../shared/intune/compare"
 import { redactMcpPayload } from "../mcp/redactor"
 import { indexPath, LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard, type LargeEntry } from "../../shared/large-backup"
@@ -86,7 +87,8 @@ export async function compareLargePage(folder: string, before: Record<string, an
       if (left.hash === right.hash) unchanged++
       else if (!projected) changed(right, "modified")
       else {
-        const [a, b] = await Promise.all([readBefore(folder + "/" + left.file), readAfter(folder + "/" + right.file)])
+        const snapshots = await Promise.all([readBefore(folder + "/" + left.file), readAfter(folder + "/" + right.file)])
+        const [a, b] = serviceComparison(true, ...snapshots)
         if (sameSnapshot(redactMcpPayload(a) as Json, redactMcpPayload(b) as Json)) skipped++
         else changed(right, "modified")
       }

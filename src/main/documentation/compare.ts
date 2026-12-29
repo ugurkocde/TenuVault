@@ -1,7 +1,10 @@
 import { DocumentationError } from "./errors"
 import type { DocumentItem, DocumentSection, TenantDocument } from "../../shared/documentation"
 
+import { SERVICE_REDACTED } from "../../shared/redaction"
 import { REDACTED } from "./credential-filter"
+
+const hidden = (value: string) => value === REDACTED || value.includes(SERVICE_REDACTED)
 
 export function documentPartial(document: TenantDocument): boolean {
   return !!document.warnings.length || document.sections.some(section => section.status !== "complete" || section.warnings.length > 0)
@@ -37,6 +40,7 @@ function values(item: DocumentItem) {
 }
 
 function assignmentDelta(before: DocumentItem, after: DocumentItem) {
+  if ([before, after].some(item => item.assignments.some(value => value.includes(SERVICE_REDACTED)) || item.assignmentKeys?.some(value => value.includes(SERVICE_REDACTED)))) return []
   const targets = new Map<string, { count: number; display: string }>()
   function count(item: DocumentItem, direction: number) {
     item.assignments.forEach((display, index) => {
@@ -107,7 +111,7 @@ function compareSettings(before: SettingNode[], after: SettingNode[], fields: Do
     return false
   })
   function difference(a?: SettingNode, b?: SettingNode) {
-    if (a?.value === REDACTED || b?.value === REDACTED) return
+    if (a && hidden(a.value) || b && hidden(b.value)) return
     if (a?.value !== b?.value) {
       fields.push({ label: "Setting · " + (a ?? b)!.label + " · Before", value: a?.value ?? "Not present" })
       fields.push({ label: "Setting · " + (b ?? a)!.label + " · After", value: b?.value ?? "Not present" })
@@ -152,7 +156,7 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
     const a = old.get(key), b = current.get(key)
     // Missing, null, blank and [] are equivalent for optional inventory properties.
     // Keep the captured representation when the other side has a real value.
-    if (a?.display.includes(REDACTED) || b?.display.includes(REDACTED)) continue
+    if (a?.display.some(hidden) || b?.display.some(hidden)) continue
     if ((a?.empty ?? true) && (b?.empty ?? true)) continue
     if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
     const label = a?.count || b?.count ? key + " (count)" : key
