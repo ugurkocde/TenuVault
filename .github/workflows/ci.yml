@@ -659,6 +659,36 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps: *installer_steps
 
+  # Temporary: Windows captures for the docs. Remove before merging.
+  shared-screenshots:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+      - name: Capture shared administration
+        shell: pwsh
+        env:
+          DOCS_SHOTS: '1'
+          DOCS_SHOTS_ONLY: windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          node scripts/install-electron.mjs
+          npm run build
+          npm --prefix docs-site ci
+          node scripts/marketing-shots.mjs out/docs-windows
+          node scripts/docs-shots-publish.mjs --shared
+          npx vitest run test/docs-screenshots.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shared-windows
+          path: docs-site/public/images/screenshots/shared-*.webp
+          if-no-files-found: error
+
   # Preserve the required check names even when no installer build is needed.
   # These lightweight gates fail if validation or a required installer build fails.
   package:
