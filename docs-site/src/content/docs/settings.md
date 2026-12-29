@@ -55,32 +55,38 @@ To add or remove tenants, use **Tenants**. See [Manage tenants](/tenants/).
 
 ## Services and permissions
 
-Choose a tenant to see three independent connections: **Microsoft Graph sign-in**, **Backup Reader** and **Backup storage**. Opening Settings checks the connection with a fresh token request (or reuses a check from the last minute). It never opens a sign-in window and never blocks a backup. **Check again** asks Microsoft again, including for the Backup Reader.
+Choose a tenant, then turn on the services you want to back up under **Backup services**. **Conditional Access** has its own row below **Entra ID** and can stay on when **Entra ID** is off.
 
 The sidebar also lists **Entra ID** and **Intune** under **Protect** > **Backup & Restore**. An enabled service with access opens backup contents filtered to that service. **Needs access** opens this Settings section for a service you chose that the current sign-in cannot read. It stays enabled. Open **Details** on the service notice to see the areas that need access and guidance for your sign-in method. **Off** also opens this Settings section. Badges follow the selected tenant. While service status is loading or unavailable, links open filtered backup contents without a badge. The backup page's **Service** filter only changes the view; use the switches here to change future backup coverage.
 
-<figure class="docs-screenshot" data-focus="15.2 19 17.5 6.5">
-  <a href="/images/screenshots/settings-services.webp" aria-label="Open full-size screenshot of the service connection checks">
-    <img src="/images/screenshots/settings-services.webp" alt="Check again above separate Microsoft Graph sign-in, Backup Reader and Backup storage cards" width="1640" height="1420" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="64.5 47.4 30 6.7">
+  <a href="/images/screenshots/settings-services.webp" aria-label="Open full-size screenshot of the three backup service switches">
+    <img src="/images/screenshots/settings-services.webp" alt="Backup services with Entra ID off and both Conditional Access and Intune on" width="1640" height="1250" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Use Check again after changing access. Review each connection separately, as shown for this example tenant.</figcaption>
+  <figcaption>Use the switch on the Conditional Access row to include it in backups. In this example, it stays on while Entra ID is off.</figcaption>
 </figure>
+
+Expand **Areas and access** on a service to review its permissions and the last backup result.
 
 | Control | What it does |
 | --- | --- |
 | Service switch | Changes what new manual and scheduled backups cover. Turning Intune off asks for confirmation and names what will stop being backed up. Existing backups keep their contents. Backup history and Schedule show **Intune is off** when it is off. |
-| Opt-in area switch | Includes that area only after you choose it. Groups and users and devices explain the personal data stored before you turn them on. Turn the service on before changing its opt-in areas. |
-| **Access to request** | Chooses backup permissions or backup and restore permissions. This grants nothing and never blocks a restore your token allows. |
-| **Details** on a missing permission notice | Offers **Add in the app**, Azure CLI commands, a link to the exact Entra registration and instructions you can copy to an administrator. **Add in the app** opens a Microsoft sign-in and shows the proposed additions for your approval. |
+| **Optional areas** | Turn the service on first. Review the personal data stored for areas such as Groups and Devices before switching them on. **Standard areas** follow the optional ones. Both tables show backup and restore permissions for enabled areas. |
+| **Access to request** | Choose **Backup** or **Backup and restore**. Changing the level grants no permissions and never blocks a restore your token allows. |
+| Missing permissions | For your own registration, select **Add in the app** to review additions before approving them. Expand **More options** for Azure CLI commands, the Entra registration link or text for your administrator. For the TenuVault app, select **Review TenuVault app permission packs**. |
 | **Check again** | Rechecks current access after a permission, consent or registration change. Run a backup afterwards to verify reads. |
 
 **Permissions present** means the token carries the permissions. **Verified by the last backup** means the selected types were actually read, with the date and whether it used your sign-in or the Backup Reader. A Backup Reader loss remains visible even when your own backup verifies the same area. A refusal with the permission present may involve an admin role or license; TenuVault says when it cannot tell which. A type the reader leaves out by design needs no fix.
 
-Backup and restore permission status are separate. A restore-only gap says **Backup permissions are present. Restore needs: ...**. A backup still needs to verify read access. **Backup and restore** asks for write permissions; select **Backup** under **Areas and access** to request backup permissions only. Changing the level grants nothing.
+If a row says **Restore permissions missing**, expand **Areas and access** to see the write permissions requested. Choose **Backup** if you only need read access.
 
 When a backup could not read selected types, the report says **The backup on [date] with your sign-in could not read: [types]**. This describes those types, not the result of the whole backup. Reopening Services refreshes the report, and a changed connection clears verification from the previous sign-in while the current report loads.
 
-Storage reports the storage token check separately. A token does not verify the storage account's write access, data role or firewall. A backup proves files can be written. Local storage needs no token; run a backup to verify writes to the selected folder.
+Below the services, expand **Connection health** to check **Microsoft Graph sign-in**, **Backup Reader** and **Backup storage** separately. This section opens automatically when a connection needs attention. Expand **Feature permissions** to check access for features such as Conditional Access change watching.
+
+Opening **Services and permissions** requests a fresh token or reuses a check from the last minute. This never opens a sign-in window or blocks a backup. **Check again** requests a fresh check, including for the Backup Reader.
+
+A storage token does not verify the storage account's write access, data role or firewall. A backup proves files can be written. Local storage needs no token. Run a backup to verify writes to the selected folder.
 
 Intune's confirmation is enforced when the setting is saved. With Intune off, All tenants, the dashboard's Next Backup tile, tenant summaries in grid and list view, backup history and schedules say that new backups leave out Intune. The schedule and existing backups stay available.
 
@@ -91,13 +97,13 @@ Intune's confirmation is enforced when the setting is saved. With Intune off, Al
   <figcaption>A schedule can still be active while Intune is off. Choose Turn on Intune from this notice to review coverage.</figcaption>
 </figure>
 
-Changes since the previous snapshot appear above the service cards. Replaced registrations name the previous client ID and the permissions the replacement lacks. Changes found under an earlier sign-in say when they were found without naming the account. Displaying the changes acknowledges exactly that report; observations arriving afterwards stay unacknowledged.
+Changes since the previous snapshot appear above **Backup services**. Replaced registrations name the previous client ID and the permissions the replacement lacks. Changes found under an earlier sign-in say when they were found without naming the account. Displaying the changes acknowledges exactly that report. Later observations stay unacknowledged.
 
-<figure class="docs-screenshot" data-focus="4.4 40.1 35.6 5.3">
+<figure class="docs-screenshot" data-focus="6.1 50.4 40.6 4.4">
   <a href="/images/screenshots/missing-permission.webp" aria-label="Open full-size screenshot of the missing permission options">
-    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune permission notice lists DeviceManagementConfiguration.ReadWrite.All and four ways to request it" width="1640" height="1032" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune row lists DeviceManagementConfiguration.ReadWrite.All above Add in the app and More options" width="1620" height="1328" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Open Details to identify the missing permission. In this example, Add in the app starts the approval flow for the listed permission.</figcaption>
+  <figcaption>Check the permission name under Areas and access. Select Add in the app to preview the change or expand More options for manual steps.</figcaption>
 </figure>
 
 See [App registration and delegated permissions](/security/permissions/) and [Conditional Access backups](/backups/conditional-access/).

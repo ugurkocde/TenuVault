@@ -67,7 +67,7 @@ The two automatic enrollment policy types support [in-place restore of MDM and M
 
 ### Conditional Access
 
-Off until you turn the area on under Entra ID for the tenant in **Settings** > **Services and permissions**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
+Off by default. In **Settings** > **Services and permissions**, choose the tenant and turn on **Conditional Access** in the row below **Entra ID**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
 
 | Type | Assignments | Notes |
 | --- | --- | --- |

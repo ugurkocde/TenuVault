@@ -1,6 +1,6 @@
 # Documentation screenshots
 
-The TenuVault 0.7.0 refresh covers 60 guides with 113 figures. It uses 99 lossless WebP captures from the running Electron app at `f781f167` and five existing PNGs. The PNGs show two historical 0.2.0 update examples and three examples of delivered Teams and email notifications.
+The TenuVault 0.7.0 refresh covers 60 guides with 113 figures. It uses 99 lossless WebP captures from the running Electron app and five existing PNGs. The 14 Services and permissions captures use the updated interface at `e6033889`. The remaining 85 WebPs use `f781f167`. The PNGs show two historical 0.2.0 update examples and three examples of delivered Teams and email notifications.
 
 ## Capture sources
 

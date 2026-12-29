@@ -18,20 +18,20 @@ const assets = process.argv.length > 2 ? new Set(process.argv.slice(2)) : refere
 const groups = ['mac', 'windows', 'backups', 'restore', 'drill', 'oib', 'setup', 'mcp', 'workflows']
 const frames = {
   'setup-first-backup': ['onboarding/18-backup-complete-light'],
-  'missing-permission': ['services/missing-permission-light', 1180, 1280, 1640, 1032],
-  'restore-access': ['services/restore-only-gap-light', 1180, 1350, 1610, 1200],
-  'graph-sign-in': ['services/graph-signInNeeded-light', 1156, 270, 1660, 706],
-  'graph-blocked': ['services/graph-blockedByConditionalAccess-light', 1156, 270, 1660, 798],
+  'missing-permission': ['services/missing-permission-light', 1160, 1014, 1620, 1328],
+  'restore-access': ['services/restore-only-gap-light', 1160, 1014, 1640, 1038],
+  'graph-sign-in': ['services/graph-signInNeeded-light', 1160, 1220, 1650, 444],
+  'graph-blocked': ['services/graph-blockedByConditionalAccess-light', 1160, 1220, 1650, 540],
   'permissions-preview': ['add/preview-light', 304, 516, 1440, 1168],
   'permissions-partial': ['add/partial-result-light', 304, 196, 1440, 1802],
   'app-sign-in': ['signin/sign-in-off', 444, 0, 1716, 912],
   'admin-session': ['signin/sign-in-administrator', 444, 0, 1716, 912],
   'updates-managed': ['setup/updates-managed', 588, 0, 2292, 1240],
   'setup-diagnostics': ['setup/setup-diagnostics', 588, 0, 2292, 1240],
-  'settings-services': ['workflows/services-2x/healthy-light', 1120, 286, 1640, 1420],
+  'settings-services': ['workflows/services-2x/healthy-light', 1120, 286, 1640, 1250],
   'settings-intune-off': ['workflows/services-2x/dashboard-intune-off-light', 580, 28, 2170, 1060],
-  'reader-access-warning': ['workflows/services-2x/reader-lost-access-dark', 1154, 1342, 1552, 814],
-  'storage-consent-warning': ['workflows/services-2x/storage-consentMissing-dark', 1106, 274, 1654, 830],
+  'reader-access-warning': ['workflows/services-2x/reader-lost-access-dark', 1166, 1014, 1524, 1192],
+  'storage-consent-warning': ['workflows/services-2x/storage-consentMissing-dark', 1160, 1220, 1570, 568],
   'backup-coverage-warning': ['workflows/services-2x/backup-incomplete-light', 852, 786, 1096, 1328],
 }
 mkdirSync(destination, { recursive: true })

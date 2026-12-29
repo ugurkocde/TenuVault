@@ -31,11 +31,11 @@ Pick the option that fits your policies. They are listed from least to most chan
 
 If backups only need to run on working days and someone opens TenuVault daily, signing in again in the morning may be enough. A night whose attempts are used up is not repeated: the next backup runs at the next scheduled time, so start a backup yourself if you need one sooner.
 
-<figure class="docs-screenshot" data-focus="3.2 87.6 17 7.2">
+<figure class="docs-screenshot" data-focus="3.1 78.9 16.4 10.1">
   <a href="/images/screenshots/graph-sign-in.webp" aria-label="Open full-size screenshot of the Microsoft Graph sign-in card with a sign-in request and Open sign-in settings">
-    <img src="/images/screenshots/graph-sign-in.webp" alt="The Microsoft Graph sign-in card with a sign-in request and Open sign-in settings" width="1660" height="706" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/graph-sign-in.webp" alt="The Microsoft Graph sign-in card with a sign-in request and Open sign-in settings" width="1650" height="444" loading="lazy" decoding="async" />
   </a>
-  <figcaption>In Settings, open Services and permissions. If Microsoft Graph needs a new session, follow Open sign-in settings for the affected tenant.</figcaption>
+  <figcaption>In Services and permissions, expand Connection health. If Microsoft Graph needs a new session, select Open sign-in settings for the affected tenant.</figcaption>
 </figure>
 
 ### 2. A dedicated backup admin account
@@ -66,9 +66,9 @@ If no computer should be part of the schedule at all, move it to [cloud backups]
 * **Azure Storage roles with PIM.** For backups in Azure, the admin, or the Backup Reader, needs its storage role permanently active. See [Create a storage account](/getting-started/create-storage-account/).
 * **Token protection and compliant network.** Policies that bind tokens to a device or network apply to TenuVault like to other desktop apps. If sign-in works in your browser but TenuVault cannot renew its token, check the Entra sign-in logs for the failing policy.
 
-<figure class="docs-screenshot" data-focus="3.2 83.3 27.5 6.5">
+<figure class="docs-screenshot" data-focus="3.1 73.8 27.5 8.3">
   <a href="/images/screenshots/graph-blocked.webp" aria-label="Open full-size screenshot of the Microsoft Graph sign-in card with a Conditional Access refusal and error code AADSTS53000">
-    <img src="/images/screenshots/graph-blocked.webp" alt="The Microsoft Graph sign-in card with a Conditional Access refusal and error code AADSTS53000" width="1660" height="798" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/graph-blocked.webp" alt="The Microsoft Graph sign-in card with a Conditional Access refusal and error code AADSTS53000" width="1650" height="540" loading="lazy" decoding="async" />
   </a>
   <figcaption>For a blocked sign-in, give your Entra administrator the code on the Microsoft Graph card. This example shows a device compliance failure.</figcaption>
 </figure>

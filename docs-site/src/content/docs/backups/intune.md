@@ -5,13 +5,13 @@ description: Back up Intune settings, policies, apps, scripts, enrollment and te
 
 ## Enable backups
 
-Intune is preselected in setup. For a connected tenant, open **Settings > Services and permissions** to check or change its Intune switch.
+Intune is preselected in setup. For an existing connection, open **Settings > Services and permissions**, choose the tenant and check the **Intune** switch under **Backup services**.
 
-<figure class="docs-screenshot" data-focus="42.2 93.4 13 3.8">
-  <a href="/images/screenshots/backup-intune.webp" aria-label="Open full-size screenshot of the Intune card in Services and permissions">
-    <img src="/images/screenshots/backup-intune.webp" alt="Intune is on for Contoso Ltd, with separate backup and restore permission results and an Areas and access control." width="2880" height="1808" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="78.26 60.63 17.29 4.67">
+  <a href="/images/screenshots/backup-intune.webp" aria-label="Open full-size screenshot of the Intune row under Backup services">
+    <img src="/images/screenshots/backup-intune.webp" alt="Intune is on for Contoso Ltd, below the Entra ID and Conditional Access rows." width="2880" height="1712" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Check the Intune switch for the selected tenant. Expand Areas and access to review each area’s permissions. The results here are examples.</figcaption>
+  <figcaption>Expand Areas and access on the Intune row to review the permissions for each area. The results here are examples.</figcaption>
 </figure>
 
 ## Coverage
@@ -24,7 +24,7 @@ The default scope leaves out app details. Choose **Everything** to include them,
 
 ## Permissions and verification
 
-Check [the Intune setup permissions](/security/permissions/#microsoft-graph) and the coverage status on the Intune card. Use a tenant role that can read the types you back up and write any types you restore. Backups can run manually, on a desktop schedule, or in [Azure Automation](/backups/cloud/).
+Check [the Intune setup permissions](/security/permissions/#microsoft-graph) and the coverage status on the Intune row. Use a tenant role that can read the types you back up and write any types you restore. Backups can run manually, on a desktop schedule, or in [Azure Automation](/backups/cloud/).
 
 ## Restore
 

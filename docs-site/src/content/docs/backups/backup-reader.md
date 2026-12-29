@@ -106,11 +106,11 @@ On an Azure virtual machine or an Azure Arc server with Windows, the Backup Read
 
 ## Connection health in Settings
 
-**Settings > Services and permissions** shows the Backup Reader separately from your Graph sign-in and backup storage. It names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
+Open **Settings > Services and permissions**, choose the tenant, then expand **Connection health** below **Backup services**. It opens automatically when a connection needs attention. The **Backup Reader** card names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
 
-<figure class="docs-screenshot" data-focus="59.9 62.4 16.8 8.6">
+<figure class="docs-screenshot" data-focus="60.14 77.7 16.46 6.6">
   <a href="/images/screenshots/backup-reader-expiring.webp" aria-label="Open full-size screenshot of a Backup Reader certificate warning">
-    <img src="/images/screenshots/backup-reader-expiring.webp" alt="The Backup Reader card shows ten days until certificate expiry and a link to its settings." width="2880" height="1572" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/backup-reader-expiring.webp" alt="The Backup Reader card shows ten days until certificate expiry and a link to its settings." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
   <figcaption>In this example the certificate expires in ten days. Open Backup Reader settings to renew it.</figcaption>
 </figure>
@@ -119,9 +119,9 @@ An expired certificate makes the reader unavailable, so scheduled backups fall b
 
 Expand a service's **Areas and access** to see the date and sign-in of its last backup verification. When the reader lost access but your manual backup still reads the policies, both are shown. Fixing your own permissions does not fix the reader's application permissions. A type left out by the reader by design needs no repair; a type that needs a signed-in admin requires a manual backup.
 
-<figure class="docs-screenshot" data-focus="43.4 41.1 19.8 4.1">
+<figure class="docs-screenshot" data-focus="43.82 52.08 18.89 2.98">
   <a href="/images/screenshots/backup-reader-access.webp" aria-label="Open full-size screenshot of the expanded Backup Reader access warning">
-    <img src="/images/screenshots/backup-reader-access.webp" alt="Details lists ConfigurationPolicies and CompliancePolicies as unreadable by the Backup Reader." width="2880" height="1734" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/backup-reader-access.webp" alt="Details lists ConfigurationPolicies and CompliancePolicies as unreadable by the Backup Reader." width="2880" height="2016" loading="lazy" decoding="async" />
   </a>
   <figcaption>In this example the admin can still read both policy types. Expand Details to see which types the Backup Reader could no longer read and why.</figcaption>
 </figure>

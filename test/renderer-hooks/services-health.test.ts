@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ServicesSettings } from "../../src/renderer/components/ServicesSettings"
 import { ServiceBackupNotice } from "../../src/renderer/components/ServiceBackupNotice"
+import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
 import { healthDate, HEALTH_CAUSE_TEXT, READER_HEALTH_TEXT, SIGN_IN_HEALTH_TEXT, permissionRemediation } from "../../src/renderer/lib/connection-health-view"
 import { healthFixture, healthScene, restoreGapFixture, HEALTH_TENANT, HEALTH_CLIENT } from "../fixtures/services-health"
 
@@ -51,6 +52,41 @@ async function toggle(label: string) {
   await act(async () => input!.click())
 }
 
+async function expandService(service: string) {
+  const button = container.querySelector<HTMLButtonElement>(`[data-service="${service}"] [data-service-expand]`)!
+  const panel = document.getElementById(button.getAttribute("aria-controls")!)!
+  expect(panel.hidden).toBe(true)
+  await act(async () => button.click())
+  expect(button.getAttribute("aria-expanded")).toBe("true")
+  expect(panel.hidden).toBe(false)
+  return panel
+}
+
+it("keeps all service switches available while areas, healthy connections and feature permissions are folded", async () => {
+  await render()
+  const switches = [...container.querySelectorAll<HTMLInputElement>('[role="switch"]')].filter(input => !input.closest("[hidden]"))
+  expect(switches.map(input => [input.getAttribute("aria-label"), input.checked])).toEqual([
+    ["Include Entra ID in backups", false], ["Include Conditional Access in backups", true], ["Include Intune in backups", true],
+  ])
+  expect(container.querySelector<HTMLDetailsElement>("[data-connection-health]")!.open).toBe(false)
+  const features = container.querySelector("#optional-permissions-heading")!.closest("details")!
+  expect(features.open).toBe(false)
+  expect(features.querySelector("summary")?.textContent).toContain("5 of 5 granted")
+  const panel = await expandService("conditionalAccess")
+  expect(panel.querySelectorAll("[data-area]")).toHaveLength(3)
+  expect(container.querySelector('[data-service="entra"] [data-service-expand]')?.getAttribute("aria-expanded")).toBe("false")
+  expect(mocks.setEnabled).not.toHaveBeenCalled()
+})
+
+it("opens connection issues on recheck without collapsing the service being edited", async () => {
+  await render()
+  const panel = await expandService("intune")
+  mocks.check.mockResolvedValue(healthScene("reader-expired"))
+  await click("Check again")
+  expect(container.querySelector<HTMLDetailsElement>("[data-connection-health]")!.open).toBe(true)
+  expect(panel.hidden).toBe(false)
+})
+
 it("shows the first check running without claiming permissions or acknowledging anything", async () => {
   mocks.check.mockReturnValue(new Promise(() => undefined))
   await render()
@@ -91,11 +127,27 @@ it("keeps an admin's verification visible alongside the Backup Reader's loss", a
   await render()
   expect(container.textContent).toContain(`Verified by the last backup on ${healthDate("2026-11-15T10:00:00Z")} with your sign-in`)
   expect(container.textContent).toContain("Scheduled backups with the Backup Reader cannot read ConfigurationPolicies")
+  expect(container.textContent).toContain("Backup access was lost for 1 type.")
+})
+it("summarizes multiple unread types and keeps the full verification available", async () => {
+  const report = healthScene("partly-verified")
+  report.services.find(service => service.id === "intune")!.verified.notVerified = ["ConfigurationPolicies", "PolicySets"]
+  mocks.check.mockResolvedValue(report)
+  await render()
+  const notice = container.querySelector('[data-service="intune"] > [data-notice-tone="warning"]')!
+  expect(notice.querySelector('[role="status"]')?.textContent).toBe("The last backup could not read 2 types.")
+  const details = notice.querySelector<HTMLElement>('[role="region"]')!
+  expect(details.hidden).toBe(true)
+  await act(async () => notice.querySelector("button")!.click())
+  expect(details.hidden).toBe(false)
+  expect(details.textContent).toContain("ConfigurationPolicies, PolicySets")
 })
 it("shows all services, Conditional Access separately and the personal data statement before opting in", async () => {
   mocks.check.mockResolvedValue(healthScene("personal-data"))
   await render()
   const cards = [...container.querySelectorAll('[data-service]')].filter(card => !card.parentElement?.closest('[data-service]'))
+  const panel = await expandService("entra")
+  expect([...panel.querySelectorAll("thead th:first-child")].map(cell => cell.textContent)).toEqual(["Optional areas", "Standard areas"])
   expect(cards.map(card => card.querySelector("h3")?.textContent)).toEqual(["Entra ID", "Intune"])
   expect(cards[0]?.querySelector('[data-service="conditionalAccess"] h3')?.textContent).toBe("Conditional Access")
   expect(container.textContent).not.toContain("no backup types for Entra ID yet")
@@ -153,7 +205,11 @@ it("saves the requested access without granting permissions", async () => {
 it("shows exactly the missing permissions alongside the in-app route", async () => {
   mocks.check.mockResolvedValue(healthScene("missing-permission"))
   await render()
-  const routes = container.querySelector("[data-permission-routes]")!
+  const panel = await expandService("intune")
+  const routes = panel.querySelector("[data-permission-routes]")!
+  expect(panel.querySelectorAll("[data-permission-routes]")).toHaveLength(1)
+  expect(routes.querySelector("button")?.textContent).toBe("Add in the app")
+  expect(routes.querySelector("details summary")?.textContent).toBe("More options")
   expect(routes.textContent).toContain("Azure CLI commands")
   expect(routes.textContent).toContain("Text for your administrator")
   const registration = routes.querySelector('a[href*="CallAnAPI"]')!.getAttribute("href")!
@@ -174,6 +230,7 @@ it("acknowledges the displayed receipt only once after rendering dated changes",
   mocks.check.mockResolvedValue(report)
   mocks.acknowledge.mockImplementation(async (_tenant, receipt) => {
     expect(receipt).toBe(report.acknowledgement)
+    expect(container.querySelector("[data-notice-tone] [role=region]")?.closest("[hidden]")).toBeNull()
     expect(container.textContent).toContain(`Found under an earlier sign-in on ${healthDate("2026-11-13T10:00:00Z")}`)
     return { ...report, changes: [] }
   })
@@ -240,13 +297,51 @@ it("distinguishes backup permission from restore-only gaps using real evaluator 
   mocks.check.mockResolvedValue(report)
   await render()
   const card = container.querySelector('[data-service="intune"]')!
+  expect(card.textContent).toContain("Restore permissions missing")
+  await expandService("intune")
   expect(card.textContent).toContain("Backup: Permissions present. Restore: Permissions missing.")
   expect(card.textContent).toContain("Backup permissions are present. Restore needs: DeviceManagementConfiguration.ReadWrite.All.")
   expect(card.textContent).not.toContain("Backups work")
   expect(card.textContent).toContain("Not verified by a recent backup")
   const area = card.querySelector('[data-area="configuration"]')!
-  expect(area.textContent).toContain("Backup permissions are present. Restore needs:")
-  expect(card.textContent).toContain("The Backup and restore access level asks for these permissions. Choose Backup under Areas and access")
+  expect([...area.querySelectorAll("tr:first-child td")].map(cell => cell.textContent)).toEqual(["Granted", "Not granted"])
+  expect(card.textContent.match(/The Backup and restore access level asks for these permissions. Choose Backup under Areas and access/g)).toHaveLength(1)
+})
+
+it("does not describe a missing sign-in permission as a restore requirement", async () => {
+  const report = healthFixture()
+  const intune = report.services.find(service => service.id === "intune")!
+  intune.access = "restore"
+  intune.missing = ["Organization.Read.All"]
+  mocks.check.mockResolvedValue(report)
+  await render()
+  const card = container.querySelector('[data-service="intune"]')!
+  expect(card.textContent).toContain("Sign-in permissions missing")
+  expect(card.textContent).not.toContain("Restore permissions missing")
+  expect(card.textContent).not.toContain("Restore needs:")
+  expect((await expandService("intune")).querySelector("[data-permission-routes]")?.textContent).toContain("Organization.Read.All")
+})
+
+it("shows a Conditional Access problem on its own row when Entra ID is off", async () => {
+  const report = healthFixture()
+  report.coverage = [{ service: "entra", folders: ["ConditionalAccessPolicies"], readable: [] }]
+  mocks.check.mockResolvedValue(report)
+  await render()
+  expect(container.querySelector('[data-service="conditionalAccess"]')?.textContent).toContain("Needs access")
+  expect(container.querySelector('[data-service="entra"] > div:first-child')?.textContent).not.toContain("Needs access")
+})
+
+it("offers the tenant's shared permission packs once per service when multiple areas lack access", async () => {
+  const report = restoreGapFixture()
+  report.clientId = TENUVAULT_CLIENT_ID
+  report.services.find(service => service.id === "intune")!.missing.push("User.Read")
+  mocks.tenants = [{ id: 1, name: "Contoso", credentials: { tenantId: HEALTH_TENANT, appId: TENUVAULT_CLIENT_ID } }]
+  mocks.check.mockResolvedValue(report)
+  await render()
+  const panel = await expandService("intune")
+  expect(panel.querySelectorAll(`a[href="/portal/settings?section=signin#sign-in-${HEALTH_TENANT}"]`)).toHaveLength(1)
+  expect(panel.textContent).toContain("User.Read")
+  expect(panel.textContent).not.toContain("Add in the app")
 })
 
 it.each(["notVerified", "partly"] as const)("names exactly what the %s backup could not read", async state => {

@@ -20,13 +20,13 @@ Terms of use PDFs and individual acceptances are excluded. MDM and MAM enrollmen
 
 ## Opt-in directory inventories
 
-Open **Settings** > **Services and permissions** > **Entra ID** and expand **Areas and access**. Turn on **Groups** or **Devices** for the tenant. Both are off by default.
+Open **Settings** > **Services and permissions** and choose the tenant. Under **Backup services**, turn on **Entra ID** and expand **Areas and access** on that row. Under **Optional areas**, turn on **Groups** or **Devices**. Both are off by default.
 
-<figure class="docs-screenshot" data-focus="42.2 16.2 21.3 3.4">
+<figure class="docs-screenshot" data-focus="75.83 3.83 12.08 3.83">
   <a href="/images/screenshots/backup-entra.webp" aria-label="Open full-size screenshot of the Entra ID inventory controls">
-    <img src="/images/screenshots/backup-entra.webp" alt="The expanded Entra ID card shows Groups and Devices switched off below Terms of use." width="2880" height="2048" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/backup-entra.webp" alt="The Entra ID row is expanded, with Groups and Devices switched off under Optional areas." width="2880" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Expand Areas and access to find the separate Groups and Devices switches. Both are off in this example.</figcaption>
+  <figcaption>Review the personal data listed under Groups and Devices before turning on either switch.</figcaption>
 </figure>
 
 Groups include group properties (name, description, mail alias, group type, visibility, dynamic membership rule and its processing state, role-assignable and on-premises sync flags, assigned licenses), member and owner IDs, group-specific settings, group lifecycle policies and the ownerless group policy. When a read of the unsaved ownerless group policy returns 404, TenuVault records it as unconfigured and leaves it out of the failed read count.
