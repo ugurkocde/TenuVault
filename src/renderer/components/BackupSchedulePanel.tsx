@@ -701,7 +701,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
               : !settings
                 ? ui("settings.backupsForTenantNameGoToThe", { tenantName })
                 : settings.recoveryExported
-                  ? ui("settings.backupsForTenantNameGoToFolder", { tenantName, folder: settings.localFolder, fingerprint: settings.keyFingerprint })
+                  ? ui("settings.backupsForTenantNameGoToFolder", { tenantName, folder: settings.localFolder })
                   : ui("settings.backupsForTenantNameGoToFolder2", { tenantName, folder: settings.localFolder })}
             {prefs && ` ${retentionText(prefs.retentionDays, community, !!cloudOnly && !local)}`}
             {tierSummary && ` ${ui("settings.monthlyAndYearlyCopiesStay")}`}
@@ -719,7 +719,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
         </div>
       </div>
       {local && settings && !settings.recoveryExported && <NoticeCard className="mt-3" tone="warning"
-        summary={ui("settings.recoveryKeyKeyFingerprintHas", { keyFingerprint: settings.keyFingerprint })}
+        summary={ui("settings.backupRecoveryKeyNotSaved")}
         action={<Button variant="outline" size="sm" disabled={exporting} onClick={() => void saveRecoveryKey()}>{ui("settings.saveRecoveryKey")}</Button>} />}
       {community && local && <div className="mt-3"><UpgradeNote feature="azureStorage" /></div>}
 

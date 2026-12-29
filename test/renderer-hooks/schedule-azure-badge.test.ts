@@ -129,11 +129,14 @@ it("offers to save the unsaved local key and refreshes the notice after export",
   await azureRadio()
   expect(document.body.textContent).toContain("3 · Automatic backups")
   const notice = document.querySelector('[data-notice-tone="warning"]')!
-  expect(notice.textContent).toContain("Recovery key AAAA")
+  expect(notice.textContent).toContain("Your backup recovery key has not been saved yet.")
+  expect(notice.textContent).toContain("backups stored on this device")
+  expect(document.body.textContent).not.toContain("AAAA")
   const button = notice.querySelector("button")!
   expect(button.textContent).toBe("Save recovery key")
   await act(async () => button.click())
-  expect(document.body.textContent).toContain("recovery key AAAA saved")
+  expect(document.body.textContent).toContain("recovery key saved")
+  expect(document.body.textContent).not.toContain("AAAA")
   expect(document.body.contains(notice)).toBe(false)
 })
 

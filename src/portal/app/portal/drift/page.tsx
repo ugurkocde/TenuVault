@@ -63,6 +63,7 @@ import { BackupPairPicker } from "~/components/drift/backup-pair-picker"
 import { backupDate } from "~/lib/backup-job-display"
 import { type BackupSummary } from "~/components/backup/types"
 import { backupCompleteness, driftActionBlockers, type Drift, type DriftBackupRef, type SettingNames } from "../../../../shared/intune/drift"
+import { typeForFolder } from "../../../../shared/intune/registry"
 import { settingLabel } from "../../../../shared/intune/drift-format"
 import { driftCsv, driftExportName, driftJson } from "../../../../shared/intune/drift-export"
 import { driftFilterActive, driftFilterText, driftSearchText, driftTypes, filterDrifts, NO_DRIFT_FILTER, type DriftFilter } from "../../../../shared/intune/drift-filter"
@@ -343,7 +344,9 @@ export default function DriftDetectionPage() {
       title: drift.changeType === "deleted" ? ui("drift.recreateDeletedPolicy") : ui("drift.revertToPreviousVersion"),
       message: drift.changeType === "deleted"
         ? ui("drift.recreateConfigNameFromThe", { configName: drift.configName })
-        : ui("drift.putConfigNameBackTo", { configName: drift.configName })
+        : typeForFolder(drift.backupFile?.split("/")[0] ?? "")?.area === "Conditional Access"
+          ? ui("drift.revertConditionalAccess", { configName: drift.configName })
+          : ui("drift.putConfigNameBackTo", { configName: drift.configName })
     })
   }
 

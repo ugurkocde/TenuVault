@@ -78,8 +78,11 @@ afterEach(() => {
   state.tenant.resources.storageAccountName = "tvlocal-synthetic"
 })
 
-it.each(["distinct", "duplicate", "changed scan", "changed tenant", "changed storage"])("binds confirmation to the selected drift and context (%s)", async (scenario) => {
+it.each(["distinct", "duplicate", "Conditional Access", "changed scan", "changed tenant", "changed storage"])("binds confirmation to the selected drift and context (%s)", async (scenario) => {
   state.result.drifts[1]!.id = scenario === "distinct" ? "drift-2" : "drift-1"
+  state.result.drifts[1]!.backupFile = scenario === "Conditional Access"
+    ? "ConditionalAccessPolicies/ca001.json"
+    : "CompliancePolicies/item.json"
   const requests: unknown[] = []
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === "/api/revert-policy") requests.push(JSON.parse(String(init?.body)))
@@ -104,6 +107,13 @@ it.each(["distinct", "duplicate", "changed scan", "changed tenant", "changed sto
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain('Put "Chosen compliance"')
   expect.soft(dialog.textContent).not.toContain("Unrelated configuration")
+  if (scenario === "Conditional Access") {
+    expect(dialog.textContent).toContain("including any users, groups and apps they apply to")
+    expect(dialog.textContent).toContain("The change affects sign-ins")
+    expect(dialog.textContent).not.toContain("Assignments stay as they are")
+    return
+  }
+  expect(dialog.textContent).toContain("reach devices at their next check-in")
   const confirm = [...dialog.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === "Revert policy",
   )
