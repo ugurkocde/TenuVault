@@ -3344,6 +3344,7 @@
       "theOriginalFilesStayIn": "Özgün dosyalar kendi klasörlerinde kalır.",
       "thePermissionPacksChangedDuring": "İzin paketleri oturum açma sırasında değişti. Paketleri inceleyip yeniden deneyin.",
       "theQueueChangedReviewIt": "Kuyruk değişti. Yeniden inceleyin.",
+      "theRecoveryKeyChangedDuring": "Dışa aktarma sırasında kurtarma anahtarı değişti. Kurtarma anahtarını yeniden kaydedin.",
       "theServiceReturnedNoFile": "Hizmet dosya döndürmedi.",
       "theSettingsOfTenantWere": "Ayarlar karşılaştırıldı: {{tenant}}. Sonuçları incelemek için tıklayın.",
       "theSettingsOfYourTenant": "Kiracınızın ayarları karşılaştırıldı. Sonuçları incelemek için tıklayın.",

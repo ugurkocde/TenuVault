@@ -31,6 +31,8 @@ The first time TenuVault needs it, it generates a random 256-bit master key on y
 
 Only your user account on this machine can unlock it. Another Windows user, or the same data copied to another machine, cannot read it. That is why you need the recovery key to read backups on this device anywhere else.
 
+Stable and nightly builds use the same backup keys. Updating or reinstalling the app keeps your backups readable as long as your TenuVault profile and operating system credentials remain available. A clean installation without that profile needs the [recovery key](#import-a-recovery-key-on-another-machine) from the original installation. The backup folder alone does not contain the keys.
+
 If the operating system cannot provide this protection, TenuVault refuses to start rather than store keys or tokens in plain text.
 
 ## Backups on this device
@@ -100,7 +102,7 @@ Existing S3 configurations without a format stay encrypted. Changing formats lea
 The recovery key is a copy of your backup keys. You need it to:
 
 * Read backups on this device from another machine.
-* Read backups on this device after reinstalling TenuVault, or after your Windows or macOS user profile is reset.
+* Read backups on this device after reinstalling without the original TenuVault profile, or after your Windows or macOS user profile is reset.
 * Read backups on this device after choosing to start over with empty app data.
 * Recover an encrypted secondary copy on a computer that lacks the original key.
 * Open Azure backups that an earlier TenuVault version encrypted, on a machine other than the one that made them.
@@ -140,7 +142,7 @@ The imported key becomes the key for new backups on this device. Keys that were 
 You can also import a key from the notice on **Backup & Restore** that lists older Azure backups this device cannot open.
 
 :::caution
-After you import a key, the current key changes. Click **Save recovery key** again to save a bundle that contains all keys.
+After importing keys, click **Save recovery key** again, even if the fingerprint stayed the same. The fingerprint identifies only the key used for new backups. If an earlier version recorded only that fingerprint and your profile contains several keys, TenuVault asks you to save the complete bundle again.
 :::
 
 ## ZIP exports are not encrypted

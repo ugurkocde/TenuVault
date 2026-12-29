@@ -1,4 +1,5 @@
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -7,10 +8,11 @@ import { NextRequest } from "../src/main/api/next-server-shim"
 import { BackupKeys } from "../src/main/backup/keys"
 import { localInventoryProblem } from "../src/main/backup/local-inventory"
 import { readBackupSettings } from "../src/main/backup/settings"
+import { Preferences } from "../src/main/preferences"
 import { legacyAzureReader, registerStorageToken } from "../src/main/storage/azure-seal"
 import { handleLocalBlobRequest } from "../src/main/storage/blob-emulator"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { SecureStore } from "../src/main/storage/secure-store"
+import { SecureStore, UnreadableStoreError } from "../src/main/storage/secure-store"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
 
@@ -30,12 +32,28 @@ beforeEach(() => {
   cpSync(fixture, root, { recursive: true })
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   rmSync(root, { recursive: true, force: true })
 })
 
-function openProfile() {
-  const file = join(root, "app-state.bin")
+it.each(["stable", "nightly"])("keeps the existing Electron profile and installer identity on %s", (channel) => {
+  vi.stubEnv("TENUVAULT_RELEASE_CHANNEL", channel)
+  // The builder reads the channel when the CommonJS config is loaded.
+  const require = createRequire(import.meta.url)
+  const path = require.resolve("../electron-builder.config.cjs")
+  delete require.cache[path]
+  const config = require(path)
+  delete require.cache[path]
+  expect(config.publish.channel).toBe(channel === "nightly" ? "nightly" : "latest")
+  expect(config.appId).toBe("com.tenuvault.desktop")
+  expect(config.productName).toBe("TenuVault")
+  expect(require("../package.json").productName).toBe("TenuVault")
+  expect(config.nsis.deleteAppDataOnUninstall ?? false).toBe(false)
+})
+
+function openProfile(profile = root) {
+  const file = join(profile, "app-state.bin")
   const encrypt = vi.fn(cipher.encrypt)
   const state = new SecureStore(file, { ...cipher, encrypt })
   state.open()
@@ -88,20 +106,68 @@ it("lists and decrypts every TVB1 and TVB2 blob written by 0.5.x without invento
 })
 
 it("keeps the stored keyring when the upgraded profile opens and reads backup settings", async () => {
-  const { file, state, encrypt, keys, local } = openProfile()
+  const { file, encrypt, keys, local } = openProfile()
   const original = readFileSync(join(fixture, "app-state.bin"))
   const serialized: string = JSON.parse(original.toString())["backup.keyring"]
   const expected: string[] = JSON.parse(serialized)
   expect(expected).toHaveLength(2)
   expect(keys.existingKeyring().map(key => key.toString("base64"))).toEqual(expected)
   expect(keys.keyring().map(key => key.toString("base64"))).toEqual(expected)
-  expect(await readBackupSettings(local, keys, state)).toMatchObject({ hasLocalBackups: true })
+  expect(await readBackupSettings(local, keys)).toMatchObject({ hasLocalBackups: true })
   expect(encrypt).not.toHaveBeenCalled()
   expect(readFileSync(file)).toEqual(original)
 
-  // An unrelated setting can re-encrypt app state while preserving the existing key order.
-  state.set("unrelated-setting", "updated")
-  expect(openProfile().state.get("backup.keyring")).toBe(serialized)
+  // Channel changes re-encrypt app state. Re-open it at each step, including the return to stable.
+  for (const nightlyUpdates of [true, false]) {
+    new Preferences(openProfile().state).set({ nightlyUpdates })
+    const reopened = openProfile()
+    expect(reopened.state.get("backup.keyring")).toBe(serialized)
+    expect(await localInventoryProblem(new LocalBlobStore(local, reopened.keys.keyring()), local, tenant)).toBeNull()
+  }
+})
+
+it.each(["[]", '{"backup.keyring":null}'])("refuses to create a replacement key for malformed state %s", async (json) => {
+  const file = join(root, "app-state.bin")
+  writeFileSync(file, json)
+  const keys = new BackupKeys(new SecureStore(file, cipher))
+  await expect(readBackupSettings(join(root, "local"), keys)).rejects.toThrow(UnreadableStoreError)
+  expect(() => keys.importRecoveryKey("TVK1." + Buffer.alloc(32, 1).toString("base64url"))).toThrow(UnreadableStoreError)
+  expect(readFileSync(file, "utf8")).toBe(json)
+})
+
+it("requires a complete recovery export after switching back to a previously saved key", async () => {
+  const { keys, local } = openProfile()
+  const [current, previous] = keys.existingKeyring()
+  const source = openProfile(join(root, "source"))
+  source.keys.importRecoveryKey("TVK1." + current!.toString("base64url"))
+  const partial = source.keys.prepareRecoveryExport()
+  source.state.setMany(partial.record)
+  expect(source.keys.recoveryExportRecorded()).toBe(true)
+
+  source.keys.importRecoveryKey("TVK1." + previous!.toString("base64url"))
+  source.keys.importRecoveryKey(partial.recoveryKey)
+  expect(await readBackupSettings(local, source.keys)).toMatchObject({
+    keyFingerprint: partial.fingerprint, recoveryExported: false,
+  })
+  const complete = source.keys.prepareRecoveryExport()
+  source.state.setMany(complete.record)
+  expect(openProfile(join(root, "source")).keys.recoveryExportRecorded()).toBe(true)
+
+  const fresh = join(root, "reinstalled")
+  const reinstalled = openProfile(fresh)
+  const inventory = () => new LocalBlobStore(local, openProfile(fresh).keys.keyring())
+  expect((await readBackupSettings(local, reinstalled.keys)).hasLocalBackups).toBe(true)
+  expect(await localInventoryProblem(inventory(), local, tenant)).toContain("key this device does not have")
+  reinstalled.keys.importRecoveryKey(partial.recoveryKey)
+  expect((await inventory().damage(account, BACKUP_CONTAINER)).files).toHaveLength(4)
+  reinstalled.keys.importRecoveryKey(complete.recoveryKey)
+  const recovered = inventory()
+  expect(await localInventoryProblem(recovered, local, tenant)).toBeNull()
+  expect(await recovered.list(account, BACKUP_CONTAINER)).toHaveLength(8)
+  for (const folder of [older, newer]) {
+    const { data } = await recovered.get(account, BACKUP_CONTAINER, `${folder}/${policyNames[0]}`)
+    expect(JSON.parse(data.toString())).toEqual(alpha)
+  }
 })
 
 it("opens an older sealed Azure blob with the retained key and reads plain Azure JSON", async () => {

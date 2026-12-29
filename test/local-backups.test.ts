@@ -114,11 +114,11 @@ describe("encrypted local backups", () => {
     const localFolder = "/unavailable-backups"
     vi.mocked(fileSystem.readdir).mockRejectedValue(Object.assign(new Error("Backup folder unavailable"), { code }))
     vi.spyOn(console, "warn").mockImplementation(() => {})
-    expect(await readBackupSettings(localFolder, keys, store)).toEqual({
+    expect(await readBackupSettings(localFolder, keys)).toEqual({
       localFolder, keyFingerprint, recoveryExported: false, hasLocalBackups: null,
     })
     store.set("backup.recovery-exported", keyFingerprint)
-    expect(await readBackupSettings(localFolder, keys, store)).toEqual({
+    expect(await readBackupSettings(localFolder, keys)).toEqual({
       localFolder, keyFingerprint, recoveryExported: true, hasLocalBackups: null,
     })
   })

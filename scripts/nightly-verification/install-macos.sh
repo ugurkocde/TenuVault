@@ -2,6 +2,10 @@
 # Installs a published macOS nightly as users get it and verifies its signature and notarization.
 #
 #   install-macos.sh <folder with the release's dmg and zip files> [install folder, default /Applications] [--require-all]
+#   install-macos.sh <absolute update zip> <install folder> --upgrade-zip
+#
+# The upgrade check installs one update zip at a time and prints the executable on the last line.
+# Earlier versions did not ship the current helpers. Their individual checks stay in the nightly run.
 #
 # For this Mac's architecture: the disk image is mounted (its license agreement accepted), the app
 # is copied to the install folder as a user drags it, and the app is checked before anything runs
@@ -27,9 +31,8 @@ esac
 work=$(mktemp -d)
 trap 'hdiutil detach "$work/mount" -quiet 2>/dev/null || true; rm -rf "$work"' EXIT
 
-verify() {
+verify_helpers() {
   local app="$1"
-  codesign --verify --deep --strict "$app"
   local plist="$app/Contents/Library/LaunchDaemons/com.tenuvault.desktop.capture.plist"
   plutil -lint "$plist"
   if [ "$(plutil -extract BundleProgram raw "$plist")" != "Contents/MacOS/tenuvault-capture" ]; then
@@ -53,8 +56,17 @@ verify() {
       echo "::error::Missing hardened runtime for $helper in $app"; exit 1
     fi
   done
+}
+
+verify() {
+  local app="$1"
+  codesign --verify --deep --strict "$app"
+  if [ "$require_all" != --upgrade-zip ]; then verify_helpers "$app"; fi
   local details
   details=$(codesign -dv --verbose=4 "$app" 2>&1)
+  if [ "$require_all" = --upgrade-zip ] && ! grep -Fxq 'Identifier=com.tenuvault.desktop' <<< "$details"; then
+    echo "::error::Unexpected bundle identifier for $app"; exit 1
+  fi
   if ! grep -q '^Authority=Developer ID Application: ' <<< "$details"; then
     echo "::error::$app is not signed with a Developer ID Application certificate"; exit 1
   fi
@@ -76,7 +88,7 @@ verify() {
 mount() {
   mkdir -p "$work/mount"
   # The disk image shows the license agreement first; accept it as a user does.
-  printf "Y\n" | PAGER=cat hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$work/mount" "$1" > /dev/null
+  printf "Y\n" | PAGER="cat" hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$work/mount" "$1" > /dev/null
 }
 
 verify_zip() {
@@ -86,6 +98,24 @@ verify_zip() {
   verify "$work/zip/TenuVault.app"
   echo "Verified $(basename "$1")"
 }
+
+copy_verified_app() {
+  mkdir -p "$target"
+  rm -rf "$target/TenuVault.app"
+  ditto "$1" "$target/TenuVault.app"
+}
+
+if [ "$require_all" = --upgrade-zip ]; then
+  if [[ "$downloads" != /*-mac-"$arch".zip || ! -f "$downloads" || -z "$2" ]]; then
+    echo "::error::Expected an absolute path to the $arch update zip and an install folder"; exit 1
+  fi
+  verify_zip "$downloads"
+  copy_verified_app "$work/zip/TenuVault.app"
+  verify "$target/TenuVault.app"
+  cd "$target"
+  echo "$PWD/TenuVault.app/Contents/MacOS/TenuVault"
+  exit 0
+fi
 
 # Every published file must be there before anything is checked or installed.
 if [ "$require_all" = --require-all ]; then
@@ -101,9 +131,7 @@ zip=$(ls "$downloads"/*-mac-"$arch".zip)
 # The disk image's app is checked before it is copied, the copy again before anything runs it.
 mount "$dmg"
 verify "$work/mount/TenuVault.app"
-mkdir -p "$target"
-rm -rf "$target/TenuVault.app"
-ditto "$work/mount/TenuVault.app" "$target/TenuVault.app"
+copy_verified_app "$work/mount/TenuVault.app"
 hdiutil detach "$work/mount" -quiet
 echo "Installed $(basename "$dmg") to $target/TenuVault.app"
 verify "$target/TenuVault.app"

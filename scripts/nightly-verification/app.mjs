@@ -35,16 +35,18 @@ function startHere(appPath, args) {
 
 /**
  * Starts the installed app with `profile` as its user data folder and connects to its window.
+ * The installer upgrade test passes null on a disposable runner to exercise the real default path.
  * Rejects with the app log when the window never appears, naming the credential store when the
  * app reported that it could not encrypt, and when it is not NIGHTLY_VERIFY_VERSION (unless
  * checkVersion is false, as for releasing an activation whatever runs). `start` runs it on another
  * computer, with the DevTools port forwarded (scripts/app-sign-in-e2e); updatesManaged is false
  * where the DisableAutoUpdate policy is not set.
  */
-export async function launch(appPath, profile, shotsDir, { checkVersion = true, start = startHere, updatesManaged = true } = {}) {
+export async function launch(appPath, profile, shotsDir, { checkVersion = true, expectedVersion = process.env.NIGHTLY_VERIFY_VERSION, start = startHere, updatesManaged = true, extraArgs = [] } = {}) {
   mkdirSync(shotsDir, { recursive: true })
   const port = 9300 + Math.floor(Math.random() * 500)
-  const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`]
+  const args = [`--remote-debugging-port=${port}`, ...extraArgs]
+  if (profile !== null) args.push(`--user-data-dir=${profile}`)
   if (process.platform === "darwin" && process.env.NIGHTLY_VERIFY_MOCK_KEYCHAIN === "1") args.push("--use-mock-keychain")
   const { child, kill } = start(appPath, args, port)
   let log = ""
@@ -215,7 +217,7 @@ export async function launch(appPath, profile, shotsDir, { checkVersion = true, 
   await send("Runtime.enable")
   // The nightly under test, not an update it may have installed (the workflow sets the
   // DisableAutoUpdate policy, as managed deployments do).
-  const expected = process.env.NIGHTLY_VERIFY_VERSION
+  const expected = expectedVersion
   if (expected && checkVersion) {
     let version = null
     for (let attempt = 0; attempt < 60 && !version && !exited; attempt++) {
@@ -224,7 +226,7 @@ export async function launch(appPath, profile, shotsDir, { checkVersion = true, 
     }
     if (version !== expected) {
       kill()
-      throw new Error(`The running app is version ${version ?? "unknown"}, not the nightly under test ${expected}.`)
+      throw new Error(`The running app is version ${version ?? "unknown"}. Expected ${expected}.`)
     }
     // And the policy the workflow set is the one the app sees, so it cannot update itself.
     const managed = (await evaluate("window.tenuvault?.preferences?.get?.()").catch(() => null))?.autoUpdateManaged

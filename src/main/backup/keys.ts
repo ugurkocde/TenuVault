@@ -2,8 +2,18 @@ import { createHash, randomBytes } from "node:crypto"
 import type { KeyValueStore } from "../storage/secure-store"
 
 const KEYRING = "backup.keyring"
+const EXPORTED_KEY = "backup.recovery-exported"
+const EXPORTED_BUNDLE = "backup.recovery-bundle"
 const RECOVERY_PREFIX = "TVK1."
 const BUNDLE_PREFIX = "TVK2."
+
+function encodeBundle(keys: Buffer[]): string {
+  return BUNDLE_PREFIX + keys.map((key) => key.toString("base64url")).join(".")
+}
+
+function bundleDigest(bundle: string): string {
+  return createHash("sha256").update(bundle).digest("hex")
+}
 
 /**
  * Encryption keys for backups stored on this device.
@@ -29,7 +39,18 @@ export class BackupKeys {
   existingKeyring(): Buffer[] { return this.read() }
 
   exportRecoveryKey(): string {
-    return BUNDLE_PREFIX + this.keyring().map((key) => key.toString("base64url")).join(".")
+    return encodeBundle(this.keyring())
+  }
+
+  /** Capture the file and its receipt together. An import can finish while the file is being saved. */
+  prepareRecoveryExport() {
+    const keys = this.keyring()
+    const fingerprint = this.keyFingerprint(keys[0]!)
+    const recoveryKey = encodeBundle(keys)
+    return {
+      fingerprint, recoveryKey,
+      record: { [EXPORTED_KEY]: fingerprint, [EXPORTED_BUNDLE]: bundleDigest(recoveryKey) },
+    }
   }
 
   importRecoveryKey(recoveryKey: string): void {
@@ -53,9 +74,13 @@ export class BackupKeys {
   }
 
   /** Checking readiness must never create a new key or return a key identifier to a client. */
-  recoveryExportRecorded(): boolean | null {
-    const current = this.existingKeyring()[0]
-    return current ? this.store.get("backup.recovery-exported") === this.keyFingerprint(current) : null
+  recoveryExportRecorded(coverage: "all" | "current" = "all"): boolean | null {
+    const keys = this.existingKeyring()
+    if (!keys.length) return null
+    if (this.store.get(EXPORTED_KEY) !== this.keyFingerprint(keys[0]!)) return false
+    // Older versions only recorded the active key. That covers a single-key profile and
+    // new secondary copies, but cannot prove that the export includes every older key.
+    return coverage === "current" || keys.length === 1 || this.store.get(EXPORTED_BUNDLE) === bundleDigest(encodeBundle(keys))
   }
 
   private keyFingerprint(key: Buffer): string {
