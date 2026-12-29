@@ -364,7 +364,7 @@ describe("License page after a used tenant trial", () => {
       trialEndsAt: new Date(Date.now() + 9 * DAY).toISOString(), trialAcknowledged: false, trialRefusal: undefined, trialRefusalPermanent: false })
     const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [running, used()] })
     expect(buyButtons(container)).toHaveLength(1)
-    expect(occurrences(container, "Questions, or need a quote")).toBe(1)
+    expect(occurrences(container, "waiting for purchase approval")).toBe(1)
     expect(container.textContent).toContain("Use Community instead")
   })
   it("keeps the extension offer and shows one Buy Pro when the trial ran out with the extension available", async () => {

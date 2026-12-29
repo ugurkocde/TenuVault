@@ -29,7 +29,9 @@ export function liveReader(tenantId: string, graph: GraphCall, signal: AbortSign
   const check = () => signal.throwIfAborted()
   const get = async (path: string, options: ReadOptions = {}) => {
     check()
-    if (!/^[a-z]/i.test(path) || /[\\#]/.test(path) || path.includes("://") || ++calls > 5000 || remaining <= 0)
+    // Settings Catalog reads settings and assignments separately for every
+    // policy. Leave room for both, paging, and group lookups in large tenants.
+    if (!/^[a-z]/i.test(path) || /[\\#]/.test(path) || path.includes("://") || ++calls > 12_000 || remaining <= 0)
       throw Error("Invalid or excessive configuration read")
     // A GET may still be in flight or waiting for Retry-After. Stop waiting
     // immediately and prevent the caller from starting any further attempts.

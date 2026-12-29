@@ -44,10 +44,10 @@ it("keeps a legacy destination encrypted and allocates a different queue when ch
   const legacy = { id: randomUUID(), location }
   store.set("copies." + tenant, JSON.stringify(legacy))
   expect(sameCopyLocation(location, { ...location, format: "encrypted" })).toBe(true)
-  expect(() => copies.configure(tenant, location)).toThrow("recovery key")
+  expect(() => copies.configure(tenant, location, legacy.id)).toThrow("recovery key")
   await expect(copies.review(tenant, "a".repeat(64) + ".json", "")).rejects.toThrow("Choose a recovery object")
   expect(copies.config(tenant)).toEqual(legacy)
-  copies.configure(tenant, checkedS3({ ...location, format: "json" }))
+  copies.configure(tenant, checkedS3({ ...location, format: "json" }), legacy.id)
   expect(copies.config(tenant)!.id).not.toBe(legacy.id)
   expect(JSON.parse(store.get("copies." + tenant)!)).not.toHaveProperty("id")
   await expect(copies.review(tenant, entry.catalog, "")).rejects.toThrow("Choose a recovery object")

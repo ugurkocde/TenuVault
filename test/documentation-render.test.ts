@@ -70,7 +70,7 @@ function verify(text: string) {
 }
 
 describe("report limits", () => {
-  it.each([["paragraph", 25_000], ["value", 60_000]] as const)("accepts exactly the %s limit", (mode, limit) => {
+  it.each([["paragraph", 25_000], ["value", 320_000]] as const)("accepts exactly the %s limit", (mode, limit) => {
     const clean = createReportText(mode)
     for (let i = 0; i < limit; i++) clean("x")
     expect(() => clean("x")).toThrow("Report is too large")
@@ -83,11 +83,11 @@ describe("report limits", () => {
     expect(() => clean("")).toThrow("Report has too many lines")
   })
 
-  it("allows 30,000 characters per value up to 2,000,000 total", () => {
-    const clean = createReportText("value")
+  it.each([["paragraph", 2_000_000], ["value", 12_000_000]] as const)("allows 30,000 characters per %s up to its total limit", (mode, limit) => {
+    const clean = createReportText(mode)
     const chunk = "x".repeat(30_000)
-    for (let i = 0; i < 66; i++) clean(chunk)
-    clean("x".repeat(20_000))
+    for (let i = 0; i < Math.floor(limit / chunk.length); i++) clean(chunk)
+    clean("x".repeat(limit % chunk.length))
     expect(() => clean("x")).toThrow("Report is too large")
   })
 
@@ -99,6 +99,7 @@ describe("report limits", () => {
     expect(checkReportOutput(pdf, "pdf")).toBe(pdf)
     expect(() => checkReportOutput(Buffer.alloc(0), "docx")).toThrow("Invalid report size")
     expect(() => checkReportOutput(bytes, "docx")).toThrow("Invalid report size")
+    expect(checkReportOutput(bytes, "docx", true)).toBe(bytes)
     expect(() => checkReportOutput(Buffer.from("invalid"), "pdf")).toThrow("Invalid report size")
   })
 })

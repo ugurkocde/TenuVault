@@ -31,7 +31,7 @@ import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { ScheduleFields } from "./ScheduleFields"
 import { CloudBackupSettings } from "./CloudBackupSettings"
 import { StorageChooser, type StorageChooserDraft } from "./StorageChooser"
-import { INTUNE_TYPES } from "../../shared/intune/registry"
+import { BackupScopeSummary, type ScopeContext } from "./BackupScopeSummary"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
 import { includedTypes, normalizeScope, presetOf, type BackupScope } from "../../shared/intune/scope"
 import { connectionNeedsMethod, type TenantConnection } from "../../shared/tenant-connection"
@@ -504,11 +504,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   )
 }
 
-function scopeText(scope: BackupScope): string {
+function scopeText(scope: BackupScope, selection: ServiceSelection): string {
   const preset = presetOf(scope)
   if (preset === "everything") return uiText("settings.everything")
   if (preset === "policies") return uiText("settings.everythingExceptApps")
-  return uiText("settings.chosenOfTotalTypes", { chosen: includedTypes(normalizeScope(scope)).length, total: INTUNE_TYPES.length })
+  return uiText("settings.chosenOfTotalTypes", { chosen: includedTypes(scope, selection).length, total: includedTypes({ excluded: [] }, selection).length })
 }
 
 /** What the tenant backs up automatically, and the starting point of manual backups. */
@@ -517,6 +517,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [isSaved, setIsSaved] = useState(false)
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
+  const [readerCoverage, setReaderCoverage] = useState<ScopeContext["readerCoverage"]>()
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -526,6 +527,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
     setLoadError(null)
     bridge.backups.scope(tenantId).then((setting) => {
       setSelection(setting.selection ?? DEFAULT_SELECTION)
+      setReaderCoverage(setting.readerCoverage)
       setSaved(setting.scope)
       setScope(setting.scope)
       setIsSaved(setting.saved)
@@ -559,8 +561,8 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
       onSaved?.()
       toast(
         hasCloud
-          ? ui("settings.tenantNameNowBacksUp", { tenantName, scope: scopeText(setting.scope).toLocaleLowerCase(uiLanguage()) })
-          : ui("settings.tenantNameNowBacksUpScope", { tenantName, scope: scopeText(setting.scope).toLocaleLowerCase(uiLanguage()) }),
+          ? ui("settings.tenantNameNowBacksUp", { tenantName, scope: scopeText(setting.scope, selection).toLocaleLowerCase(uiLanguage()) })
+          : ui("settings.tenantNameNowBacksUpScope", { tenantName, scope: scopeText(setting.scope, selection).toLocaleLowerCase(uiLanguage()) }),
         "success",
       )
     } catch (error) {
@@ -580,20 +582,21 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
           <h2 className="text-base font-medium text-gray-900">{ui("settings.2WhatToBackUp")}</h2>
           <p className="truncate text-sm text-gray-500">
             {isSaved
-              ? ui("settings.scopeUsedByBackupsOn", { scope: scopeText(saved) })
-              : ui("settings.scopeDefaultUsedByBackups", { scope: scopeText(saved) })}
+              ? ui("settings.scopeUsedByBackupsOn", { scope: scopeText(saved, selection) })
+              : ui("settings.scopeDefaultUsedByBackups", { scope: scopeText(saved, selection) })}
           </p>
         </div>
         {!editingScope && (
           <Button variant="outline" size="sm" onClick={() => setEditingScope(true)}>{ui("common.edit")}</Button>
         )}
       </div>
+      {!editingScope && <div className="mt-3"><BackupScopeSummary selection={selection} value={saved} tenantId={tenantId} readerCoverage={readerCoverage} /></div>}
       {editingScope && (
         <div className="mt-4 space-y-4 border-t border-gray-100 pt-4">
           <p className="text-sm text-gray-500">
             {ui("settings.usedByBackupsOnThis")}
           </p>
-          <BackupScopePicker selection={selection} value={scope} onChange={setScope} disabled={saving} />
+          <BackupScopePicker tenantId={tenantId} readerCoverage={readerCoverage} selection={selection} value={scope} onChange={setScope} disabled={saving} />
           <div className="flex items-center gap-3">
             <Button disabled={!dirty || empty || saving} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

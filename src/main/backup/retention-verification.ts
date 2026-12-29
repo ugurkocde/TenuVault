@@ -1,4 +1,4 @@
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
+import { COPY_HOLD, COPY_READY, BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
 import { hasCompleteMembership, parseAssignedGroupsFile } from "../../shared/intune/assigned-groups"
 import { AUDIT_ARCHIVE_FILE, auditArchive } from "../../shared/intune/audit-archive"
 import { largeIndexes, type LargeEntry } from "../../shared/large-backup"
@@ -10,8 +10,10 @@ import type { OwnershipFile } from "../../shared/backup-ownership"
 import { type BlobWriter, type RetentionBlob } from "./blob-writer"
 import { retentionIdentity, type VerificationProgress } from "./retention-progress"
 import { BackupFingerprintMismatch, largeFiles } from "./large-files"
+import { matchesStagingRecord } from "./copy-staging"
 
 export interface VerifiedHalf {
+  staging?: boolean
   blobs: Map<string, string>
   listing: Awaited<ReturnType<BlobWriter["listFolder"]>>
   counts: Map<string, number>
@@ -26,6 +28,7 @@ export class RetentionManifestMismatch extends Error {}
 export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: Record<string, unknown> | null, listing?: VerifiedHalf["listing"], expectedOwner?: OwnershipFile, progress?: VerificationProgress, keyFingerprint?: string): Promise<VerifiedHalf> {
   listing ??= await storage.listFolder(prefix)
   const remaining = new Set(listing.blobs)
+  const staging = remaining.has(prefix + COPY_HOLD) && !remaining.has(prefix + COPY_READY)
   const blobs = new Map<string, string>()
   const listedIdentities = [...remaining].sort().map(name => [name, listing.etags.get(name)])
   const receiptIdentity = (evidence: unknown[]) => retentionIdentity([prefix, ...evidence, keyFingerprint])
@@ -34,7 +37,7 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
   // Older receipts did not record group coverage. Re-read those files once.
   if (listedIdentity && progress?.complete?.identity === listedIdentity &&
     (manifest?.AssignedGroups === undefined || progress.complete.completeGroups !== undefined)) {
-    return { blobs: new Map(listing.etags), listing, counts: new Map(progress.complete.counts), completeGroups: progress.complete.completeGroups }
+    return { blobs: new Map(listing.etags), listing, counts: new Map(progress.complete.counts), completeGroups: progress.complete.completeGroups, staging }
   }
   // A sealed read is reusable only if it was opened with the keyring in the receipt.
   let unmatchedAuthentication = 0
@@ -153,7 +156,9 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
   for (const path of remaining) {
     const name = path.slice(prefix.length)
     const value = await read(name)
-    if (name === BACKUP_OWNER_FILE || name === BACKUP_RUN_RECORD_FILE) {
+    if (name === COPY_HOLD || name === COPY_READY) {
+      if (!matchesStagingRecord(value, prefix.slice(0, -1), manifest?.TenantId, manifest?.RunId)) reject(name)
+    } else if (name === BACKUP_OWNER_FILE || name === BACKUP_RUN_RECORD_FILE) {
       if (Array.isArray(value)) reject(name)
     } else if (name === AUDIT_ARCHIVE_FILE && manifest?.AuditArchiveWarning === true) {
       // A write without an answer left a file the manifest never named. The backup itself does not need it.
@@ -188,5 +193,5 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
     progress.complete = { identity: listedIdentity, counts: [...counts], completeGroups }
     progress.files = {}
   }
-  return { blobs, listing, counts, completeGroups }
+  return { blobs, listing, counts, completeGroups, staging }
 }

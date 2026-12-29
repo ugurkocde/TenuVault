@@ -38,7 +38,7 @@ export function parseRecoveryIndex(text: string, tenant: string): RecoveryIndex 
   return { destination, entries: entries.sort((a, b) => b.capturedAt.localeCompare(a.capturedAt)) }
 }
 
-export async function readRecoveryIndex(path: string, tenant: string) {
+export async function readRecoveryIndex(path: string, tenant: string, expected?: string) {
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK)
   try {
     const info = await file.stat()
@@ -50,7 +50,7 @@ export async function readRecoveryIndex(path: string, tenant: string) {
       if (!bytesRead) break
       offset += bytesRead
     }
-    if (offset !== info.size) throw new Error(invalid)
+    if (offset !== info.size || (expected !== undefined && !buffer.subarray(0, offset).equals(Buffer.from(expected)))) throw new Error(invalid)
     return parseRecoveryIndex(buffer.toString("utf8", 0, offset), tenant)
   } finally { await file.close() }
 }

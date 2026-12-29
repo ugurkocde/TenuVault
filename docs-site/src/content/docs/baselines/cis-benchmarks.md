@@ -62,7 +62,7 @@ Each pack setting gets one result:
 | Result | Meaning |
 | --- | --- |
 | **Present** | Every occurrence of the setting in your tenant has the recommended value. |
-| **Different** | At least one occurrence has another value. |
+| **Different** | At least one policy has another value, even if it is unassigned or targets an exception group. |
 | **Missing** | No Settings Catalog policy configures the setting. |
 | **Review** | The pack holds alternative values for the setting. Choose the profile that applies to you. |
 
@@ -78,11 +78,17 @@ The readiness view shows each Level of the benchmark:
 * **Manual recommendations**, **Not assessed, in the benchmark pack** and **Not covered by the benchmark pack** list the recommendations TenuVault does not check. Manual recommendations need a manual check by design. Recommendations marked **Not assessed** are automated in CIS terms and in the pack, but the pack does not hold every setting they name. Recommendations marked **Not covered** are automated in CIS terms but not covered by the pack. All of them show their CIS description, impact, audit and remediation text when the delivered list includes it, for you to check them yourself. Each is marked **Remediation: manual action** with the reason.
 * The **Findings** list starts on **Open** when there are gaps. Choose **All settings** to include matches. Search by setting or policy, filter by result or Level, or select **Group by policy**. The Level filter appears when both Levels are present. Only **Different** and **Missing** findings have a checkbox; **Present** and **Review** findings cannot be selected. Saved assessments are read-only. Run the assessment again to select findings.
 * **Follow-up.** On Pro and Enterprise, expand a finding to save an owner, due date and local note. These follow the same setting across runs of this benchmark, version and Level in this tenant. They leave the score unchanged. Clear all three fields and save to remove them.
-* **Exclusions.** On Pro and Enterprise, select findings and click **Exclude from score** to record an accepted exception with an owner, a reason and an expiry date. The pass rate with exclusions is shown next to the raw rate.
+* **Exclusions.** On Pro and Enterprise, select findings and click **Exclude from score** to record an accepted exception with an owner, a reason and an expiry date. The pass rate with exclusions appears alongside the unchanged raw rate. An active exception also blocks fixes and whole-policy deployments of the protected setting. TenuVault checks again before applying a saved plan or retrying it.
 
 Every readiness view and report carries the CIS notice: "Not all recommendations from the CIS Benchmarks are included in this tool. Please refer to the CIS website to access the free CIS Benchmarks PDFs for manual assessment instructions." with a link to [https://www.cisecurity.org/cis-benchmarks](https://www.cisecurity.org/cis-benchmarks).
 
-A configuration match is evidence for review. It does not prove that the setting is assigned to the right devices or enforced on them.
+### Review conflicting assignments
+
+Suppose one policy blocks notifications for **All users** except a group of five people. A second policy allows notifications for that group. The result is **Different** because both values exist. Expand the finding to see the policies and their targets. **Check targeting** highlights that one policy explicitly excludes the group targeted by the other. Verify the exception in Intune before making a change.
+
+TenuVault also flags policies that share a target or leave a conflicting value unassigned. Different group IDs can include the same people. Filters, unsupported targets and unavailable assignments can leave the overlap unknown. The assessment does not measure how many devices received or enforced a value.
+
+An Intune group exclusion changes targeting. It never grants a CIS score exception automatically. Use **Exclude from score** only if you accept the finding for the entire benchmark setting in that policy and Level. The exception changes the adjusted score without editing Intune assignments.
 
 When storage fills up, **Remove older assessments** keeps the newest ten runs and any older ones needed for waiting re-checks. To free more space, open **Saved assessments** and delete individual runs. The confirmation names any re-check that would lose its source.
 
@@ -99,7 +105,7 @@ Expand a finding to see the recommended value beside the observed values. **Manu
 On a current assessment, click **Fix** beside a finding or select several findings and click **Fix**. Check the tenant, policy names, values and assignment scope in the dialog.
 
 * **Create a new policy** is the default for **Missing**. A new policy starts unassigned. If another policy still sets a different value, assigning both to the same devices can cause a conflict. Check the policies named in the warning.
-* **Replace the setting** is the default for **Different**. It updates the policies that hold the setting and keeps their assignments. Check every affected group before proceeding.
+* **Replace the setting** is the default for **Different**. If several policies hold the setting, select each differing policy you intend to change. Policies that already match are omitted from the choices. Unselected policies keep their values and each updated policy keeps its assignments. Check every affected group before proceeding.
 
 The conflict check covers Settings Catalog policies. It does not report the same setting in an older template or an endpoint security intent. Check those separately in Intune before assigning a new policy.
 
@@ -158,9 +164,9 @@ Open **Export** in the results header:
 
 | Export | Content |
 | --- | --- |
-| **PDF report** | Readiness per Level, recommendation results, Manual, Not assessed and Not covered recommendations, exceptions, and the remediation indication of each recommendation. |
-| **Findings CSV** and **Findings JSON** | One row per pack setting with its result, the observed tenant policies, their assignment evidence and its remediation indication. The CSV starts with the disclosure rows, then an empty row, then the table. |
-| **Readiness CSV** and **Readiness JSON** | The readiness figures per Level, the recommendation results and the Manual, Not assessed and Not covered recommendations, each with its remediation indication. The Readiness CSV names the automated recommendations TenuVault does not check in its **Not assessed or not covered** column. |
+| **PDF report** | Readiness per Level, recommendation results, Manual, Not assessed and Not covered recommendations, assignment reviews, exceptions, and the remediation indication of each recommendation. |
+| **Findings CSV** and **Findings JSON** | One row per pack setting with its raw result, observed tenant policies, assignment evidence and targets, assignment review, score exclusion status and remediation indication. The CSV starts with the disclosure rows, then an empty row, then the table. |
+| **Readiness CSV** and **Readiness JSON** | The readiness figures per Level, assignment reviews with the observed policies and targets, the recommendation results and the Manual, Not assessed and Not covered recommendations, each with its remediation indication. The Readiness CSV names the automated recommendations TenuVault does not check in its **Not assessed or not covered** column. |
 
 Every CIS export, including the saved assessments JSON and the coverage export, carries the certified scope, the limits of remediation and the CIS notice with its link.
 

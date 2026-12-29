@@ -9,8 +9,9 @@ import { parseRecoveryIndex, readRecoveryIndex } from "./managed-backup/recovery
 import { ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
-import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
-import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
+import { writeStagingRecord, type StagingHold } from "./backup/copy-staging"
+import { DesktopCopies, checkedS3, copyHoldAlerts, copyRequestTenant, sameCopyLocation } from "./managed-backup/desktop"
+import { copyDestinations, copyLabel, unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
 import { mcpDefaultExecFileRunner, mcpIsSupportedClientId } from "./mcp/client-install"
@@ -104,12 +105,12 @@ import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
 import { nativeText, setMainLanguage, setupScriptFile } from "./language"
 import { known, resolveLanguage, say, sayLocale, type LanguagePreference } from "../shared/localize"
 import { dialog, noticeText } from "./native-dialog"
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
+import { app, autoUpdater as nativeUpdater, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, safeStorage, session, shell } from "electron"
 import { createChromiumFetch } from "./chromium-fetch"
 import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } from "./proxy-auth"
 import { basename, dirname, join } from "node:path"
 import type { ApiRequest, AppPreferences, BackupRetention, ScheduleInput, SignedInAccount } from "../shared/ipc"
-import { BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
+import { COPY_READY, BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
 import { captureDownloadAudit, createAuditRecorder } from "./api/audit"
 import { setAuditOutboxStore } from "../portal/lib/audit/outbox"
 import { backupRoutes, surfaceTokenErrors } from "./api/desktop-routes"
@@ -186,7 +187,7 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisRemediation
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { savedRetentionPolicy } from "../shared/backup-retention"
-import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
+import { allows, allowsSecondaryCopies, effectiveRetentionDays, PlanRequired } from "../shared/plans"
 import { hasEncryptedStores, LateResultError, osCipher } from "./storage/os-cipher"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
@@ -877,28 +878,32 @@ async function bootstrap(): Promise<void> {
     const account = actingAccount(tenantId)
     return { id: account?.username ?? "unknown", email: account?.username ?? "", name: account?.name ?? account?.username ?? "Unknown user" }
   }
-  const copies = new DesktopCopies({
+  const copyStorage = ({ tenantId, storageAccountName, auth }: Pick<StagingHold, "tenantId" | "storageAccountName" | "auth">) =>
+    new BlobWriter(bridgedFetch, storageAccountName, async () => {
+      if (isLocalAccount(storageAccountName)) return ""
+      const profile = tenantProfile(tenantId)
+      if (!profile || profile.storageAccountName !== storageAccountName) throw new Error("Primary changed")
+      if (auth === "delegated") return backupAccess.getToken(tenantId, profile.clientId, "https://storage.azure.com/.default")
+      await license.requireEntitlement(tenantId)
+      const tokens = readerScheduled(tenantId) && backupReader.tokens({ tenantId, storageAccountName, clientId: profile.clientId, trigger: "scheduled" })
+      if (!tokens) throw new Error("Verify Backup Reader")
+      const token = await tokens.storage()
+      registerStorageToken(token, tenantId)
+      return token
+    })
+  const copies: DesktopCopies = new DesktopCopies({
     store: appStore, keys: backupKeys, primary: localFolder, guard: guardBackupWrites,
     path: join(userData, "secondary-copies.sqlite"),
-    allowed: tenant => ["pro", "msp"].includes(license.plan(tenant) ?? "") && !!tenantProfile(tenant),
+    allowed: tenant => allowsSecondaryCopies(license.plan(tenant)) && !!tenantProfile(tenant),
+    busy: tenant => engine.liveRuns(tenant).length > 0,
     account: tenant => tenantProfile(tenant)?.storageAccountName,
-    source: ({ tenantId, storageAccountName, auth }) => {
-      const writer = new BlobWriter(bridgedFetch, storageAccountName, async () => {
-        if (isLocalAccount(storageAccountName)) return ""
-        const profile = tenantProfile(tenantId)
-        if (!profile || profile.storageAccountName !== storageAccountName) throw new Error("Primary changed")
-        if (auth === "delegated") return backupAccess.getToken(tenantId, profile.clientId, "https://storage.azure.com/.default")
-        await license.requireEntitlement(tenantId)
-        const tokens = readerScheduled(tenantId) && backupReader.tokens({ tenantId, storageAccountName, clientId: profile.clientId, trigger: "scheduled" })
-        if (!tokens) throw new Error("Verify Backup Reader")
-        const token = await tokens.storage()
-        registerStorageToken(token, tenantId)
-        return token
-      })
+    release: hold => writeStagingRecord(copyStorage(hold), hold, COPY_READY),
+    source: intent => {
+      const writer = copyStorage(intent)
       return path => writer.readArchiveBytes(path)
     },
   })
-  const destinations = new Map<string, string>()
+  const destinations = new Map<string, string[]>()
   const checkCopyHold = copyHoldAlerts((tenant, shared) => {
     notifyAndOpen(say("Copies are failing, retention is paused"), `${tenantProfile(tenant)?.name ?? say("This tenant")} · ${shared
       ? say("Open Storage and recovery and review Shared administration.")
@@ -921,6 +926,7 @@ async function bootstrap(): Promise<void> {
   }
   const containerPolicies = new ContainerPolicies()
   const engine = new BackupEngine({
+    copyConfigured: job => destinations.has(job.id) && allowsSecondaryCopies(license.plan(job.tenantId)),
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
       if (expected) copies.prepare(run, expected)
@@ -989,8 +995,8 @@ async function bootstrap(): Promise<void> {
       if (!job.retryOf) {
         health.runStarted(job, request)
         try {
-          const config = copies.config(job.tenantId)
-          if (config) destinations.set(job.id, config.id)
+          const ids = copies.configs(job.tenantId).map(config => config.id)
+          if (ids.length) destinations.set(job.id, ids)
         } catch { console.warn("[secondary] Check destination settings.") }
         if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
@@ -1785,7 +1791,10 @@ async function bootstrap(): Promise<void> {
       app.quit()
     },
   })
-  const updates = new Updates((status) => mainWindow?.webContents.send("updates:changed", status))
+  const updates = new Updates((status) => mainWindow?.webContents.send("updates:changed", status), appStore)
+  // Squirrel closes windows before app's before-quit. Keep close-to-tray working until
+  // the updater actually starts the quit, including when staging fails asynchronously.
+  if (process.platform === "darwin") nativeUpdater.on("before-quit-for-update", () => { quitting = true })
   let autoUpdateManaged = (app.isPackaged && !installedBySetup(process.execPath))
   handleTrusted("diagnostics:status", () => diagnostics?.status())
   handleTrusted("diagnostics:consent", (_event, where: unknown, step: unknown) => diagnostics?.consent(where, step))
@@ -1793,10 +1802,11 @@ async function bootstrap(): Promise<void> {
   handleTrusted("diagnostics:reminderShown", () => diagnostics?.reminderShown())
   handleTrusted("diagnostics:record", (_event, name: unknown, props: unknown) => diagnostics?.record(rendererEvent(name, props, () => isNetworkFolder(localFolder()))))
   const applyPreferences = (prefs: ReturnType<Preferences["get"]>) => {
+    // A refused login item must not prevent the startup update check or a channel change.
+    if (!__TV_LAB_BUILD__) updates.configure(prefs.autoUpdate && !autoUpdateManaged, prefs.nightlyUpdates)
     if (!__TV_LAB_BUILD__ && app.isPackaged) {
       app.setLoginItemSettings({ openAtLogin: prefs.startAtLogin, args: ["--hidden"] })
     }
-    if (!__TV_LAB_BUILD__) updates.configure(prefs.autoUpdate && !autoUpdateManaged, prefs.nightlyUpdates)
     void reconcileBackgroundLaunch()
   }
   const currentPreferences = (): AppPreferences => ({
@@ -2214,10 +2224,10 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("updates:status", () => updates.current())
   handleTrusted("updates:check", () => updates.check())
-  handleTrusted("updates:install", async () => {
-    if (updates.current().state !== "ready") return
-    quitting = true
-    if (!(await updates.install())) quitting = false
+  handleTrusted("updates:install", async (_event, version: unknown) => {
+    const status = updates.current()
+    if (status.state === "ready" && status.version === version) await updates.install()
+    return updates.current()
   })
   let whatsNew: WhatsNew | undefined
   handleTrusted("updates:whatsNew", () => whatsNew?.state())
@@ -2865,7 +2875,10 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("backups:scope", (_event, tenantId: unknown) => {
     if (typeof tenantId !== "string") throw new Error("Choose a tenant.")
-    return { ...scopes.get(tenantId), selection: moduleSettings.selection(tenantId) }
+    const reader = readerScheduled(tenantId) ? backupReader.status(tenantId) : null
+    const readerCoverage = reader?.state === "verified" && Date.parse(reader.notAfter) > Date.now()
+      ? { excludedTypes: reader.excludedTypes, manual: readsWithApp(tenantId) } : undefined
+    return { ...scopes.get(tenantId), selection: moduleSettings.selection(tenantId), readerCoverage }
   })
   const servicesFor = (tenantId: unknown, clientId: unknown, refresh: boolean) => {
     if (typeof tenantId !== "string" || typeof clientId !== "string") throw new Error("Choose a tenant.")
@@ -2928,8 +2941,12 @@ async function bootstrap(): Promise<void> {
       if (current?.enabled && action.policy.schedule.enabled) throw new Error("Pause the personal schedule for this tenant before enabling its shared schedule.")
     }
     if (action.action === "index") {
-      await saveRecoveryIndex(mainWindow!, id, true, async before => (await send({ action: "index", before })).index, saveLabDownload)
-      return (await send({ action: "read" })).status
+      const { destinationId } = action
+      const current = (await send({ action: "read" })).status
+      const selected = copyDestinations(current.copies).find(item => item.destinationId === destinationId)
+      const indexSaved = await saveRecoveryIndex(mainWindow!, id, true,
+        async before => (await send({ action: "index", before, destinationId })).index, saveLabDownload, selected?.location?.kind)
+      return { ...(await send({ action: "read" })).status, indexSaved }
     }
     if (action.action === "history") {
       const current = (await send({ action: "read" })).status
@@ -2973,10 +2990,13 @@ async function bootstrap(): Promise<void> {
     }
     if (action.action === "discard") {
       const current = (await send({ action: "read" })).status
-      if (current.revision !== action.expected || current.pending !== action.pending) throw new Error("Reload shared settings first.")
+      const { destinationId } = action
+      const list = copyDestinations(current.copies)
+      const selected = destinationId ? list.find(item => item.destinationId === destinationId) : list.length === 1 ? list[0] : undefined
+      if (current.revision !== action.expected || !selected || unfinishedCopies(selected) !== action.pending) throw new Error("Reload shared settings first.")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Discard pending service copies",
-        message: `Discard ${current.pending} pending copies for ${id} and stop shared copies?`,
-        detail: "Primary backups, the shared schedule and delivered objects are kept.",
+        message: `Discard ${action.pending} pending copies for ${id} and stop shared copies?`,
+        detail: [copyLabel(selected), nativeText("Primary backups, the shared schedule and delivered objects are kept.")].join("\n"),
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       return choice.response === 1 ? (await send(action)).status : current
     }
@@ -2994,14 +3014,15 @@ async function bootstrap(): Promise<void> {
     }
   }
   handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
-    const id = connectedTenant(tenant).toLowerCase()
-    if (!isGuid(id)) throw new Error("Connect a tenant first.")
-    if (action.action === "status") return copies.status(id)
-    if (action.action === "inspect") return copies.inspect(id)
+    const id = copyRequestTenant(tenant, action, connectedTenant)
+    const { destinationId } = action
+    const status = () => action.offline === true ? { pending: 0, failed: 0 } : copies.status(id)
+    if (action.action === "status") return copies.status(id, destinationId)
+    if (action.action === "inspect") return copies.inspect(id, destinationId)
     if (action.action === "history") {
-      const current = copies.status(id)
+      const current = copies.status(id, destinationId)
       if (!current.lastObject) return current
-      const text = await recoveryIndex(id, async before => copies.recoveryPage(id, before))
+      const text = await recoveryIndex(id, async before => copies.recoveryPage(id, before, destinationId))
       return { ...current, history: parseRecoveryIndex(text, id) }
     }
     if (action.action === "openIndex") {
@@ -3009,25 +3030,26 @@ async function bootstrap(): Promise<void> {
         title: "Import recovery index", properties: ["openFile"], filters: [{ name: "Recovery index", extensions: ["json"] }],
       })
       const history = filePaths[0] ? await readRecoveryIndex(filePaths[0], id) : undefined
-      return { ...copies.status(id), history }
+      return { ...status(), history }
     }
-    const saveIndex = () => saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
-    if (action.action === "index") {
-      await saveIndex()
-      return copies.status(id)
+    const saveIndex = (selected = copies.config(id, destinationId)) => {
+      if (!selected) throw new Error("Choose a secondary destination.")
+      return saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before, selected.id), saveLabDownload, selected.location.kind)
     }
+    if (action.action === "index") return { ...status(), indexSaved: await saveIndex() }
     if (action.action === "abandon") {
-      const current = copies.config(id)
+      const current = copies.config(id, destinationId)
       if (!current) return copies.status(id)
-      const pending = unfinishedCopies(copies.status(id))
-      const offer = !!copies.status(id).lastObject
+      const pending = unfinishedCopies(copies.status(id, current.id))
+      const offer = !!copies.status(id, current.id).lastObject
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
         message: `Discard ${pending} pending copies for ${id}?`,
-        detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
+        detail: [current.location.kind === "folder" ? current.location.root : `s3://${current.location.bucket}/${current.location.prefix}`,
+          nativeText("This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.")].join("\n"),
         buttons: ["Cancel", "Discard and stop", ...(offer ? ["Save recovery index first…"] : [])], cancelId: 0, defaultId: 0 })
       if (choice.response === 2) await saveIndex()
       if (choice.response === 1) {
-        if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id)) !== pending) throw new Error("The queue changed. Review it again.")
+        if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id, current.id)) !== pending) throw new Error("The queue changed. Review it again.")
         copies.abandon(id, current.id)
       }
       return copies.status(id)
@@ -3039,7 +3061,7 @@ async function bootstrap(): Promise<void> {
       } : {
         title: "Choose a secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc", "json"] }],
       })).filePaths[0] : undefined
-      if (action.action === "file" && !file) return copies.status(id)
+      if (action.action === "file" && !file) return status()
       assertLocalFolderIdle(false)
       importingArchive = true
       let close: (() => void) | undefined
@@ -3047,11 +3069,11 @@ async function bootstrap(): Promise<void> {
         const name = action.action === "recover" ? action.name : action.name || basename(file!)
         if (typeof name !== "string" || !/^[a-f0-9]{64}\.(?:tvc|json)$/.test(name)) throw new Error("Choose a recovery object")
         const json = name.endsWith(".json")
-        const archive = action.action === "recover" ? await copies.review(id, name, action.backup, action.source)
+        const archive = action.action === "recover" ? await copies.review(id, name, action.backup, action.source, destinationId)
           : await reviewStoredCopy(folderTarget(randomUUID(), action.name ? file! : dirname(file!), json), name, json ? [] : backupKeys.existingKeyring(), id, action.backup ?? "")
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
         if (action.verifyOnly === true) {
-          return { ...copies.status(id), verifiedCopy: { backupId: archive.backupId, count: archive.count } }
+          return { ...status(), verifiedCopy: { backupId: archive.backupId, count: archive.count } }
         }
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
           message: `Import ${archive.backupId} to encrypted local storage?`,
@@ -3064,16 +3086,15 @@ async function bootstrap(): Promise<void> {
           ].filter(Boolean).join("\n"),
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
         if ("path" in archive) {
-          if (await confirm()) {
-            await license.checkNewTenant(id, { retry: false })
-            await importLargeArchive(getLocalStore(), archive)
-          }
-        } else await importConfirmedArchive(getLocalStore(), archive, confirm, tenantId => license.checkNewTenant(tenantId, { retry: false }))
+          if (!await confirm()) return status()
+          await license.checkNewTenant(id, { retry: false })
+          await importLargeArchive(getLocalStore(), archive)
+        } else if (!await importConfirmedArchive(getLocalStore(), archive, confirm, tenantId => license.checkNewTenant(tenantId, { retry: false }))) return status()
+        return { ...status(), importedCopy: archive.backupId }
       } finally { close?.(); importingArchive = false }
-      return copies.status(id)
     }
     if (action.action === "retry") {
-      try { await copies.deliver(id, true) } catch (error) { throw new Error(s3ErrorMessage(error) ?? "Delivery failed. Check destination access and retry.") }
+      try { await copies.deliver(id, true, destinationId) } catch (error) { throw new Error(s3ErrorMessage(error) ?? "Delivery failed. Check destination access and retry.") }
       return copies.status(id)
     }
     let location: CopyLocation | null = null
@@ -3083,20 +3104,25 @@ async function bootstrap(): Promise<void> {
       location = { kind: "folder", root: selection.filePaths[0] }
     } else if (action.action === "s3") location = checkedS3(action.location)
     else if (action.action !== "disable") throw new Error("Invalid destination")
-    const label = !location ? "Existing copies will be kept." : location.kind === "folder" ? location.root :
-      `s3://${location.bucket}/${location.prefix}\n${nativeText(`Region ${location.region} · AWS account ${location.owner}`)}${location.kmsKey ? `\n${location.kmsKey}` : ""}`
-    const current = copies.status(id)
-    const offer = current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
+    const previous = () => location && destinationId === undefined ? undefined : copies.config(id, destinationId)
+    const current = previous()
+    if (destinationId !== undefined && current?.id !== destinationId) throw new Error("The destination changed. Review it again.")
+    const display = location ?? current?.location
+    if (!display) throw new Error("Choose a secondary destination.")
+    const label = display.kind === "folder" ? display.root :
+      `s3://${display.bucket}/${display.prefix}\n${nativeText(`Region ${display.region} · AWS account ${display.owner}`)}${display.kmsKey ? `\n${display.kmsKey}` : ""}`
+    const offer = current && copies.status(id, current.id).lastObject && (!location || !sameCopyLocation(current.location, location))
     const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
       message: location?.kind === "s3" && location.format === "json"
         ? "Send readable JSON backups here? Anyone with permission to read these objects can see sensitive settings."
         : location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
       detail: [`Tenant ${id}`, label, ...(location ? ["Creates a small .check file to verify write and read access."] : [])].map(nativeText).join("\n"), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
-    if (consent.response === 2) await saveIndex()
+    if (consent.response === 2) await saveIndex(current)
     if (consent.response === 1) {
       if (engine.liveRuns(id).length) throw new Error("Wait for this backup to finish.")
-      if (location) await copies.enroll(id, location)
-      else copies.configure(id, null)
+      if (previous()?.id !== current?.id) throw new Error("The destination changed. Review it again.")
+      if (location) await copies.enroll(id, location, destinationId)
+      else copies.configure(id, null, current?.id)
     }
     return copies.status(id)
   })
@@ -3150,7 +3176,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:setScope", (_event, tenantId: unknown, scope: unknown) => {
     if (typeof tenantId !== "string" || !scope || typeof scope !== "object") throw new Error("Choose what to back up.")
     const normalized = normalizeScope(scope as BackupScope)
-    if (includedTypes(normalized).length === 0) throw new Error("Choose at least one type to back up.")
+    if (includedTypes(normalized, moduleSettings.selection(tenantId)).length === 0) throw new Error("Choose at least one type to back up.")
     return scopes.set(tenantId, normalized)
   })
   // Every local storage request resolves the folder when it is made, so a change while a backup,
@@ -3500,10 +3526,17 @@ async function bootstrap(): Promise<void> {
     documentation.collect(tenantId, workloads, job, progress => {
       if (!event.sender.isDestroyed()) event.sender.send("documentation:progress", progress)
     })))
-  handleTrusted("documentation:exportLive", (_event, handle, indexes, format, job) =>
-    documentationAction(() => documentation.exportLive(handle, indexes, format, job)))
-  handleTrusted("documentation:savedFile", (_event, handle, job, action) =>
-    documentationAction(() => documentation.savedFile(handle, job, action, (path, command, verify) => useSavedFile(mainWindow, path, command, verify))))
+  handleTrusted("documentation:searchSettings", (_event, handle, query) =>
+    documentationAction(() => documentation.searchSettings(handle, query)))
+  handleTrusted("documentation:exportLive", (event, handle, indexes, format, job) =>
+    documentationAction(() => documentation.exportLive(handle, indexes, format, job, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send("documentation:progress", progress)
+    })))
+  handleTrusted("documentation:savedFile", (event, handle, job, action) =>
+    documentationAction(() => documentation.savedFile(handle, job, action, (path, command, verify) => {
+      if (!event.sender.isDestroyed()) event.sender.send("documentation:progress", { job, phase: "handoff" })
+      return useSavedFile(mainWindow, path, command, verify)
+    })))
   handleTrusted("documentation:preview", (_event, request, job) => documentationAction(() => documentation.preview(request, job)))
   handleTrusted("documentation:evidence", (_event, request, job) => documentationAction(() => documentation.evidence(request, job)))
   handleTrusted("documentation:evidenceBatch", (_event, requests, job) => documentationAction(() => documentation.evidenceBatch(requests, job)))

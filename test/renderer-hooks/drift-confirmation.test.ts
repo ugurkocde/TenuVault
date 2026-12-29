@@ -1,6 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, expect, it, vi } from "vitest"
 import DriftDetectionPage from "../../src/portal/app/portal/drift/page"
 
@@ -16,7 +17,7 @@ const state = vi.hoisted(() => ({
     },
     resources: { storageAccountName: "tvlocal-synthetic" },
   },
-  backups: { backups: [], loading: false, error: "" },
+  backups: { backups: [{ id: "backup-older", timestamp: "2026-10-15T10:00:00.000Z", status: "Success", totalPolicies: 1 }], loading: false, error: "" },
   result: {
     jobId: "job",
     lastScan: "2026-10-17T10:05:00.000Z",
@@ -37,6 +38,7 @@ const state = vi.hoisted(() => ({
       fromBackup: i ? "backup-older" : "backup-old",
       toBackup: "backup-new",
       backupFile: folder + "/item.json",
+      reviewAssignments: i === 1,
       changes: [{ field: "passwordMinimumLength", oldValue: 8, newValue: 12 }],
     })),
   },
@@ -76,6 +78,71 @@ afterEach(() => {
   state.result.jobId = "job"
   state.tenant.credentials.tenantId = "11111111-1111-4111-8111-111111111111"
   state.tenant.resources.storageAccountName = "tvlocal-synthetic"
+})
+
+it.each(["replace", "wrong ID", "missing hash", "stale", "copy via menu", "copy via radio"])("reviews one policy with assignments from its category baseline (%s)", async scenario => {
+  const path = "backup-older/CompliancePolicies/item.json"
+  const copy = scenario.startsWith("copy")
+  const source = { path, sourceId: "CompliancePolicies-0", sourceHash: "a".repeat(64) }
+  const requests: any[] = []
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body))
+    if (body.approvalAction === "detect") return Response.json({ enabled: false })
+    if (body.approvalAction === "list") return Response.json({ records: [] })
+    requests.push({ api: String(input), ...body })
+    if (String(input) === "/api/restore-preview") return Response.json({
+      items: [{ path, folder: "CompliancePolicies", name: "Chosen compliance", live: body.live ? "missing" : undefined,
+        driftReview: { ...source, ...(body.live && scenario !== "missing hash" ? { liveHash: null } : {}) }, snapshot: {
+        id: scenario === "wrong ID" ? "another" : "CompliancePolicies-0", assignments: [{ target: { groupId: "group" } }],
+      } }],
+    })
+    if (scenario === "stale") return Response.json({ code: "DRIFT_REVIEW_CHANGED" }, { status: 409 })
+    return Response.json({ success: true, details: { restoredCount: 1, results: [{ path, success: true, action: "created" }] } })
+  })
+  const container = document.body.appendChild(document.createElement("div"))
+  await act(async () => {
+    root = createRoot(container)
+    root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(MemoryRouter, null, createElement(DriftDetectionPage))))
+  })
+  const click = async (label: string) => act(async () => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!.click())
+  const row = [...container.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(b => b.textContent?.includes("Chosen compliance"))!
+  await act(async () => row.click())
+  await click("Review restore with assignments")
+  expect(requests).toEqual([expect.objectContaining({ api: "/api/restore-preview", paths: [path], backupId: "backup-older", driftReview: true })])
+  const dialog = document.querySelector('[role="dialog"]')!
+  if (scenario === "wrong ID") {
+    expect(dialog.textContent).toContain("The saved policy could not be verified")
+    return
+  }
+  if (scenario === "copy via menu") {
+    const select = dialog.querySelector<HTMLSelectElement>("select")!
+    await act(async () => { select.value = "copy"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+  }
+  await click("Next")
+  if (scenario === "copy via radio") await act(async () => dialog.querySelector<HTMLInputElement>('input[name="restore-mode"]')!.click())
+  const toggle = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect(toggle.checked).toBe(!copy)
+  if (copy) await act(async () => toggle.click())
+  await click("Review")
+  expect(requests[1]).toMatchObject({ api: "/api/restore-preview", paths: [path], assignments: true, live: !copy, driftReview: true })
+  if (scenario === "missing hash") {
+    expect(dialog.textContent).toContain("The saved policy could not be verified")
+    expect(requests).toHaveLength(2)
+    return
+  }
+  if (copy) expect(dialog.textContent).toContain("copies in Synthetic tenant will use the reviewed assignments")
+  const action = [...dialog.querySelectorAll("button")].find(b => b.textContent?.trim() === "Restore 1 item")!
+  expect(action.disabled).toBe(true)
+  await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  await act(async () => action.click())
+  expect(requests).toHaveLength(3)
+  expect(requests[2]).toMatchObject({ api: "/api/restore-backup", mode: copy ? "copy" : "replace", assignments: true, restoreType: "selective",
+    driftReview: copy ? source : { ...source, liveHash: null }, selectedPolicies: [copy ? { path } : { path, reviewedTarget: null }] })
+  if (copy) expect(requests[2].confirmAssignedCopy).toBe(true)
+  if (scenario === "stale") {
+    expect(dialog.textContent).toContain("No changes were made. Review the restore again.")
+    expect(dialog.textContent).not.toContain("outcome is unknown")
+  }
 })
 
 it.each(["distinct", "duplicate", "changed scan", "changed tenant", "changed storage"])("binds confirmation to the selected drift and context (%s)", async (scenario) => {

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto"
+import { setImmediate } from "node:timers/promises"
 import { z } from "zod"
-import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress, SavedFileAction, SavedFileResult } from "../../shared/documentation"
+import type { DocumentFormat, LiveDocument, LiveExportProgress, LivePreview, LiveProgress, SavedFileAction, SavedFileResult } from "../../shared/documentation"
 import { allows } from "../../shared/plans"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
 import { withAbort } from "../with-abort"
+import { isUnsafeText } from "./credential-filter"
 import { DocumentationError } from "./errors"
 import { digestOf, matchingDocument, publishDocument } from "./files"
 import { collectEntra } from "./live-entra"
@@ -32,8 +34,10 @@ interface Collection {
   expires: number
   document: LiveDocument
   count: number
-  saved?: { job: string; path: string; digest: string; busy?: boolean }
+  saved?: { job: string; path: string; digest: string; checking?: AbortController }
 }
+
+const withheld = new Set(["Value withheld", "Masked", "Unsupported setting", "Not documented", "Not fully captured"])
 
 // The picker receives names and counts only. Keep the redacted fields in memory
 // so a second Graph read cannot change what was selected during a save dialog.
@@ -55,7 +59,14 @@ export class LiveDocumentation {
   clear(handle?: string) {
     if (handle && this.current?.handle !== handle) return
     clearTimeout(this.timer)
+    this.current?.saved?.checking?.abort()
     this.current = undefined
+  }
+
+  cancel(id: string) {
+    const saved = this.current?.saved
+    if (saved?.job === id) saved.checking?.abort()
+    this.clear(id)
   }
 
   private async bind(id: string, signal?: AbortSignal) {
@@ -111,33 +122,64 @@ export class LiveDocumentation {
     return { handle, collectedAt, sections: preview }
   }
 
+  // Match only the printable projection, never raw Graph data, assignments,
+  // reference keys or even the labels of settings whose values were withheld.
+  async searchSettings(handle: string, query: string) {
+    const ticket = this.current
+    if (!ticket || ticket.handle !== handle || ticket.expires <= this.io.deps.now().getTime()) throw expired()
+    const search = query.toLowerCase()
+    const hits: number[] = []
+    let index = 0
+    for (const section of ticket.document.sections) for (const item of section.items) {
+      if (item.fields.some(({ label, value, coverage, empty, referenceId }) => {
+        if (coverage || empty || referenceId !== undefined || withheld.has(value)) return false
+        const shown = value === "true" ? "yes" : value === "false" ? "no" : value
+        return (`${label}: ${shown}`.toLowerCase().includes(search) || value.toLowerCase().includes(search))
+          && !isUnsafeText(label) && !isUnsafeText(value)
+      })) hits.push(index)
+      if (++index % 256 === 0) {
+        await setImmediate()
+        if (ticket !== this.current) throw expired()
+      }
+    }
+    const binding = await this.bind(ticket.document.tenantId, AbortSignal.timeout(30_000))
+    if (ticket !== this.current || binding.identity !== ticket.identity || ticket.expires <= this.io.deps.now().getTime()) throw expired()
+    return hits
+  }
+
   // The renderer only knows the preview and export IDs. A path never crosses IPC.
   async savedFile(handle: string, job: string, action: SavedFileAction, use: SavedFileHandler): Promise<SavedFileResult> {
     const ticket = this.current
     const saved = ticket?.saved
     if (!ticket || ticket.handle !== handle || !saved || saved.job !== job) return "unavailable"
-    if (saved.busy) return "failed"
+    if (saved.checking) return "failed"
+    const controller = new AbortController()
     const current = () => this.current === ticket && ticket.saved === saved && ticket.expires > this.io.deps.now().getTime()
     const verify: VerifySavedFile = async () => {
       if (!current()) return "unavailable"
-      const binding = await this.bind(ticket.document.tenantId).catch(() => undefined)
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
+      const binding = await this.bind(ticket.document.tenantId, signal).catch(() => undefined)
       if (!binding) return "failed"
       if (binding.identity !== ticket.identity) return "unavailable"
       try {
-        return await matchingDocument(saved.path, saved.digest) && current() ? "ok" : "unavailable"
+        const path = await withAbort(() => matchingDocument(saved.path, saved.digest, undefined, signal), signal)
+        return path && current() ? "ok" : "unavailable"
       } catch (error) {
         // A locked file or a temporary read failure can be retried.
         return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "unavailable" : "failed"
       }
     }
-    saved.busy = true
+    saved.checking = controller
     try {
       const status = await verify()
+      if (!current()) return "unavailable"
+      if (controller.signal.aborted) return "cancelled"
       return status === "ok" ? await use(saved.path, action, verify) : status
-    } finally { saved.busy = false }
+    } finally { saved.checking = undefined }
   }
 
-  async save(handle: string, indexes: unknown, requested: unknown, job: string, cancellation: AbortSignal, startProcessing: () => AbortSignal) {
+  async save(handle: string, indexes: unknown, requested: unknown, job: string, cancellation: AbortSignal, startProcessing: () => AbortSignal,
+    progress?: (event: LiveExportProgress) => void) {
     let signal = cancellation
     const ticket = this.current
     if (!ticket || ticket.handle !== handle) throw expired()
@@ -147,6 +189,10 @@ export class LiveDocumentation {
     const format = z.enum(["pdf", "docx"]).parse(requested)
     const selected = new Set(selection.parse(indexes))
     if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
+    const report = (phase: LiveExportProgress["phase"], completed = 0) => {
+      signal.throwIfAborted()
+      progress?.({ job, phase, completed, total: selected.size })
+    }
     const verify = async () => {
       signal.throwIfAborted()
       const binding = await this.bind(tenantId, signal)
@@ -171,15 +217,19 @@ export class LiveDocumentation {
     const title = [included.has("intune") && "Intune", included.has("entra") && "Entra-ID"].filter(Boolean).join("-")
     const record = operationAudit(tenantId, "Export tenant documentation", { format, count: selected.size })
     try {
-      const path = await this.io.destination(`${title}-configuration-${tenantId}-${document.collectedAt.slice(0, 10)}.${format}`, format)
+      report("destination")
+      const path = await withAbort(() => this.io.destination(`${title}-configuration-${tenantId}-${document.collectedAt.slice(0, 10)}.${format}`, format), signal)
       if (!path) { record("cancelled"); return { saved: false } }
       // Choosing a destination consumes collection lifetime but no processing time.
       signal = startProcessing()
+      report("preparing")
       const { plan } = await verify()
       const branding = allows(plan, "pdfBranding")
         ? await withAbort(async () => deps.pdfBranding?.(tenantId), signal) : undefined
-      const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)
-      await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined)
+      const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf,
+        completed => report(completed === selected.size ? "rendering" : "preparing", completed))
+      report("saving", selected.size)
+      await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined, signal)
       ticket.saved = { job, path, digest: digestOf(bytes) }
       record(partial ? "partial" : "succeeded")
       return { saved: true }

@@ -14,7 +14,7 @@ import type { AuditUser } from "~/lib/audit/types"
 export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { COPY_HOLD, COPY_READY, BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { datedInFuture, retentionBackupTime, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { archiveIntuneAudit, auditArchiveFailure } from "./audit-archive"
@@ -25,6 +25,7 @@ import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type Retention
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
 import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
+import { stagingHold, writeStagingRecord } from "./copy-staging"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
 import { GRAPH, REQUEST_TIMEOUT_MS, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
@@ -187,6 +188,7 @@ interface BackupRetry extends FailedItemRetry {
 }
 
 export interface CopyIntent {
+  sharedHold?: boolean
   tenantId: string
   jobId: string
   backupId: string
@@ -234,6 +236,7 @@ export interface BackupEngineDeps {
   onQueued?: (job: BackupJob, request: BackupRequest) => void
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
+  copyConfigured?: (job: BackupJob) => boolean
   holdRetention?: (tenant: string, jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
@@ -1671,14 +1674,19 @@ export class BackupEngine {
       } finally { clearTimeout(typeTimer) }
     }
 
-    const prepareCopy = (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
+    const prepareCopy = async (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
       if (retry || !copyableHalf(primary) || (mixed && !copyableHalf(companion))) return
       if (primary.Coverage === "Incomplete" || companion?.Coverage === "Incomplete") job.readerExclusionsOnly = true
-      if (!this.deps.prepareCopy) return
+      if (!this.deps.prepareCopy || this.deps.copyConfigured?.(job) === false) return
       try {
-        this.deps.prepareCopy({ jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
+        const intent: CopyIntent = { jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
-          companion: companion ? serializeManifest(companion) : undefined })
+          companion: companion ? serializeManifest(companion) : undefined }
+        if (!local) {
+          await writeStagingRecord(storage, stagingHold(intent), COPY_HOLD)
+          intent.sharedHold = true
+        }
+        this.deps.prepareCopy(intent)
       } catch {
         this.write(job, "The secondary copy could not be queued. Check Storage and recovery.", "warning")
       }
@@ -1692,7 +1700,7 @@ export class BackupEngine {
         // In a split run the final ordinary manifest is the run's record, so only its commit can leave the
         // run unconfirmed; an ambiguous large commit is a failure of the large types below.
         const largeManifest = manifest(status, this.now(), outcomesNow(status, this.now(), false), {}, largeFolder)
-        if (!mixed && status === "Success") prepareCopy(largeManifest)
+        if (!mixed && status === "Success") await prepareCopy(largeManifest)
         await commitManifest(largeFolder, largeManifest, !mixed)
         committedLargeManifest = largeManifest
       } catch (error) {
@@ -1749,7 +1757,7 @@ export class BackupEngine {
 
     if (!isLargeBackup(backupFolder)) {
       try {
-        if (status === "Success") prepareCopy(metadata, committedLargeManifest ?? undefined)
+        if (status === "Success") await prepareCopy(metadata, committedLargeManifest ?? undefined)
         await commitManifest(backupFolder, metadata)
       } catch (error) {
         // A split run replaces its early ordinary manifest. Storage with an immutability policy or legal
@@ -2675,7 +2683,7 @@ export class BackupEngine {
       if (!name.startsWith(prefix)) return { kind: "invalid" }
       const rel = name.slice(prefix.length)
       if (!rel || !isSafeArchivePath(rel)) return { kind: "invalid" }
-      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE || rel === AUDIT_ARCHIVE_FILE) return { kind: "root" }
+      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE || rel === AUDIT_ARCHIVE_FILE || rel === COPY_HOLD || rel === COPY_READY) return { kind: "root" }
       const parts = rel.split("/")
       if ((parts[0] === "_index" || parts[0] === "_relations") && parts.length >= 3 && parts[1]) return { kind: "folder", folder: parts[1] }
       if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== "_index" && parts[0] !== "_relations") return { kind: "folder", folder: parts[0] }
@@ -3201,7 +3209,7 @@ export class BackupEngine {
           const inGrace = backup.time >= cutoff - REMNANT_RECOVERY_DAYS * 86400_000
           // An unfinished half cannot replace a complete backup.
           const verified = !inGrace && !providesCoverage.length ? await verify(writer, backup.prefix, metadata ?? null, listing, marker) : null
-          if (!verified || verified.completeGroups?.some(id => !newerGroupProvider(id, backup.time)) ||
+          if (!verified || verified.staging || verified.completeGroups?.some(id => !newerGroupProvider(id, backup.time)) ||
             [...verified.counts.keys()].some(folder => uncovered.has(folder) || !typeForFolder(folder))) {
             remnants.kept++; remnants.keptBytes += bytes; continue
           }
@@ -3259,6 +3267,11 @@ export class BackupEngine {
           if (other && typeof companionId === "string") replacements.push({ prefix: `${companionId}/`, blobs: other.blobs })
         }
         if (expired) {
+          if (verified.staging || other?.staging) {
+            kept++
+            this.write(job, "Older backups were kept while secondary copies await staging.", "info")
+            continue
+          }
           const payloadFolders = [...verified.counts.keys(), ...(other ? other.counts.keys() : [])]
           if (holdsNewestGroups) keptForGroups++
           else if (providesCoverage.length || payloadFolders.some(folder => uncovered.has(folder) || !typeForFolder(folder))) kept++

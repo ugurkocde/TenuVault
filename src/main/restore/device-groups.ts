@@ -14,13 +14,14 @@ export const DEVICE_SCAN_MAX_GROUPS = 300
 export const DEVICE_SCAN_MAX_READS = 900
 export const DEVICE_GROUP_ROWS = 50
 
-/** A saved group's sorted member or owner IDs, authenticated against the declaration in its snapshot. */
-export async function* relationshipIds(read: (path: string) => Promise<unknown>, backup: string, folder: string, sourceId: string, kind: "members" | "owners", declaration: Item | undefined): AsyncGenerator<string> {
+/** A saved group's sorted member or owner IDs, authenticated against the declaration in its snapshot.
+ * A null backup means the reader is already scoped to a verified backup. */
+export async function* relationshipIds(read: (path: string) => Promise<unknown>, backup: string | null, folder: string, sourceId: string, kind: "members" | "owners", declaration: Item | undefined): AsyncGenerator<string> {
   if (declaration?.format !== "sorted-id-shards-v1" || declaration.complete !== true || !Number.isSafeInteger(declaration.count) || Number(declaration.count) < 0 || Number(declaration.count) > 500_000 || declaration.shards !== Math.ceil(Number(declaration.count) / LARGE_SHARD_ITEMS) || typeof declaration.hash !== "string") fail("The saved relationship inventory is incomplete.")
   const hash = createHash("sha256")
   let previous = ""
   for (let part = 0; part < Number(declaration!.shards); part++) {
-    const ids = await read(backup + "/" + relationPath(folder, sourceId, kind, part))
+    const ids = await read((backup === null ? "" : backup + "/") + relationPath(folder, sourceId, kind, part))
     if (!Array.isArray(ids) || ids.length !== Math.min(LARGE_SHARD_ITEMS, Number(declaration!.count) - part * LARGE_SHARD_ITEMS)) fail("Invalid relationship shard.")
     for (const id of ids as string[]) {
       if (!isGuid(id) || id.toLowerCase() <= previous) fail("Invalid relationship identity order.")

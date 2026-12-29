@@ -7,7 +7,7 @@ faq:
   - question: "How do I restore Intune items that were deleted?"
     answer: "Go to Backup & Restore > Backup History, pick the last backup from before the problem and click Restore from this backup. Select the items and choose Replace in place, which needs Pro or Enterprise. Deleted items are recreated under their original names. Turn on Restore assignments if their assignments must come back too."
   - question: "Can I read my backups on a new or reinstalled computer?"
-    answer: "Yes. Install TenuVault, sign in with the same app registration, activate your license and point the tenant at the existing Azure storage account or backup folder. Azure backups need no key. Backups kept on a device, and Azure backups an earlier TenuVault version encrypted, need the recovery key, imported under Settings > Storage and recovery."
+    answer: "Yes. To verify and locally import a secondary copy without Microsoft sign-in, choose Recover without Microsoft sign-in on the welcome screen. For primary backups, install TenuVault, sign in with the same app registration, activate your license and point the tenant at the existing Azure storage account or backup folder. Azure backups need no key. Backups kept on a device, and Azure backups an earlier TenuVault version encrypted, need the recovery key, imported under Settings > Storage and recovery."
   - question: "What cannot be recovered automatically?"
     answer: "Anything Microsoft Graph does not export: app installer files, Apple automated device enrollment tokens, and private keys or other secret material. Upload the original installer again, renew the Apple token through Apple Business Manager or Apple School Manager, and run a new backup for profiles that hold a masked OMA-URI value."
   - question: "Can I rebuild Intune configuration in another tenant?"
@@ -79,9 +79,13 @@ After you import a key, click **Save recovery key** again. The saved bundle incl
 
 <!-- nightly-0.7 -->
 
-Connect the original tenant, then open **Settings** > **Storage and recovery** > **Secondary copies** > **Recover a backup**. Use **Import recovery index** to select a capture from your previous computer. Encrypted copies need the original desktop or service recovery key. Readable JSON needs no TenuVault recovery key. S3 access must be available to the new computer's AWS profile.
+If Microsoft sign-in is down, you can verify a secondary copy and import it to encrypted local storage on a fresh machine. You need the original tenant ID, the desktop or Windows service recovery key for encrypted copies and independent access to the files. Prepare an AWS recovery identity that works during an Entra outage and test its S3 and KMS permissions in advance. Keep an index for each destination separately from its key.
 
-Choose **Verify recoverability** to check the copy, or **Review and import locally** to add it to encrypted local backup history. Confirm the capture date and tenant before import. Select local storage for that tenant to preview a restore. See [Recovery with or without an index](/settings/#recover-a-backup).
+1. Choose **Recover without Microsoft sign-in** on the welcome screen or in **Settings** > **Storage and recovery** > **Secondary copies**. Import the original key for encrypted copies and enter the source tenant ID.
+2. Select **Import recovery index**, review the destination and choose a capture. You can also supply the S3 location and exact catalog name or choose a file on disk. A folder index still requires you to choose the folder. Use readable JSON only from a trusted source.
+3. Choose **Verify recoverability**. This checks the selected backup and its parts without importing. A wrong tenant, missing part or incorrect key blocks recovery. If one destination is unavailable, try the other index.
+4. Choose **Review and import locally**, confirm the capture date, backup ID and tenant, then choose **Import locally**. The usual license check applies. Existing local backups are preserved. Neither verification nor import writes to Microsoft.
+5. When sign-in returns, connect the original tenant using **This device** as storage. Open **Backup History** to preview a restore. See [Recovery with or without an index](/settings/#recover-a-backup).
 
 ### Restore from a ZIP export
 

@@ -1,3 +1,4 @@
+import { cisExceptionBlockers } from "../cis-remediation/exceptions"
 import { changedRoots, cisSettings } from "./cis-settings"
 import { randomUUID } from "node:crypto"
 import { bindRestoreConnection } from "../../restore/dispatch"
@@ -614,7 +615,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
       result: record.results[operation.key] ?? emptyResult(),
     })
   }
-  const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers)])]
+  const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers), ...cisExceptionBlockers(deps, record)])]
   // The review of these types names whom a write reaches. Without the names it shows the IDs.
   const reached = operations.flatMap(operation => operation.assignments && (operation.retainedAssignments !== undefined || READ_IN_FULL.has(operation.folder)) ? [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])] : operation.retainedAssignments ?? [])
   const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
@@ -664,6 +665,9 @@ export async function approveChangeSet(deps: FeatureDeps, tenantId: string, id: 
   const cached = input.oneClick && !recovery && record.origin.workflow === "cis-remediation" ? bindings.get(deps.records)?.get(tenantId + ":" + id) : undefined
   const preview = cached?.contentHash === record.contentHash ? cached : await previewChangeSet(deps, tenantId, id)
   requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
+  // A one-click review may reuse an earlier preview. Exceptions can change independently.
+  const protectedSettings = cached ? cisExceptionBlockers(deps, record) : []
+  if (protectedSettings.length) throw new FeatureError(protectedSettings[0]!, 409)
   if (preview.blockers.length) throw new FeatureError(`This change set cannot be approved: ${preview.blockers.join(" ")}`, 409)
   if (input.contentHash !== record.contentHash) throw new FeatureError("The change set content differs from what you reviewed. Review it again.", 409)
   if (input.targetFingerprint !== preview.targetFingerprint) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
@@ -935,7 +939,9 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const { entries, problem } = integrity(deps, tenant, record)
     if (problem) markStale(deps, tenant, id, problem, actor)
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
-    const staleBefore = (await input.dependencyCheck?.()) ?? []
+    // Exception edits use this same tenant write lock. Check the latest list under the lock,
+    // including on retry, before claiming the apply or starting the backup.
+    const staleBefore = [...((await input.dependencyCheck?.()) ?? []), ...cisExceptionBlockers(deps, record)]
     if (staleBefore.length) markStale(deps, tenant, id, staleBefore.join(" "), actor)
     const tenantName = recovery ? deps.tenant(tenant)?.name || tenant : tenant
 

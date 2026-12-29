@@ -94,3 +94,21 @@ describe("LicenseProvider signed-in tenants", () => {
   })
 
 })
+
+it("rechecks the plan at the cached offline deadline and takes a newer extension over a stale read", async () => {
+  vi.useFakeTimers()
+  try {
+    let finish!: (value: { marker: string; tenants: never[] }) => void
+    licenseStatus.mockResolvedValueOnce({ marker: "active", tenants: [{ expiresAt: new Date(Date.now() + 500).toISOString() }] } as never)
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    let current: ReturnType<typeof useLicense> | undefined
+    function Probe() { current = useLicense(); return null }
+    const root = createRoot(document.body.appendChild(document.createElement("div"))); roots.push(root)
+    await act(async () => root.render(createElement(LicenseProvider, null, createElement(Probe))))
+    await act(async () => vi.advanceTimersByTimeAsync(500))
+    expect(licenseStatus).toHaveBeenCalledTimes(2)
+    act(() => licenseChanged.current?.({ marker: "extended", tenants: [] }))
+    await act(async () => finish({ marker: "expired", tenants: [] }))
+    expect(current?.status).toMatchObject({ marker: "extended" })
+  } finally { vi.useRealTimers() }
+})

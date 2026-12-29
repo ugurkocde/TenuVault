@@ -10,8 +10,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "~/components/ui/input"
 import { useTenantOperations, useTenants } from "~/contexts/TenantContext"
 import type { TenantLicenseStatus } from "../../shared/ipc"
+import { allowsCisRemediation, allowsSecondaryCopies } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
-import { formatDate, useLicense } from "../lib/license"
+import { formatDateTime, tenantPlan, useLicense } from "../lib/license"
 import { openCheckout } from "../lib/purchase"
 import { useTrialAction } from "../lib/trial-action"
 import { SUPPORT_EMAIL, TRIAL_USED_MESSAGE, LOCAL_STORAGE_PREFIX } from "../../shared/constants"
@@ -56,6 +57,27 @@ export function TrialKeyRefusalActions({ message, tenant, source }: { message: s
   return message.includes(TRIAL_USED_MESSAGE) ? <TrialActions tenant={tenant} source={source} /> : null
 }
 
+/** Only announce an extension once main confirms a later signed end for this tenant. */
+async function extendTrial(tenant: TenantLicenseStatus): Promise<string> {
+  const updated = await bridge.license.tenantTrialAction(tenant.tenantId, "extend_trial")
+  const current = updated?.tenants.find(t => t.tenantId === tenant.tenantId)
+  const end = current?.trialEndsAt
+  if (!current?.entitled || current.source !== "trial" || !end ||
+      !(Date.parse(end) > Math.max(Date.now(), Date.parse(tenant.trialEndsAt ?? "") || 0))) {
+    throw new Error(uiText("plans.extensionNotConfirmed"))
+  }
+  return uiText("plans.trialExtendedEndsOnEnd", { end: formatDateTime(end) })
+}
+
+/** Reflect the tenant's signed remediation claim, including existing Pro grants. */
+export function TenantPlanFeatures({ tenant }: { tenant: TenantLicenseStatus }) {
+  const ui = useUiText()
+  const plan = tenantPlan(tenant)
+  if (!allowsSecondaryCopies(plan)) return null
+  return <p className="text-sm text-gray-600">{allowsCisRemediation(plan, tenant.cisRemediation)
+    ? ui("plans.cisAndCopiesWithRemediation") : ui("plans.cisAndCopiesAssessOnly")}</p>
+}
+
 export function TrialActions({ tenant, source }: { tenant?: TenantLicenseStatus; source: string }) {
   const ui = useUiText()
   const { status } = useLicense()
@@ -63,6 +85,7 @@ export function TrialActions({ tenant, source }: { tenant?: TenantLicenseStatus;
   const [notice, setNotice] = useState("")
   const [action, setAction] = useState<"buy" | "extend" | null>(null)
   const [extended, setExtended] = useState(false)
+  const [supportError, setSupportError] = useState("")
   const days = status?.tenantTrialPolicy?.extensionDays
   const msp = (tenant?.trialPlan ?? tenant?.plan ?? status?.trialEndedPlan) === "msp"
   // i18n-ignore: subject of the email our support team receives
@@ -72,15 +95,18 @@ export function TrialActions({ tenant, source }: { tenant?: TenantLicenseStatus;
       <Button type="button" size="sm" disabled={busy} onClick={() => { setAction("buy"); void run(() => openCheckout(source)).finally(() => setAction(null)) }}>{ui("common.buyPro")}</Button>
       {msp && <Button type="button" size="sm" disabled={busy} onClick={() => void run(() => openCheckout(source, { plan: "msp" }))}>{ui("plans.buyMsp")}</Button>}
       {tenant?.trialCanExtend && !extended && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setAction("extend"); void run(async () => {
-        const updated = await bridge.license.tenantTrialAction(tenant.tenantId, "extend_trial")
-        const end = updated?.tenants.find(t => t.tenantId === tenant.tenantId)?.trialEndsAt
+        setNotice(await extendTrial(tenant))
         setExtended(true)
-        setNotice(end ? ui("plans.trialExtendedEndsOnEnd", { end: formatDate(end) }) : ui("plans.trialExtended"))
       }).finally(() => setAction(null)) }}>{busy && action === "extend" ? ui("plans.extendingTrial") : days ? ui("plans.extendTrialByDaysDays", { days }) : ui("plans.extendYourTrial")}</Button>}
-      {tenant?.trialExtensionAvailableAt && Date.parse(tenant.trialExtensionAvailableAt) > Date.now() && !extended && <p className="text-gray-600">{ui("plans.youCanExtendOnceFrom", { trialExtensionAvailableAt: formatDate(tenant.trialExtensionAvailableAt) })}</p>}
+      {tenant?.trialExtensionAvailableAt && Date.parse(tenant.trialExtensionAvailableAt) > Date.now() && !extended && <p className="text-gray-600">{ui("plans.youCanExtendOnceFrom", { trialExtensionAvailableAt: formatDateTime(tenant.trialExtensionAvailableAt) })}</p>}
       {tenant && !tenant.trialCanExtend && !tenant.trialExtensionAvailableAt && !tenant.trialExtensionUnavailable && tenant.source === "trial" && !extended && <p className="text-gray-600">{ui("plans.checkTheLicensePageFor")}</p>}
     </div>
-    <p className="text-gray-600"><UiText id="plans.questionsOrNeedAQuote" values={{ email: SUPPORT_EMAIL }} components={{ a: <a className="font-medium text-blue-700 underline underline-offset-2" href={mailto} onClick={event => { event.preventDefault(); void bridge.app.openExternal(mailto) }} /> }} /></p>
+    <p className="text-gray-600"><UiText id="plans.questionsOrNeedAQuote" values={{ email: SUPPORT_EMAIL }} components={{ a: <a className="font-medium text-blue-700 underline underline-offset-2" href={mailto} onClick={event => {
+      event.preventDefault()
+      setSupportError("")
+      void bridge.app.openExternal(mailto).catch((error: unknown) => setSupportError(error instanceof Error ? error.message : String(error)))
+    }} /> }} /></p>
+    {supportError && <p role="alert">{uiKnown(supportError)}</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{uiKnown(error)}</p>}
   </div>
@@ -106,8 +132,8 @@ export function TrialResume({ tenant, compact = false, variant, size, onResumed,
       await onResumed?.()
     })}>{busy ? ui("plans.resumingTrial") : ui("plans.resumeTrialPlan", { trialPlan: uiKnown(trialName(tenant.trialPlan ?? tenant.plan)) })}</Button>
     <Text className="text-sm text-gray-600">{compact
-      ? ui("plans.countDaysLeftUntilTrial", { count: days, trialResumeUntil: formatDate(tenant.trialResumeUntil) })
-      : ui("plans.youEndedTheTrialPlan", { trialPlan: uiKnown(trialName(tenant.trialPlan ?? tenant.plan)), trialResumeUntil: formatDate(tenant.trialResumeUntil), count: days })}</Text>
+      ? ui("plans.countDaysLeftUntilTrial", { count: days, trialResumeUntil: formatDateTime(tenant.trialResumeUntil) })
+      : ui("plans.youEndedTheTrialPlan", { trialPlan: uiKnown(trialName(tenant.trialPlan ?? tenant.plan)), trialResumeUntil: formatDateTime(tenant.trialResumeUntil), count: days })}</Text>
     {error && <Text role="alert">{uiKnown(error)}</Text>}
   </Container>
 }
@@ -193,7 +219,7 @@ export function TenantTrialLine({ tenant }: { tenant: TenantLicenseStatus }) {
   const quiet = "text-gray-700 underline decoration-gray-400 underline-offset-4 hover:text-gray-900"
   return <section aria-label={uiKnown(trialName(tenant.plan, true))} className="rounded-2xl border border-gray-200 bg-white">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-1 text-sm">
-      <p className="font-medium text-gray-900" title={ui("plans.endsOnTrialEndsAt", { trialEndsAt: formatDate(tenant.trialEndsAt!) })}>{ui("plans.planCountDaysLeft", { count: days, plan: uiKnown(trialName(tenant.plan, true)) })}</p>
+      <p className="font-medium text-gray-900" title={ui("plans.endsOnTrialEndsAt", { trialEndsAt: formatDateTime(tenant.trialEndsAt!) })}>{ui("plans.planCountDaysLeft", { count: days, plan: uiKnown(trialName(tenant.plan, true)) })}</p>
       <button type="button" className={quiet} aria-expanded={panel === "features"} aria-controls={panelId} onClick={() => toggle("features")}>{ui("common.whatsIncluded")}</button>
       <button type="button" className={quiet} aria-expanded={panel === "email"} aria-controls={panelId} onClick={() => toggle("email")}>{ui("plans.getTrialReminders")}</button>
       <Button type="button" variant="ghost" size="icon" className="ml-auto size-8 rounded-full" disabled={busy} onClick={() => void run(() => bridge.license.tenantTrialAction(tenant.tenantId, "acknowledge"))}><X aria-hidden="true" /><span className="sr-only">{ui("plans.dismissPlanMessage", { plan: uiKnown(trialName(tenant.plan)) })}</span></Button>
@@ -207,6 +233,7 @@ export function TenantTrialLine({ tenant }: { tenant: TenantLicenseStatus }) {
           <li><Link className={quiet} to="/portal/frameworks/cis-benchmarks">{ui("common.cisBenchmarks")}</Link></li>
           {tenant.plan === "msp" && <li>{ui("plans.mspFeaturesIncludingBulkActions")}</li>}
         </ul>
+        <TenantPlanFeatures tenant={tenant} />
         <p className="mt-3 text-sm text-gray-600">{ui("plans.nothingIsChargedAndNo", { status: trialEndText(status, tenant) })}</p>
       </>}
       {panel === "email" && <TrialContact tenant={tenant} />}
@@ -222,9 +249,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
   const name = useTenants().find(t => t.credentials?.tenantId?.toLowerCase() === tenant.tenantId)?.name
   const [notice, setNotice] = useState("")
   const extend = () => perform(async () => {
-    const updated = await bridge.license.tenantTrialAction(tenant.tenantId, "extend_trial")
-    const end = updated?.tenants.find(t => t.tenantId === tenant.tenantId)?.trialEndsAt
-    setNotice(end ? ui("plans.trialExtendedEndsOnEnd", { end: formatDate(end) }) : ui("plans.trialExtended"))
+    setNotice(await extendTrial(tenant))
   })
   // Ending moves the tenant to Community at once, so the admin confirms it first. Until the
   // trial's own end this installation can switch back on the License page.
@@ -248,7 +273,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
         <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-blue-100 bg-white text-blue-700">{days > 0 ? <Sparkles className="size-5" /> : <Hourglass className="size-5" />}</span>
         <div className="min-w-0">
           <h2 className="text-xl font-medium">{tenant.trial ? uiKnown(trialName(tenant.trialPlan ?? tenant.plan, true)) : ui("plans.planEnded", { plan: uiKnown(trialName(tenant.trialPlan ?? tenant.plan, true)) })}{name && <span className="ml-2 text-sm font-normal text-gray-600">{name}</span>}</h2>
-          {tenant.trialEndsAt && (tenant.trial || Date.parse(tenant.trialEndsAt) <= Date.now()) && <p className="text-sm text-gray-600">{days > 0 ? ui("plans.endsOnDate", { date: formatDate(tenant.trialEndsAt) }) : ui("plans.endedOnDate", { date: formatDate(tenant.trialEndsAt) })}</p>}
+          {tenant.trialEndsAt && (tenant.trial || Date.parse(tenant.trialEndsAt) <= Date.now()) && <p className="text-sm text-gray-600">{days > 0 ? ui("plans.endsOnDate", { date: formatDateTime(tenant.trialEndsAt) }) : ui("plans.endedOnDate", { date: formatDateTime(tenant.trialEndsAt) })}</p>}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
@@ -260,6 +285,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       {!tenant.trial && <p className="text-sm text-gray-600">{ui("plans.oneTenantContinuesOnCommunity", { count: status?.tenants.filter(t => !t.entitled && t.trialEndsAt).length ?? 0 })}</p>}
       {tenant.trial && <p className="flex gap-2 text-sm text-gray-600"><Info className="mt-0.5 size-4 shrink-0 text-gray-500" /><span>{ui("plans.nothingIsChargedAndNo", { status: trialEndText(status, tenant) })}</span></p>}
       {tenant.trial && tenant.plan === "msp" && <p className="text-sm">{ui("plans.yourTrialIncludesAllPro")}</p>}
+      {tenant.trial && <TenantPlanFeatures tenant={tenant} />}
       {tenant.trial && <TrialContact tenant={tenant} allowUnknownRemoval={allowUnknownContactRemoval} />}
       {status?.tenantTrialsEnabled && <TrialActions tenant={tenant} source={tenant.trial ? "license-page-trial" : "trial-end"} />}
       {children}
@@ -274,7 +300,7 @@ export function TenantTrialCard({ tenant, allowUnknownContactRemoval = false, ch
       <DialogContent hideClose={busy}>
         <DialogHeader>
           <DialogTitle>{ui("plans.endThePlanNow", { plan: uiKnown(trialName(tenant.plan)) })}</DialogTitle>
-          <DialogDescription>{ui("plans.thisTenantMovesToCommunity")}{" "}{tenant.trialEndsAt ? ui("plans.youCanSwitchBackTo", { plan: uiKnown(trialName(tenant.plan)), trialEndsAt: formatDate(tenant.trialEndsAt) }) : ui("plans.theTrialCannotBeStarted")}{" "}{ui("plans.backupsAndSettingsAreKept")}</DialogDescription>
+          <DialogDescription>{ui("plans.thisTenantMovesToCommunity")}{" "}{tenant.trialEndsAt ? ui("plans.youCanSwitchBackTo", { plan: uiKnown(trialName(tenant.plan)), trialEndsAt: formatDateTime(tenant.trialEndsAt) }) : ui("plans.theTrialCannotBeStarted")}{" "}{ui("plans.backupsAndSettingsAreKept")}</DialogDescription>
         </DialogHeader>
         {(endError || error) && <p role="alert" className="text-sm text-red-700">{endError ? ui("plans.errorTheTrialIsStill", { error: uiKnown(endError) }) : uiKnown(error)}</p>}
         <div className="flex flex-wrap justify-end gap-2">
@@ -297,7 +323,7 @@ export function TrialStartedRow({ tenant }: { tenant: TenantLicenseStatus }) {
     <p className="flex items-start gap-3 text-sm text-gray-700">
       <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-700" aria-hidden="true"><Sparkles className="size-4" /></span>
       <span>
-        <span className="block font-medium text-gray-900">{ui("plans.planStartedCountDaysUntil", { count: days, plan: uiKnown(trialName(tenant.plan, true)), trialEndsAt: formatDate(tenant.trialEndsAt!) })}</span>
+        <span className="block font-medium text-gray-900">{ui("plans.planStartedCountDaysUntil", { count: days, plan: uiKnown(trialName(tenant.plan, true)), trialEndsAt: formatDateTime(tenant.trialEndsAt!) })}</span>
         {ui("plans.nothingIsChargedAndNo", { status: trialEndText(status, tenant) })}
       </span>
     </p>

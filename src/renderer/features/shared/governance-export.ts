@@ -1,4 +1,5 @@
 // i18n-ignore-file: builds CSV and JSON export files, which stay English
+import { CIS_ASSIGNMENT_NOTES } from "../../../shared/frameworks/cis-assignments"
 import { uiEnglish } from "../../lib/i18n"
 import { csvCell } from "../../../shared/security"
 import { redactSecrets, redactText } from "../../../shared/compliance/export"
@@ -273,6 +274,7 @@ function cisReadinessRow(summary: CisReadinessSummary, level: CisReadinessSummar
     missing: level.missing,
     review: level.review,
     presentInUnassignedPolicies: level.presentInUnassigned,
+    assignmentReviews: (level.assignmentReviews ?? []).map(review => ({ ...review, note: CIS_ASSIGNMENT_NOTES[review.state] })),
     exceptions: (level.exceptions ?? []).map(item => ({
       policyName: item.policyName, settingId: item.settingId, owner: item.owner, expiresOn: item.expiresOn, reason: item.reason,
     })),
@@ -323,6 +325,10 @@ export function cisReadinessCsv(summary: CisReadinessSummary): string {
     return [benchmark, row.version, row.level, row.headline, row.passRatePercent ?? "", row.passRateWithExclusionsPercent ?? "", row.exclusions, row.exclusionsAsOf, row.assessedSettings, row.present, row.different, row.missing, row.review, row.presentInUnassignedPolicies ?? "", row.assessedAutomated ?? "", row.enumerated, row.denominator ?? "", row.coveragePercent ?? "", row.notAssessed.join("; "), row.manualNote, row.state, "", "", exceptionsText, ""]
   })
   for (const level of summary.levels) {
+    for (const review of level.assignmentReviews ?? []) {
+      const evidence = review.policies.map(policy => `${policy.policyName} (${policy.policyId}) ${policy.matches ? "matches" : "differs"} ${policy.targeting?.state ?? "unknown"} ${JSON.stringify(policy.targeting?.targets ?? null)}`).join("; ")
+      rows.push(cisLineRow(benchmark, summary.version, level.level, [CIS_ASSIGNMENT_NOTES[review.state], "Assignment review", review.settingId, evidence, "", ""]))
+    }
     for (const item of level.manual ?? []) {
       const row = cisManualRow(summary, level, item)
       rows.push(cisLineRow(benchmark, row.version, row.level, [row.fallback, row.state, row.identifier, row.title, "", remediationText(manualRemediation(item))]))

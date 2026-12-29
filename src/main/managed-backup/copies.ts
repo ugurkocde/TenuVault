@@ -5,6 +5,7 @@ import { LARGE_ARCHIVE_MAX, reviewEncryptedArchive } from "../backup/large-archi
 import type { CopyLocation, CopyStatus, RecoveryIndex } from "../../shared/managed-backup"
 import { isBackupName, parseBackupName } from "../../shared/intune/backup-names"
 import type { CopyIntent } from "../backup/engine"
+import { stagingHold, type StagingHold } from "../backup/copy-staging"
 import { BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../shared/constants"
 import { isGuid, isSafeArchivePath } from "../../shared/security"
 import { stageCopy } from "./stage"
@@ -171,23 +172,41 @@ function trackTransfer(target: CopyTarget) {
 export class CopyQueue {
   private transfers = new Map<string, NonNullable<CopyStatus["progress"]>>()
 
-  constructor(private db: DatabaseSync) {
+  constructor(private db: DatabaseSync, options: { legacySingleDestination?: boolean } = {}) {
     db.function("capture_time", { deterministic: true }, backup => parseBackupName(String(backup))?.timestamp ?? null)
     db.exec(`PRAGMA auto_vacuum=FULL;
+    CREATE TABLE IF NOT EXISTS staging_holds (
+      job TEXT PRIMARY KEY, tenant TEXT NOT NULL, body BLOB NOT NULL,
+      next_try INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS copies (
       destination TEXT NOT NULL, tenant TEXT NOT NULL, backup TEXT NOT NULL, digest TEXT NOT NULL,
       name TEXT NOT NULL UNIQUE, payload BLOB, attempts INTEGER NOT NULL DEFAULT 0,
       next_try INTEGER NOT NULL DEFAULT 0, verified_at INTEGER,
       PRIMARY KEY(destination, tenant, backup)
     );
-    CREATE TABLE IF NOT EXISTS intents (
-      destination TEXT NOT NULL, tenant TEXT NOT NULL, job TEXT NOT NULL PRIMARY KEY, body BLOB NOT NULL,
-      next_try INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0
-    );
     CREATE TABLE IF NOT EXISTS segments (
       batch TEXT NOT NULL, hash TEXT NOT NULL, payload BLOB NOT NULL, verified INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(batch,hash)
     )`)
+    // Keep an existing service installation readable by its previous binary during rollback.
+    // Explicit redeployment enables multiple destinations and preserves sealed jobs and retry clocks.
+    const intents = `CREATE TABLE intents (
+      destination TEXT NOT NULL, tenant TEXT NOT NULL, job TEXT NOT NULL, body BLOB NOT NULL,
+      next_try INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(${options.legacySingleDestination ? "job" : "job, destination"})
+    )`
+    const schema = db.prepare("PRAGMA table_info(intents)").all()
+    if (!schema.length) db.exec(intents)
+    else if (!options.legacySingleDestination && !schema.some(column => column.name === "destination" && column.pk)) {
+      db.exec("BEGIN IMMEDIATE")
+      try {
+        db.exec(`ALTER TABLE intents RENAME TO single_intents;
+          ${intents};
+          INSERT INTO intents SELECT destination,tenant,job,body,next_try,attempts FROM single_intents ORDER BY rowid;
+          DROP TABLE single_intents; COMMIT`)
+      } catch (error) { db.exec("ROLLBACK"); throw error }
+    }
     // Older verified copies no longer have staged bytes. Leave their statistics unknown.
     const columns = db.prepare("PRAGMA table_info(copies)").all()
     for (const [name, type] of Object.entries({ uploaded_at: "INTEGER", size_bytes: "INTEGER", segment_count: "INTEGER", key_fingerprint: "TEXT" })) {
@@ -208,7 +227,31 @@ export class CopyQueue {
     if (!isGuid(destination) || !isGuid(intent.tenantId) || !isBackupName(intent.backupId)) throw new Error("Invalid backup identity")
     const body = seal(Buffer.from(JSON.stringify({ intent, destination })), master)
     this.reserve(body.length)
+    if (intent.sharedHold) {
+      const hold = seal(Buffer.from(JSON.stringify(stagingHold(intent))), master)
+      this.db.prepare("INSERT OR IGNORE INTO staging_holds(job,tenant,body) VALUES(?,?,?)").run(intent.jobId, intent.tenantId, hold)
+    }
     this.db.prepare("INSERT INTO intents(destination,tenant,job,body) VALUES(?,?,?,?)").run(destination, intent.tenantId, intent.jobId, body)
+  }
+
+  /** All destinations for this run must have staged or been discarded locally.
+   * Keep the sealed release request across crashes, offline periods and removal of the final destination. */
+  async releaseHolds(tenant: string, keys: () => Buffer[], publish: (hold: StagingHold) => Promise<void>, now = Date.now()) {
+    const ready = this.db.prepare(`SELECT * FROM staging_holds h WHERE tenant=? AND next_try<=?
+      AND NOT EXISTS (SELECT 1 FROM intents i WHERE i.job=h.job) ORDER BY next_try,rowid LIMIT 10`).all(tenant, now)
+    for (const row of ready) {
+      try {
+        const sealed = Buffer.from(row.body as Uint8Array)
+        const key = keys().find(k => envelopeKeyId(sealed).equals(keyId(k)))
+        if (!key) throw new Error("Original recovery key required")
+        const hold: StagingHold = JSON.parse(unseal(sealed, key).toString())
+        if (hold.tenantId !== tenant || hold.jobId !== row.job || !hold.folders.every(isBackupName)) throw new Error("Invalid copy binding")
+        await publish(hold)
+        this.db.prepare("DELETE FROM staging_holds WHERE job=?").run(row.job)
+      } catch {
+        this.db.prepare("UPDATE staging_holds SET next_try=? WHERE job=?").run(now + 60_000, String(row.job))
+      }
+    }
   }
 
   cancelIntent(job: string) {
@@ -255,11 +298,11 @@ export class CopyQueue {
       await verify(intent.backupId, intent.manifest, !!large)
       if (large) await verify(large.BackupFolder, intent.companion!, false)
       await stageCopy(this, tenant, intent.storageAccountName, destination, key)({ ...intent, read })
-      this.db.prepare("DELETE FROM intents WHERE job=?").run(job)
+      this.db.prepare("DELETE FROM intents WHERE job=? AND destination=?").run(job, destination)
       return true
     } catch (error) {
       if (signal?.aborted) throw error
-      this.db.prepare("UPDATE intents SET attempts=attempts+1,next_try=? WHERE job=?").run(now + Math.min(3600_000, 30_000 * 2 ** Number(row.attempts)), job)
+      this.db.prepare("UPDATE intents SET attempts=attempts+1,next_try=? WHERE job=? AND destination=?").run(now + Math.min(3600_000, 30_000 * 2 ** Number(row.attempts)), job, destination)
       throw error
     }
   }

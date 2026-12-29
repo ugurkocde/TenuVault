@@ -1,9 +1,10 @@
+import { CIS_ASSIGNMENT_NOTES, cisAssignmentReview } from '../frameworks/cis-assignments'
 import { frameworkFeature } from '../frameworks/catalog'
 import { CAPABILITY_STATUS_COLORS, CAPABILITY_STATUS_LABELS, CHECK_RESULT_COLORS, CHECK_RESULT_LABELS, COLLECTION_FAMILY_LABELS, COLLECTION_STATUS_LABELS, CONTROL_STATUS_COLORS, CONTROL_STATUS_LABELS, PLATFORM_LABELS, formatReportDate } from './presentation'
 import { known, say, sayLocale } from '../localize'
 import { coverageLine, exclusionsLine, findingRemediationLine, headlineText, levelCheckLine, levelHeadlineText, manualRemediationLine, rateText, recommendationRemediationLine, unassignedLine } from './cis-report-text'
 import { capabilityComparison, comparisonCounts, type NativeAssessment } from './native'
-import { cisExportLimitations, coverageText, nativeReportHeader, redactSecrets, redactText, workspaceReportHeader, type ExportContext, type ReportHeader, type SavedAssessment } from './export'
+import { cisExportLimitations, coverageText, nativeReportHeader, redactSecrets, redactText, scoreExclusions, workspaceReportHeader, type ExportContext, type ReportHeader, type SavedAssessment } from './export'
 import { headlineBasisNote, levelHeadline, type CisLevelReadiness, type CisReadinessSummary } from '../frameworks/cis-readiness'
 import { recommendationTotals, type RecommendationResult } from '../frameworks/cis-recommendations'
 import { isCertifiedReadinessLevel, type AssessedPack } from '../frameworks/cis-display'
@@ -655,6 +656,8 @@ export function generateWorkspaceAssessmentPDF(saved: SavedAssessment, context: 
     bullets(layout, header.remediationLimits, say("Limits of remediation"))
   }
   const cis = saved.assessment.frameworkId === 'cis-benchmarks'
+  const excluded = scoreExclusions(saved, context)
+  const reviews = new Map(cis ? saved.assessment.findings.map(f => [f.key, cisAssignmentReview(f)] as const) : [])
   // The reason travels with the label, as in the CSV and JSON, so a Present finding reads as needing no change.
 
   layout.pageTitle(say("Findings"), say("Findings by status"), { lead: say("Every pack setting with its status and the tenant policies in which a matching root setting was observed, with their assignment evidence.") })
@@ -666,7 +669,9 @@ export function generateWorkspaceAssessmentPDF(saved: SavedAssessment, context: 
       label: workspaceGroupLabel(status, rows.length), marker: { kind: WORKSPACE_STYLE[status].marker, color: WORKSPACE_STYLE[status].color },
       rows: rows.map(finding => ({
         cells: [
-          { text: [item(finding.policyName, 7.4, 'bold'), item(finding.settingId, 6.2, 'normal', PALETTE.faint, true), ...(cis ? [item(findingRemediationLine(finding.status, brandName(theme)), 6.4, 'normal', PALETTE.muted)] : [])] },
+          { text: [item(finding.policyName, 7.4, 'bold'), item(finding.settingId, 6.2, 'normal', PALETTE.faint, true), ...(cis ? [item(findingRemediationLine(finding.status, brandName(theme)), 6.4, 'normal', PALETTE.muted)] : []),
+            ...(excluded.has(finding.key) ? [item(say("Excluded from score"), 6.8, 'bold')] : []),
+            ...(reviews.get(finding.key) ? [item(known(CIS_ASSIGNMENT_NOTES[reviews.get(finding.key)!.state]), 6.8)] : [])] },
           { text: finding.observed.length ? finding.observed.map(o => item(say("{{policy}} (assignment evidence: {{state}})", { policy: o.policyName, state: targetingLabel(o.targeting?.state) }), 7, 'normal', PALETTE.body, true)) : [item(say("No matching root setting in the assessed policy family."), 7, 'italic', PALETTE.muted)] },
           { pill: workspaceLabel(status), options: style(status) },
         ],
@@ -874,6 +879,21 @@ function levelSection(layout: Layout, summary: CisReadinessSummary, level: CisLe
   layout.paragraph([{ text: coverageLine(level), size: 8.4, style: 'bold', color: PALETTE.ink, lineHeight: 4 }], { after: 3 })
   if (level.notAssessed.length) {
     layout.paragraph([{ text: say("Automated recommendations not checked"), size: 7, style: 'bold', color: PALETTE.muted, lineHeight: 3.4 }, { text: level.notAssessed.join(', '), size: 7.6, color: PALETTE.body, lineHeight: 3.5, technical: true }], { after: 4 })
+  }
+  if (level.assignmentReviews?.length) {
+    const title = say("Assignment review")
+    layout.heading(title, { toc: true, keep: 22 })
+    table(layout, {
+      columns: [{ header: say("Policy and setting"), width: 73 }, { header: say("Observed in"), width: 107 }],
+      groups: [{ label: '', rows: level.assignmentReviews.map(review => ({ cells: [
+        { text: [item(redactText(review.policyName), 7.4, 'bold'), item(redactText(review.settingId), 6.2, 'normal', PALETTE.faint, true), item(known(CIS_ASSIGNMENT_NOTES[review.state]), 7.2)] },
+        { text: review.policies.flatMap(policy => [
+          item(redactText(policy.policyName) + " · " + (policy.matches ? say("Matches recommended") : say("Differs")), 7.2, "bold"),
+          item(redactText(policy.policyId), 6.2, "normal", PALETTE.faint, true),
+          item(redactText(policy.targeting?.targets.map(target => [target.kind, target.groupId, target.filterMode, target.filterId].filter(Boolean).join(" ")).join(", ") || targetingLabel(policy.targeting?.state)), 6.8, "normal", PALETTE.body, true),
+        ]) },
+      ] })) }],
+    }, title)
   }
   if (level.exceptions?.length) {
     const title = say("Accepted exceptions, Level {{level}}", { level: level.level })

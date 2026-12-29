@@ -1952,7 +1952,7 @@
     "exportTitle": "Ihr Dokument",
     "failed": "Bericht konnte nicht erstellt werden. Prüfen Sie den Zugriff und versuchen Sie es erneut.",
     "fileUnavailable": "Die gespeicherte Datei wurde geändert oder ist nicht mehr verfügbar. Erstellen Sie das Dokument erneut.",
-    "find": "Abschnitte und Konfigurationen durchsuchen",
+    "find": "Namen, Abschnitte und Einstellungen durchsuchen",
     "folder": "Ordner wählen und aktivieren",
     "hub": "Dokumentation",
     "intune": "Microsoft Intune",
@@ -1970,7 +1970,7 @@
     "noMatches": "Keine Konfigurationen entsprechen Ihrer Suche.",
     "noneFound": "Keine Konfigurationen gefunden. Prüfen Sie die ausgewählten Dienste und Ihre Leseberechtigungen.",
     "openDocument": "Dokument öffnen",
-    "openFailed": "Das Dokument konnte nicht geöffnet werden. Versuchen Sie es erneut.",
+    "openFailed": "Das Dokument konnte nicht geöffnet werden. Wählen Sie über „Im Ordner anzeigen“ eine andere App aus.",
     "outlookDraft": "Beim Senden öffnet sich ein Entwurf im klassischen Outlook. Das Standardpostfach kann den Anhang synchronisieren.",
     "outlookUnconfirmed": "Outlook öffnet möglicherweise noch einen Entwurf. Prüfen Sie vor einem erneuten Versuch, ob er bereits vorhanden ist. Wenn kein Entwurf erscheint, hängen Sie die gespeicherte Datei manuell an.",
     "package": "Erstellen Sie pro Mandant eine ZIP-Datei mit technischen Nachweisen.",
@@ -1996,7 +1996,23 @@
     "showMore": "Mehr anzeigen",
     "start": "Startdatum",
     "twoPoints": "Nur Unterschiede zwischen den beiden Sicherungen werden angezeigt. Zwischenzeitliche Änderungen können fehlen.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "addResults": "Treffer zur Auswahl hinzufügen",
+    "chooseDestination": "Speicherort für das Dokument wählen",
+    "onlyResults": "Nur Treffer auswählen",
+    "openRequested": "An Ihre Standard-App übergeben. Falls sich die Datei nicht öffnet, wählen Sie „Im Ordner anzeigen“.",
+    "openUnconfirmed": "Die App kann sich noch öffnen. Mit „Im Ordner anzeigen“ finden Sie die Datei.",
+    "opening": "Wird in der Standard-App geöffnet…",
+    "outsideResults": "Ihre Auswahl enthält {{hidden}} Einträge außerhalb dieser Treffer.",
+    "packaging": "Word-Datei wird erstellt",
+    "preparingExport": "Konfigurationen werden vorbereitet",
+    "printing": "PDF-Seiten werden erstellt",
+    "revealFailed": "Der Ordner konnte nicht geöffnet werden. Prüfen Sie den Speicherort und versuchen Sie es erneut.",
+    "searchFailed": "Die Einstellungen konnten nicht durchsucht werden. Löschen Sie die Suche oder aktualisieren Sie die Konfigurationen.",
+    "settingMatch": "Treffer in den Einstellungen",
+    "sharing": "Freigabe wird gestartet…",
+    "showFile": "Im Ordner anzeigen",
+    "verifying": "Gespeicherte Datei wird geprüft…"
   },
   "drift": {
     "aChosenBackupCompletedWith": "Eine ausgewählte Sicherung wurde mit Warnungen abgeschlossen. Elemente, die sie nicht lesen konnte, werden möglicherweise als gelöscht oder hinzugefügt angezeigt.",
@@ -2126,7 +2142,10 @@
     "useLatestCategoryBaselines": "Neueste Baselines je Kategorie verwenden",
     "useTheLatestTwoBackups": "Die beiden neuesten Sicherungen verwenden",
     "viewInCenter": "In {{center}} anzeigen",
-    "yourPreviousResultIsKept": "Ihr vorheriges Ergebnis bleibt erhalten, wenn dieser Scan nicht abgeschlossen wird. Der Scan läuft weiter, wenn Sie eine andere Seite öffnen."
+    "yourPreviousResultIsKept": "Ihr vorheriges Ergebnis bleibt erhalten, wenn dieser Scan nicht abgeschlossen wird. Der Scan läuft weiter, wenn Sie eine andere Seite öffnen.",
+    "reviewChanged": "Die Sicherung oder die aktuelle Richtlinie weicht von der Vorschau ab oder konnte nicht überprüft werden. Es wurden keine Änderungen vorgenommen. Prüfen Sie die Wiederherstellung erneut.",
+    "reviewUnavailable": "Die gespeicherte Richtlinie konnte nicht überprüft werden. Vergleichen Sie die Sicherungen erneut.",
+    "reviewWithAssignments": "Wiederherstellung mit Zuweisungen prüfen"
   },
   "driftAttribution": {
     "driftAttributionRequestFailed": "Die Anforderung zur Driftzuordnung ist fehlgeschlagen.",
@@ -2241,14 +2260,14 @@
     "hubIncomplete": "Die Änderung oder der Zuweisungsumfang konnte nicht vollständig angezeigt werden. Prüfen Sie die Details zuerst in Intune.",
     "hubConflict": "Abweichende Werte in {{policies}} können bei überlappenden Zuweisungen einen Intune-Konflikt auslösen.",
     "hubNoPolicy": "Ersetzen nicht möglich. Keine vorhandene Richtlinie enthält diese Einstellung.",
-    "hubReplace": "Einstellung in jeder abweichenden Richtlinie ersetzen und Zuweisungen beibehalten.",
+    "hubReplace": "Die Zuweisungen beibehalten und die Einstellung in den ausgewählten Richtlinien aktualisieren.",
     "hubNew": "Neue Richtlinie mit den ausgewählten Einstellungen erstellen, zunächst ohne Zuweisung.",
     "hubFix": "Beheben",
     "hubRemediate": "Beheben",
     "hubUnderstand": "Verstehen",
     "hubAssess": "Bewerten",
     "hubRecheck": "Übernehmen Sie für {{setting}} die oben empfohlene Konfiguration. Prüfen Sie Zuweisungen, Ausschlüsse und Filter vor dem Speichern. Wiederholen Sie die Bewertung und prüfen Sie den Gerätestatus in Intune.",
-    "hubEdit": "Öffnen Sie in Intune Geräte und dann Konfiguration. Bearbeiten Sie jede oben als abweichend markierte Richtlinie.",
+    "hubEdit": "Öffnen Sie in Intune „Geräte“ und dann „Konfiguration“. Prüfen Sie vor dem Bearbeiten einer Richtlinie, ob Ausnahmen beabsichtigt sind.",
     "hubCreate": "Öffnen Sie in Intune Geräte und dann Konfiguration. Erstellen Sie eine Einstellungskatalogrichtlinie für die angezeigte Plattform.",
     "hubReview": "Prüfen Sie die alternativen Werte mit dem Richtlinienverantwortlichen, bevor Sie ein Profil auswählen.",
     "hubManual": "Manuelle Schritte",
@@ -3204,7 +3223,6 @@
       "comparisonFailed": "Vergleich mit {{1}} fehlgeschlagen",
       "comparisonReady": "Vergleich mit {{1}} bereit",
       "confirmTurningOffNewManual": "Bestätigen Sie die Deaktivierung von {{label1}}: Neue manuelle und geplante Sicherungen enthalten diesen Dienst dann nicht mehr.",
-      "connectATenantFirst": "Verbinden Sie zuerst einen Mandanten.",
       "connectItAsAnEmpty": "Verbinden Sie ihn als leeren Ordner, oder brechen Sie ab, und wählen Sie den aufbewahrten Sicherungsordner aus. Vorhandene Ordner bleiben an ihrem Ort.",
       "continueOnlyIfYouVerified": "Fahren Sie nur fort, wenn Sie überprüft haben, dass die App nie erstellt wurde. Eine frühere Anforderung kann noch abgeschlossen werden und ein Duplikat erstellen.",
       "copiesAreFailingRetentionIs": "Kopien schlagen fehl, die Aufbewahrung ist angehalten",
@@ -3224,7 +3242,6 @@
       "enterAValidEmailAddress": "Geben Sie eine gültige E-Mail-Adresse ein.",
       "enterAValidLicenseKey": "Geben Sie einen gültigen Lizenzschlüssel ein.",
       "enterTheSharedWindowsTenant": "Geben Sie die gemeinsame Windows-Mandanten-ID ein.",
-      "existingCopiesWillBeKept": "Vorhandene Kopien werden beibehalten.",
       "exportBackup": "Sicherung exportieren",
       "exportBackupToANew": "Sicherung in eine neue Datei exportieren",
       "exportInstallerChooseANew": "Installer exportieren, neuen Dateinamen auswählen",
@@ -3384,7 +3401,8 @@
       "evidenceArchive": "Nachweisarchiv",
       "pdfDocument": "PDF-Dokument",
       "saveTenantReport": "Mandantenbericht speichern",
-      "wordDocument": "Word-Dokument"
+      "wordDocument": "Word-Dokument",
+      "chooseASecondaryDestination": "Wählen Sie ein sekundäres Ziel."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -4306,7 +4324,9 @@
       "wasNotPartOfThe": "{{1}} war nicht Teil des erfassten Löschplans für {{2}}",
       "windows365WasNotRead": "Windows 365 wurde nicht gelesen. Fügen Sie CloudPC.Read.All unter „Dienste und Berechtigungen“ in den Einstellungen hinzu.",
       "youDoNotHaveWrite": "Sie haben keinen Schreibzugriff auf das Speicherkonto {{1}} ({{2}}). Bitten Sie einen Azure-Administrator um die Rolle \"Storage Blob Data Contributor\" für dieses Konto. Es kann einige Minuten dauern, bis neue Rollenzuweisungen wirksam werden.",
-      "yourComputersClockDiffersFrom": "Die Uhr Ihres Computers weicht um etwa {{1}} Stunden von der Microsoft-Zeit ab. Alte Sicherungen werden beibehalten, bis dies korrigiert ist."
+      "yourComputersClockDiffersFrom": "Die Uhr Ihres Computers weicht um etwa {{1}} Stunden von der Microsoft-Zeit ab. Alte Sicherungen werden beibehalten, bis dies korrigiert ist.",
+      "chooseAGroupInA": "Wählen Sie eine Gruppe aus einem vollständigen Inventar.",
+      "theGroupIsMissingFrom": "In diesem Inventar fehlt die Gruppe."
     },
     "backupApi": {
       "invalidPage": "Ungültige Seite",
@@ -4731,7 +4751,14 @@
       "windowToUtc": "Zeitraum bis (UTC)",
       "withdrawRefused": "Zurückziehen verweigert",
       "writeOutcomeUnknownCheckBefore": "Ergebnis des Schreibvorgangs unbekannt: {{message1}}. Prüfen Sie {{2}}, bevor Sie es erneut versuchen.",
-      "yourAccountCannotReadBackups": "Ihr Konto kann keine Sicherungen im Speicherkonto {{1}} lesen. Bitten Sie einen Azure-Administrator um die Rolle \"Storage Blob Data Contributor\" für dieses Konto. Es kann einige Minuten dauern, bis neue Rollenzuweisungen wirksam werden."
+      "yourAccountCannotReadBackups": "Ihr Konto kann keine Sicherungen im Speicherkonto {{1}} lesen. Bitten Sie einen Azure-Administrator um die Rolle \"Storage Blob Data Contributor\" für dieses Konto. Es kann einige Minuten dauern, bis neue Rollenzuweisungen wirksam werden.",
+      "chooseAGroupAndTwo": "Wählen Sie eine Gruppe und zwei Inventare dieses Mandanten.",
+      "chooseTwoGroupInventoriesOf": "Wählen Sie zwei Gruppeninventare dieses Mandanten.",
+      "confirmTheAssignedCopyBefore": "Bestätigen Sie die zugewiesene Kopie vor der Wiederherstellung.",
+      "reviewTheSavedPolicyAgain": "Prüfen Sie die gespeicherte Richtlinie erneut.",
+      "theBackupOrLivePolicy": "Die Sicherung oder die aktive Richtlinie konnte nicht mit der Vorschau abgeglichen werden. Prüfen Sie die Wiederherstellung erneut.",
+      "theCurrentAssignmentsCouldNot": "Die aktuellen Zuweisungen konnten nicht überprüft werden.",
+      "theLivePolicyOrAssignments": "Die aktive Richtlinie oder die Zuweisungen haben sich seit der Vorschau geändert. Prüfen Sie die Wiederherstellung erneut."
     },
     "backupCompanion": {
       "thisTypeWasNotRead": "Dieser Typ wurde nicht vollständig gelesen."
@@ -5114,7 +5141,8 @@
       "thisPreviewIsAnOffline": "Die Planung verwendet die gespeicherte Bewertung und liest aktuelle Mandantenrichtlinien. Genehmigung und Anwendung prüfen diese erneut. Änderungen stoppen die Bereitstellung. Das Geräteverhalten wird nicht simuliert.",
       "thisSelectionNeedsChangesAnd": "Diese Auswahl erfordert {{1}} Änderungen, und eine Bereitstellung enthält höchstens {{2}}. Wählen Sie weniger Befunde oder Richtlinien aus.",
       "updatedInPlaceAssignmentsAre": "Wird direkt aktualisiert. Zuweisungen werden durch diesen Ablauf nicht geändert.",
-      "updatedInPlaceThisPolicy": "Wird direkt aktualisiert. Anzahl der Zuweisungen dieser Richtlinie: {{1}}. Bei direkter Bearbeitung bleibt diese breite Wirkung bestehen. Zuweisungen werden durch diesen Ablauf nicht geändert."
+      "updatedInPlaceThisPolicy": "Wird direkt aktualisiert. Anzahl der Zuweisungen dieser Richtlinie: {{1}}. Bei direkter Bearbeitung bleibt diese breite Wirkung bestehen. Zuweisungen werden durch diesen Ablauf nicht geändert.",
+      "anActiveCisExceptionProtects": "Eine aktive CIS-Ausnahme schützt diese Auswahl. Prüfen Sie die Ausschlüsse und planen Sie erneut."
     },
     "cloudBackup": {
       "invalidBackupProfileName": "Ungültiger Name des Sicherungsprofils"
@@ -5947,7 +5975,8 @@
       "theDocumentedPatchPolicyApplication": "Für die dokumentierte Patchrichtlinie, Anwendungs- und Firmwareupdates und die tatsächliche Dauer bis zur Installation von Updates sind separate Nachweise erforderlich.",
       "theEncryptionRulesCoverData": "Die Verschlüsselungsvorgaben gelten für ruhende Daten. Als Nachweis dient hier die vorgeschriebene Datenträger- und Speicherverschlüsselung auf verwalteten Geräten.",
       "titlesParaphrasedOnlyTheOfficial": "Die Titel sind sinngemäß wiedergegeben. Nur der im Amtsblatt veröffentlichte Wortlaut ist verbindlich.",
-      "trainingPersonnelSecuritySecuredCommunications": "Für Schulungen, Personalsicherheit, gesicherte Kommunikation und weitere organisatorische Pflichten sind separate Nachweise erforderlich."
+      "trainingPersonnelSecuritySecuredCommunications": "Für Schulungen, Personalsicherheit, gesicherte Kommunikation und weitere organisatorische Pflichten sind separate Nachweise erforderlich.",
+      "assignmentReview": "Zuweisungen prüfen"
     },
     "connectionHealth": {
       "chooseAConnectionHealthReport": "Wählen Sie einen Bericht zum Verbindungszustand aus, den Sie bestätigen möchten.",
@@ -6534,7 +6563,14 @@
       "supportingConfigurationEvidenceForSelected": "Unterstützende Konfigurationsnachweise zu ausgewählten Risikomanagementmaßnahmen gemäß Artikel 21 Absatz 2.",
       "supportingConfigurationEvidenceForSelectedIct": "Unterstützende Konfigurationsnachweise zu ausgewählten Maßnahmen zur Begrenzung von IKT-Risiken gemäß den Artikeln 9 und 10 und der delegierten Verordnung.",
       "technicalEvidenceOnlyGovernanceTesting": "Ausschließlich technische Nachweise. Governance, Tests, die Meldung von Vorfällen, Drittparteienrisiken und die tatsächliche Durchsetzung müssen gesondert geprüft werden.",
-      "technicalEvidenceOnlyOrganisationalMeasures": "Ausschließlich technische Nachweise. Organisatorische Maßnahmen, die Umsetzung in nationales Recht und die tatsächliche Durchsetzung müssen gesondert geprüft werden."
+      "technicalEvidenceOnlyOrganisationalMeasures": "Ausschließlich technische Nachweise. Organisatorische Maßnahmen, die Umsetzung in nationales Recht und die tatsächliche Durchsetzung müssen gesondert geprüft werden.",
+      "cisComparesSettingsCatalogValues": "CIS vergleicht die Werte im Einstellungskatalog, auch in nicht zugewiesenen Richtlinien. Geräteabdeckung und Durchsetzung werden nicht gemessen.",
+      "differentValuesTargetTheSame": "Unterschiedliche Werte haben dieselbe Zielgruppe. Prüfen Sie vor Änderungen die Zuweisungen in Intune.",
+      "onePolicyExcludesTheGroups": "Eine Richtlinie schließt die Zielgruppen der anderen aus. Prüfen Sie vor dem Ersetzen der Werte, ob die Ausnahme beabsichtigt ist.",
+      "selectTheDifferingPoliciesTo": "Wählen Sie die abweichenden Richtlinien für die Aktualisierung aus. Andere Richtlinien behalten ihre Werte.",
+      "theAssignmentEvidenceCannotEstablish": "Aus den Zuweisungen geht nicht hervor, ob die unterschiedlichen Werte dieselben Geräte erreichen. Prüfen Sie Gruppen, Ausschlüsse und Filter.",
+      "theConflictingValuesIncludeUnassigned": "Die widersprüchlichen Werte stammen auch aus nicht zugewiesenen Richtlinien. Prüfen Sie, welche Werte zugewiesen werden sollen.",
+      "waitForTheTenantChange": "Warten Sie, bis die Mandantenänderung abgeschlossen ist, bevor Sie CIS-Ausnahmen bearbeiten."
     },
     "graphContinuation": {
       "invalidGraphContinuationLink": "Ungültiger Graph-Fortsetzungslink ({{message1}})"
@@ -7524,7 +7560,10 @@
       "waitForActiveWorkTo": "Warten Sie, bis aktive Vorgänge abgeschlossen sind, und versuchen Sie es erneut.",
       "waitForTheCurrentTransfer": "Warten Sie auf die aktuelle Übertragung.",
       "windowsInstallationRequired": "Windows-Installation erforderlich",
-      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen"
+      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen",
+      "enterTheSourceTenantId": "Geben Sie die ID des Quellmandanten ein.",
+      "chooseOneS3DestinationAnd": "Wählen Sie ein S3-Ziel und bis zu zwei getrennte Ordner. Kein Ordner darf im anderen liegen.",
+      "chooseSeparateFoldersForThe": "Wählen Sie für die primäre Sicherung und jede Kopie separate Ordner."
     },
     "mcp": {
       "aRestoreRequiresInApp": "Eine Wiederherstellung erfordert eine Genehmigung in der App.",
@@ -10125,7 +10164,8 @@
       "windowsFeatureUpdates": "Windows-Funktionsupdates",
       "windowsInformationProtection": "Windows Information Protection",
       "windowsQualityUpdates": "Windows-Qualitätsupdates",
-      "windowsScriptSettings": "Skripteinstellungen für Windows"
+      "windowsScriptSettings": "Skripteinstellungen für Windows",
+      "reportExceeds5000Pdf": "Der Bericht umfasst mehr als 5.000 PDF-Seiten. Wählen Sie weniger Abschnitte aus."
     }
   },
   "largeInventory": {
@@ -10154,7 +10194,11 @@
     "readingObjects": "Objekte werden gelesen...",
     "savedObjects": "Gesicherte Objekte",
     "searchByNameOrId": "Nach Name oder Objekt-ID suchen",
-    "showMoreMatches": "Weitere Treffer anzeigen"
+    "showMoreMatches": "Weitere Treffer anzeigen",
+    "addedMembers": "IDs hinzugefügter Mitglieder",
+    "compareMembers": "Mitglieder vergleichen",
+    "membershipCounts": "Mitglieder hinzugefügt {{added}} · Entfernt {{removed}}",
+    "removedMembers": "IDs entfernter Mitglieder"
   },
   "legacySealedBackupsNotice": {
     "anOlderAzureBackupNeeds": "Eine ältere Azure-Sicherung benötigt einen Wiederherstellungsschlüssel",
@@ -12337,7 +12381,7 @@
     "privacyPolicy": "Datenschutzerklärung",
     "proAddsDailyBackupsFull": "Pro bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Azure-Speicher und White-Label-PDF-Berichte. In Community ändert sich nichts.",
     "proRestoresABackupInto": "Pro stellt eine Sicherung als nicht zugewiesene Kopien im anderen Mandanten Ihrer Pro-Lizenz wieder her, sobald beide Mandanten hier lizenziert sind. Die Wiederherstellung in beliebig viele Mandanten ist in Enterprise enthalten.",
-    "questionsOrNeedAQuote": "Haben Sie Fragen oder benötigen Sie ein Angebot oder eine Rechnung für Enterprise? Schreiben Sie an <a>{{email}}</a>.",
+    "questionsOrNeedAQuote": "Fragen oder warten Sie auf die Bestellfreigabe? Für Hilfe zur Testphase oder ein Angebot oder eine Rechnung für Enterprise schreiben Sie an <a>{{email}}</a>.",
     "readyToBuy": "Bereit zum Kauf?",
     "reasonEnterTheKeyOn": "{{reason}} Geben Sie den Schlüssel auf der Seite \"Lizenz\" ein.",
     "removeTheSavedEmailAddress": "Gespeicherte E-Mail-Adresse für diese Testphase entfernen",
@@ -12369,7 +12413,6 @@
     "thisTenantUsesName": "Dieser Mandant verwendet {{name}}.",
     "thisTenantUsesNameThrough": "Dieser Mandant verwendet {{name}} über die Lizenz, die Ihre Organisation für ihn freigegeben hat.",
     "thisTenantUsesYourPlan": "Für diesen Mandanten gilt: {{plan}}.",
-    "trialExtended": "Testphase verlängert.",
     "trialExtendedEndsOnEnd": "Testphase verlängert. Endet am {{end}}.",
     "tryProFree": "Pro kostenlos testen",
     "tryProFreeForUp_one": "Pro in diesem Mandanten bis zu {{count}} Tag kostenlos testen",
@@ -12405,7 +12448,10 @@
     "yourSavedKeyIsNotActive": "Ihr gespeicherter Schlüssel ist nicht aktiv. Prüfen Sie die Lizenzmeldung und die Mandanten unten.",
     "yourSavedScheduleRunsWeekly": "Ihr gespeicherter Zeitplan wird mit Community wöchentlich ausgeführt.",
     "yourSignedInTenantsAre": "Ihre angemeldeten Mandanten sind über Ihre Organisation lizenziert, daher wird dieser Schlüssel auf diesem Computer nicht benötigt. Er bleibt gespeichert und wird für einen Mandanten aktiviert, der noch nicht abgedeckt ist.",
-    "yourTrialIncludesAllPro": "Ihre Testphase umfasst alle Pro-Funktionen sowie das Enterprise-Dashboard, das Überwachungsprotokoll, Massenaktionen, Portfolioansichten und Goldstandards."
+    "yourTrialIncludesAllPro": "Ihre Testphase umfasst alle Pro-Funktionen sowie das Enterprise-Dashboard, das Überwachungsprotokoll, Massenaktionen, Portfolioansichten und Goldstandards.",
+    "cisAndCopiesAssessOnly": "Dieser Mandant kann sekundäre Kopien senden, CIS Benchmarks auswerten und Berichte exportieren. Für CIS-Korrekturen ist Enterprise erforderlich.",
+    "cisAndCopiesWithRemediation": "Dieser Mandant kann sekundäre Kopien senden, CIS Benchmarks auswerten, Berichte exportieren und CIS-Korrekturen anwenden.",
+    "extensionNotConfirmed": "TenuVault konnte kein späteres Ende der Testphase bestätigen. Prüfen Sie das Enddatum auf der Lizenzseite oder wenden Sie sich an den Support."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Ein Rollback wird durch eine neue geprüfte Übertragung rückgängig gemacht, nicht durch ein Rollback des Rollbacks.",
@@ -12783,6 +12829,7 @@
     "countExists": "{{count}} vorhanden",
     "countItemsCompleted_one": "{{count}} Element abgeschlossen",
     "countItemsCompleted_other": "{{count}} Elemente abgeschlossen",
+    "confirmAssignedCopies": "Kopien in {{tenantName}} erhalten die überprüften Zuweisungen",
     "countItemsDeletedFromTenant_one": "{{count}} aus {{tenantName}} gelöschtes Element wird neu erstellt",
     "countItemsDeletedFromTenant_other": "{{count}} aus {{tenantName}} gelöschte Elemente werden neu erstellt",
     "countItemsInTenantNameWill_one": "{{count}} Element in {{tenantName}} wird überschrieben, einschließlich Zuweisungen",
@@ -13199,7 +13246,7 @@
     "applicationId": "Anwendungs-ID",
     "applyCountSettings_one": "{{count}} Einstellung anwenden",
     "applyCountSettings_other": "{{count}} Einstellungen anwenden",
-    "appsAreSavedAsTheir": "Apps werden mit ihren Intune-Details und Zuweisungen gespeichert und sind dadurch der Typ, dessen Sicherung am längsten dauert. Installer-Dateien werden nie heruntergeladen, daher können Win32- und branchenspezifische Apps nicht aus einer Sicherung neu erstellt werden; Store-, Web- und Microsoft 365-Apps dagegen schon. Um einzelne Win32-Apps mit ihren Installern zu sichern, verwenden Sie die <a>App-Sicherung</a>.",
+    "appsAreSavedAsTheir": "Intune liefert App-Details und Zuweisungen. Skriptinhalte hängen vom App-Typ und der Antwort von Intune ab. Verwenden Sie <a>App-Sicherung</a> für unterstützte Win32-, macOS-PKG- und DMG-Installationsdateien.",
     "areasAndAccess": "Bereiche und Zugriff",
     "areasAndAccessCount": "Bereiche und Zugriff ({{count}})",
     "asOfEvaluatedAt": "Stand: {{evaluatedAt}}",
@@ -13543,7 +13590,7 @@
     "leaveOutWhoMadeEach": "Nicht angeben, wer jede Änderung vorgenommen hat",
     "licenceVerifiedThroughExpires": "Lizenz überprüft bis {{expires}}",
     "logo": "Logo",
-    "manageThisWindowsHostWith": "Verwalten Sie diesen Windows-Host mit individuellen Administratorkonten. Installieren Sie zuerst den Mandantendienst aus der computerweiten Installation.",
+    "manageThisWindowsHostWith": "Verwenden Sie separate Windows-Konten. Auch bei einer Installation für alle Benutzer bleiben persönliche Einstellungen getrennt. Installieren Sie den Mandantendienst für einen gemeinsamen Zeitplan. Nur vertrauenswürdige Personen sollten beitreten, da sie den Wiederherstellungsschlüssel des Dienstes exportieren können.",
     "managedIdentity": "Verwaltete Identität",
     "managedIdentityOfThisComputer": "Verwaltete Identität dieses Computers",
     "microsoftGraphSignIn": "Microsoft Graph-Anmeldung",
@@ -13650,7 +13697,7 @@
     "preparedBy": "Erstellt von",
     "previewOfTheCoverBranded": "Vorschau des Deckblatts. Berichte mit eigenem Branding enthalten kein TenuVault-Branding.",
     "primaryColor": "Primärfarbe",
-    "proAndMspCanSend": "Mit Pro und Enterprise können Sie nach jeder erfolgreichen Desktopsicherung eine sekundäre Kopie senden. Läufe mit Warnungen, Wiederholungen und Läufe in Azure Automation sind ausgeschlossen.",
+    "proAndMspCanSend": "Pro und Enterprise können erfolgreiche Desktopsicherungen in Amazon S3 und in bis zu zwei Ordnern oder Netzwerkfreigaben speichern. Läufe mit Warnungen, Wiederholungen und Azure Automation sind ausgeschlossen.",
     "proxyAsUsername": "<span>{{proxy}}</span> als {{username}}",
     "proxySignIn": "Proxyanmeldung",
     "proxySignInForgottenTenuvault": "Proxyanmeldung entfernt. TenuVault fragt erneut, wenn der Proxy sie das nächste Mal verlangt.",
@@ -13916,7 +13963,7 @@
     "verifyHint": "TenuVault lädt die gesamte Sicherung herunter und überprüft sie, ohne sie zu importieren. Für die Datenübertragung können Kosten anfallen.",
     "verifyRecoverability": "Wiederherstellbarkeit überprüfen",
     "verifyWithMicrosoft": "Bei Microsoft überprüfen",
-    "versionVersionIsReadyTo": "Version {{version}} kann installiert werden.",
+    "versionVersionIsReadyTo": "Version {{version}} ist bereit. Nach „Neu starten und aktualisieren“ öffnet sich TenuVault automatisch. Beim Beenden wird das Update ohne Neustart installiert. Im Infobereich läuft die aktuelle Version weiter.",
     "viewServiceLabelBackupContents": "Sicherungsinhalte anzeigen: {{serviceLabel}}",
     "websiteAndSupport": "Website und Support",
     "weekly": "Wöchentlich",
@@ -13956,7 +14003,24 @@
     "yourSavedChoiceIsSaved": "Ihre gespeicherte Auswahl beträgt {{savedDays}} Tage. Mit Community gelten {{effectiveDays}} Tage, bis ein Mandant Pro oder Enterprise hat.",
     "yourSavedMonthlyAndYearly": "Ihre gespeicherten Monats- und Jahreskopien bleiben weiterhin erhalten. Zum Ändern benötigen Sie Pro oder Enterprise.",
     "yourSignInHasThe": "Ihre Anmeldung verfügt über die Berechtigungen, die diese Dienste benötigen.",
-    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren."
+    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren.",
+    "catalogRetained": "Katalogaufbewahrung bis {{date}}",
+    "copyImported": "{{backup}} wurde in den verschlüsselten lokalen Speicher importiert. Verbinden Sie den ursprünglichen Mandanten mit lokalem Speicher, um die Sicherung im Sicherungsverlauf zu sehen.",
+    "downloadUpdateFailed": "Das Update konnte nicht heruntergeladen werden. {{message}}",
+    "enterSourceTenantId": "Geben Sie eine gültige ID des Quellmandanten ein.",
+    "indexSaved": "Wiederherstellungsindex gespeichert und geprüft. Bewahren Sie ihn getrennt vom Schlüssel auf.",
+    "installOnQuit": "Version {{version}} wird beim Beenden installiert. TenuVault bleibt geschlossen.",
+    "installUpdateFailed": "Das Update konnte nicht installiert werden. {{message}}",
+    "offlineRecovery": "Ohne Microsoft-Anmeldung wiederherstellen",
+    "offlineRecoveryHelp": "Geben Sie die ursprüngliche Mandanten-ID ein und importieren Sie für verschlüsselte Kopien den Wiederherstellungsschlüssel. Prüfen Sie eine Kopie oder importieren Sie sie in den verschlüsselten lokalen Speicher. Für die Wiederherstellung in Microsoft ist eine Anmeldung erforderlich.",
+    "restartingForUpdate": "Version {{version}} wird installiert. Warten Sie, bis sich TenuVault automatisch wieder öffnet.",
+    "s3ReadAccess": "Erlauben Sie s3:GetObject für den Katalog und seine Teile sowie kms:Decrypt für SSE-KMS.",
+    "s3Retention": "Object Lock allein garantiert keine Aufbewahrung. Legen Sie in S3 für jeden Katalog und alle Teile eine Aufbewahrungsfrist fest.",
+    "s3WriteAccess": "Erlauben Sie s3:PutObject, s3:GetObject und s3:AbortMultipartUpload für dieses Präfix. SSE-KMS benötigt auch kms:GenerateDataKey und kms:Decrypt.",
+    "secondaryCopiesPlan": "Für das Senden oder erneute Übertragen sekundärer Kopien benötigt dieser Mandant Pro oder Enterprise. Vorhandene Kopien können Sie weiterhin wiederherstellen.",
+    "sourceTenantId": "ID des Quellmandanten",
+    "stillRunningAfterQuit": "Das Update auf {{version}} beim Beenden wurde nicht wirksam. Sie verwenden weiterhin {{runningVersion}}. Suchen Sie nach Updates und wählen Sie „Neu starten und aktualisieren“.",
+    "stillRunningAfterRestart": "Sie haben {{version}} angefordert, aber TenuVault wurde mit {{runningVersion}} geöffnet. Lassen Sie die Installation abschließen. Bleibt diese Version geöffnet, suchen Sie nach Updates und wählen Sie erneut „Neu starten und aktualisieren“."
   },
   "settingsExplorer": {
     "allCategories": "Alle Kategorien",
@@ -14704,11 +14768,12 @@
   "updateSidebarLabel": {
     "couldNotInstallTheUpdate": "Das Update konnte nicht installiert werden.",
     "downloadingPercent": "Download läuft: {{percent}} %",
-    "downloadingPercentPercentTenuvaultVersion": "Download läuft: {{percent}} Prozent. TenuVault {{version}} wird installiert, sobald der Download abgeschlossen ist.",
+    "downloadingPercentPercentTenuvaultVersion": "Download läuft, {{percent}} Prozent. Nach dem Download startet TenuVault neu, um {{version}} zu installieren.",
     "installingUpdate": "Update wird installiert",
     "installingUpdateTenuvaultVersion": "Update wird installiert: TenuVault {{version}}",
-    "updateAvailableDownloadAndInstall": "Update verfügbar: TenuVault {{version}} herunterladen und installieren",
-    "updateFailedMessage": "Update fehlgeschlagen: {{message}}"
+    "updateFailedMessage": "Update fehlgeschlagen: {{message}}",
+    "restartAfterDownload": "Nach Download neu starten",
+    "reviewUpdate": "Update in den Einstellungen prüfen"
   },
   "whatsNewDialog": {
     "allReleasesOnGithub": "Alle Versionen auf GitHub",
@@ -14720,5 +14785,18 @@
     "versionVersion": "Version {{version}}",
     "whatChangedInRecentTenuvault": "Was sich in den letzten TenuVault-Versionen geändert hat.",
     "youreOnVersionVersion": "Sie verwenden Version {{version}}."
+  },
+  "scopeGuide": {
+    "capture": "Prüfen Sie die Auswahl, starten Sie die Sicherung und prüfen Sie ungelesene Elemente im Sicherungsverlauf.",
+    "compare": "Vergleichen Sie zwei Sicherungen und prüfen Sie die ausgelassenen Typen.",
+    "copies": "Fügen Sie mit Pro oder Enterprise vor der ersten Sicherung einen Ordner oder S3 hinzu. Bewahren Sie den Wiederherstellungsschlüssel separat auf.",
+    "disabled": "Unter Dienste und Berechtigungen deaktiviert",
+    "drill": "Mit Pro und Enterprise können Sie nicht zugewiesene Intune-Kopien erstellen. Prüfen Sie die Ergebnisse und löschen Sie die Übungskopien.",
+    "readerAll": "Von Backup Reader auf diesem Computer übersprungene Typen · {{total}}",
+    "readerScheduled": "Im lokalen Backup Reader-Zeitplan übersprungene Typen · {{total}}",
+    "schedule": "Wählen Sie einen Zeitplaner für diesen Mandanten. Prüfen Sie seine Leserechte.",
+    "select": "Wählen Sie Intune, bedingten Zugriff und Entra ID. Aktivieren Sie Gruppen separat für die Verzeichniswiederherstellung.",
+    "title": "Sicherungen einrichten und Wiederherstellung üben",
+    "two": "Erstellen Sie zwei vollständige Sicherungen mit demselben Umfang, um Änderungen zu vergleichen."
   }
 }

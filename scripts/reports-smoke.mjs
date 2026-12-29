@@ -76,6 +76,7 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
         }))
         return { handle: "live-" + plan, collectedAt: "2026-11-03T09:30:00Z", sections }
       },
+      searchSettings: async (_handle, query) => query === "Sign-in frequency" ? [30] : [],
       savedFile: async (...args) => { fixture.actions.push(args); return "ok" },
       exportLive: async (...args) => { fixture.saves.push(args); return { saved: true } },
       preview: async (request, job) => {
@@ -122,7 +123,7 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
 export async function checkReports({ check, evaluate, waitForCondition, screenshot, assert }) {
   await check("Reports preload exposes documentation and reaches main", async () => {
     assert(await waitForCondition('document.body?.innerText.includes("Welcome to TenuVault")', 30000), "welcome missing")
-    for (const method of ["collect", "exportLive", "savedFile", "onProgress", "preview", "evidence", "evidenceBatch", "save", "cancel", "schedule", "configure", "retry"]) {
+    for (const method of ["collect", "searchSettings", "exportLive", "savedFile", "onProgress", "preview", "evidence", "evidenceBatch", "save", "cancel", "schedule", "configure", "retry"]) {
       assert(await evaluate(`typeof window.tenuvault.documentation?.${method} === "function"`), `missing documentation.${method}`)
     }
     await evaluate("window.tenuvault.documentation.cancel(crypto.randomUUID())")
@@ -173,16 +174,15 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       await expect('!!f.button("Create PDF")', "PDF action missing")
       deepStrictEqual(await run("f.loads[0].slice(0,2)"), [tenantId, ["intune", "entra"]])
       await screenshot("documentation-picker-" + plan)
-      await click("Clear")
-      assert(await run('f.button("Create PDF")?.disabled'), "empty selections can be exported")
       const search = `f.doc.querySelector('fieldset input[type="search"]')`
-      await run(`f.change(${search}, "Require MFA")`)
-      await click("Select all shown")
+      await run(`f.change(${search}, "Sign-in frequency")`)
+      await expect('f.doc.body.innerText.includes("outside these results") && f.doc.body.innerText.includes("Matches a setting")', "hidden selections or setting matches missing")
+      await click("Select only results")
       for (const [index, label, format] of [[0, "Create PDF", "pdf"], [1, "Create Word document", "docx"]]) {
         await click(label)
         await expect(`f.saves.length === ${index + 1} && f.doc.body.innerText.includes("Document saved.")`, `${format} was not saved`)
         deepStrictEqual(await run(`f.saves[${index}].slice(0,3)`), ["live-" + plan, [30], format])
-        for (const [action, title] of [["open", "Open document"], ["send", "Send document"]]) {
+        for (const [action, title] of [["open", "Open document"], ["reveal", "Show in folder"], ["send", "Send document"]]) {
           await click(title)
           deepStrictEqual(await run("f.actions.at(-1)"), ["live-" + plan, await run(`f.saves[${index}][3]`), action])
         }

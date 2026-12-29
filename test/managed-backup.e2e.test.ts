@@ -15,6 +15,7 @@ import { importArchive } from "../src/main/backup/archive"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
 import { localStorageAccountName, BACKUP_CONTAINER } from "../src/shared/constants"
+import { location, loopbackS3 } from "./managed-s3-loopback"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 
 it("hands off a policy, stages a committed backup, restarts and recovers on an empty store", async () => {
@@ -26,21 +27,23 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
   const root = await mkdtemp(join(tmpdir(), "tv-handoff-"))
   const path = join(root, "shared.sqlite")
   let db = new DatabaseSync(path)
+  const server = await loopbackS3()
   try {
-    const destination = randomUUID()
+    const destination = randomUUID(), bucketId = randomUUID(), shareId = randomUUID()
+    const enrolled = new Set<string>([destination, bucketId, shareId])
     const admin = (name: string) => new SharedPolicies(db, {
       authorize: (tenant, op) => {
         if (tenant !== tenantId || !name || (op === "claim" && name !== "runner")) throw new Error("Denied")
         return name
       },
       plan: () => "pro",
-      enrolled: (_, id) => id === destination,
+      enrolled: (_, id) => enrolled.has(id),
     })
     const first = admin("first"), second = admin("second")
     first.save(tenantId, 0, {
       schedule: { tenantId, timeZone: "UTC", enabled: true, frequency: "daily", time: "01:00" },
       scope: { excluded: INTUNE_TYPES.map(t => t.folder).filter(f => !["DeviceConfigurations", "DeviceCategories", "DeviceCleanupRules"].includes(f)) },
-      retentionDays: 30, secondaryId: destination,
+      retentionDays: 30, secondaryId: destination, additionalId: bucketId, thirdId: shareId,
     })
     const current = second.read(tenantId)!
     second.save(tenantId, current.revision, { ...current.policy, retentionDays: 60 })
@@ -54,10 +57,13 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     const primary = new LocalBlobStore(join(root, "primary"), [randomBytes(32)])
     const account = localStorageAccountName(tenantId)
     const folder = folderTarget(destination, join(root, "secondary"))
+    await mkdir(join(root, "share"))
+    const share = folderTarget(shareId, join(root, "share"))
+    const bucket = s3Target({ ...location, id: bucketId, format: "encrypted" }, server.client)
     let starts = 0
     const tick = (time: Date) => runManagedTick({
       policies: admin("runner"), queue: new CopyQueue(db), store: primary,
-      destination: () => ({ target: folder, key }),
+      destination: (_, id) => ({ target: id === bucketId ? bucket : id === shareId ? share : folder, key }),
       reader: () => {
         starts++
         return { mode: "app-only", registrationId: randomUUID(), graph: async () => "replay", excludedTypes: async () => ["DeviceCategories", "DeviceCleanupRules"], storage: async () => "local" }
@@ -79,6 +85,16 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     const job = initial.job!
     expect(job.status).toBe("Completed")
     expect(job.totalPolicies).toBe(items.length)
+    // An unavailable folder cannot prevent verification at the other two destinations or force a second backup.
+    const queued = new CopyQueue(db)
+    expect(queued.status(destination, tenantId)).toMatchObject({ pending: 1, failed: 1 })
+    const uploaded = queued.status(bucketId, tenantId)
+    expect(uploaded).toMatchObject({ pending: 0, lastBackup: job.backupFolder })
+    const remote = await recoverCopy(await bucket.read(uploaded.lastObject!), key, tenantId, job.backupFolder!)
+    expect(remote.count).toBe(items.length)
+    const shared = queued.status(shareId, tenantId)
+    expect(shared).toMatchObject({ pending: 0, lastBackup: job.backupFolder })
+    expect((await recoverCopy(await share.read(shared.lastObject!), key, tenantId, job.backupFolder!)).contentDigest).toBe(remote.contentDigest)
     db.close()
     db = new DatabaseSync(path)
     await mkdir(join(root, "secondary"))
@@ -91,6 +107,8 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     expect(bytes.includes(Buffer.from(items[0]!.displayName))).toBe(false)
     const archive = await recoverCopy(bytes, key, tenantId, job.backupFolder!)
     expect(archive.count).toBe(items.length)
+    expect(archive.contentDigest).toBe(remote.contentDigest)
+    expect(server.requests).toEqual(["PUT", "GET", "GET"])
     expect(JSON.parse(archive.files.get("metadata.json")!.toString())).toMatchObject({
       Coverage: "Incomplete", AppOnlyExcludedTypes: expect.arrayContaining(["DeviceCategories", "DeviceCleanupRules"]),
     })
@@ -105,7 +123,7 @@ it("hands off a policy, stages a committed backup, restarts and recovers on an e
     await expect(recoverCopy(bytes, key, randomUUID(), job.backupFolder!)).rejects.toThrow("tenant")
     bytes[50] = bytes[50]! ^ 1
     await expect(recoverCopy(bytes, key, tenantId, job.backupFolder!)).rejects.toThrow()
-  } finally { db.close(); await rm(root, { recursive: true, force: true }) }
+  } finally { server.close(); db.close(); await rm(root, { recursive: true, force: true }) }
 })
 
 it("sends conditional signed S3 requests and checks an existing object over loopback", async () => {

@@ -1,3 +1,4 @@
+import { cisAssignmentReview, type CisAssignmentReview } from "./cis-assignments"
 import { computeCoverage, type DenominatorEntry, type DenominatorSource } from "./cis-coverage"
 import { manualItemsForLevel, MANUAL_RECOMMENDATIONS_FALLBACK, MANUAL_RECOMMENDATIONS_URL, type ManualItemView, type RecommendationList } from "./cis-manual"
 import type { KitLevel, KitPack } from "./cis-kit"
@@ -41,6 +42,8 @@ export interface CisLevelReadiness {
   exclusionsAsOf: string
   /** Present settings whose every observed policy is unassigned; null when the assessment holds no targeting evidence for them. */
   presentInUnassigned: number | null
+  /** Conflicting values and recorded assignment targets, separate from the configuration score. */
+  assignmentReviews?: CisAssignmentReview[]
   /** Enumerated identifiers that the denominator list marks automated; null without a denominator list. */
   assessedAutomated: number | null
   /** Distinct recommendation identifiers named in the pack policy descriptions of this Level. */
@@ -369,6 +372,7 @@ function measure(assessment: Assessment, policies: BaselinePolicy[], denominator
       exclusionScope: [...(levelRecommendations.length ? recommendationScope : findingKeys)],
       adjustedPassRate: findings.length ? (count("Present") + excepted) / findings.length : null,
       exclusionsAsOf: date,
+      assignmentReviews: findings.map(cisAssignmentReview).filter(review => review !== null),
       presentInUnassigned: withTargeting ? presentFindings.filter(finding => finding.observed.length > 0 && finding.observed.every(observation => observation.targeting?.state === "unassigned")).length : null,
       // Without a denominator list an enumerated identifier cannot be told apart from a manual
       // recommendation or one of another profile, so no automated count is claimed.

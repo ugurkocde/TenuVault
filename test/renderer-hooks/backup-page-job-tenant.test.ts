@@ -20,7 +20,10 @@ const state = vi.hoisted(() => ({
   onStarted: null as null | ((jobId: string) => void),
   modal: null as null | { tenantName: string; credentials: { tenantId: string } | null; jobId: string; open: boolean; onComplete: (success: boolean, needsAttention?: boolean) => void },
 }))
-vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()] }))
+vi.mock("react-router-dom", () => ({
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  Link: ({ to, children }: { to: string; children: string }) => createElement("a", { href: to }, children),
+}))
 vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => [tenantA, tenantB],
   useSelectedTenant: () => ({ selectedTenantId: state.selected?.id ?? null, selectedTenant: state.selected, setSelectedTenantId: vi.fn() }),
@@ -65,11 +68,14 @@ describe("Backup page after switching tenants during a backup", () => {
     const root = createRoot(document.body.appendChild(document.createElement("div")))
     roots.push(root)
     await act(async () => root.render(createElement(BackupRestorePage)))
+    expect(document.querySelector('a[href="/portal/settings?section=storage&tenant=tenant-a#secondary-copies"]')).toBeTruthy()
     await act(async () => state.onStarted!("job-a"))
     expect(state.modal).toMatchObject({ tenantName: "Contoso", credentials: { tenantId: "tenant-a" }, jobId: "job-a" })
 
     state.selected = tenantB
     await act(async () => root.render(createElement(BackupRestorePage)))
+    expect(document.querySelector('a[href="/portal/drift?tenant=tenant-b"]')).toBeTruthy()
+    expect(document.querySelector('a[href="/portal/drift?tenant=tenant-a"]')).toBeNull()
     expect(state.modal).toMatchObject({ tenantName: "Contoso", credentials: { tenantId: "tenant-a" }, jobId: "job-a" })
 
     await act(async () => state.modal!.onComplete(true))

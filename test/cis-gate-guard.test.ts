@@ -23,7 +23,7 @@ describe("cisGuard", () => {
       await expect(guard(request)).resolves.toBeNull()
     }
     // The plan guard then asks for Pro or MSP for every paid CIS action.
-    for (const action of ["assess", "assess-start", "cis-catalog", "cis-fetch-pack", "workspace-cis-pdf", "workspace-csv", "workspace-json"]) {
+    for (const action of ["assess", "assess-start", "cis-catalog", "cis-fetch-pack", "workspace-cis-pdf", "workspace-cis-exception-add", "workspace-cis-exception-add-batch", "workspace-cis-exception-remove", "workspace-csv", "workspace-json"]) {
       expect(requiredFeatures("/api/frameworks", { action, frameworkId: "cis-benchmarks" })).toEqual(["baselineAllPlatforms"])
     }
     for (const action of ["plan", "preview", "approve", "reject", "apply", "retry"]) {

@@ -27,7 +27,7 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
       const actor = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
       const offset = days => new Date(Date.now() + days * 86400000).toISOString()
       return {
-        account:'tvlocal-' + tenantId, serviceVersion:version, desktopVersion:version, protocolVersion:1, schemaVersion:2,
+        account:'tvlocal-' + tenantId, serviceVersion:version, desktopVersion:version, protocolVersion:1, schemaVersion:4,
         revision:3, policy:{ schedule, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:null },
         expires:m.license.tenants[0].expiresAt, savedKey:true, secondaryId:null, pending:0,
         running:false, stagingPending:false, transferring:false, interrupted:false, lastTick:new Date().toISOString(),

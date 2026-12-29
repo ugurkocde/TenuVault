@@ -5,9 +5,10 @@ import type { ManagedAction, ManagedStatus } from "../../shared/managed-backup"
 import type { SaveDownload } from "../backup/lab-download"
 import { writeOwnerOnly } from "../mcp/client-safe-write"
 import { recoveryIndex } from "./copies"
+import { parseRecoveryIndex, readRecoveryIndex } from "./recovery-index"
 
 async function savePrivateExport(parent: BrowserWindow, kind: "key" | "index", options: SaveDialogOptions,
-  read: () => Promise<string>, saveLabDownload?: SaveDownload) {
+  read: () => Promise<string>, saveLabDownload?: SaveDownload, verify?: (file: string, content: string) => Promise<unknown>) {
   let content: string | undefined
   for (;;) {
     const { canceled, filePath } = await dialog.showSaveDialog(parent, options)
@@ -15,6 +16,7 @@ async function savePrivateExport(parent: BrowserWindow, kind: "key" | "index", o
     content ??= await read()
     if (saveLabDownload) {
       await saveLabDownload(filePath, content)
+      await verify?.(filePath, content)
       return true
     }
     try {
@@ -30,6 +32,7 @@ async function savePrivateExport(parent: BrowserWindow, kind: "key" | "index", o
       if (choice.response !== 1) continue
       await writeFile(filePath, content, { mode: 0o600 })
     }
+    await verify?.(filePath, content)
     return true
   }
 }
@@ -48,10 +51,14 @@ export async function saveServiceKey(parent: BrowserWindow, id: string,
 }
 
 export function saveRecoveryIndex(parent: BrowserWindow, id: string, shared: boolean,
-  read: Parameters<typeof recoveryIndex>[1], saveLabDownload?: SaveDownload) {
+  read: Parameters<typeof recoveryIndex>[1], saveLabDownload?: SaveDownload, destination?: "s3" | "folder") {
   return savePrivateExport(parent, "index", {
     title: "Save the recovery index separately from the key",
-    defaultPath: "TenuVault-" + (shared ? "service-" : "") + "recovery-index-" + id + ".json",
+    defaultPath: "TenuVault-" + (shared ? "service-" : "") + "recovery-index-" + id + (destination ? "-" + destination : "") + ".json",
     filters: [{ name: "Recovery index", extensions: ["json"] }],
-  }, () => recoveryIndex(id, read), saveLabDownload)
+  }, async () => {
+    const content = await recoveryIndex(id, read)
+    parseRecoveryIndex(content, id)
+    return content
+  }, saveLabDownload, (path, content) => readRecoveryIndex(path, id, content))
 }

@@ -72,7 +72,7 @@ it("searches names and IDs across shards in bounded steps", async () => {
 })
 it("names compared objects, using the older name of a removed one", async () => {
   const hash = "a".repeat(22), one = { version: 1, count: 1, shards: 1, complete: true }
-  const side = (name: string) => async () => [{ id: name.toLowerCase(), file: `${name.toLowerCase()}.json`, hash, displayName: name }]
+  const side = (name: string) => async () => Buffer.from(JSON.stringify([{ id: name.toLowerCase(), file: `${name.toLowerCase()}.json`, hash, displayName: name }]))
   const page = await compareLargePage("Groups", { LargeItems: { Groups: one } }, { LargeItems: { Groups: one } }, [0, 0], side("Alpha"), side("Beta"))
   expect(page.changes).toEqual([{ id: "alpha", name: "Alpha", change: "removed" }, { id: "beta", name: "Beta", change: "added" }])
 })

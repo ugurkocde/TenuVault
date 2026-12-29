@@ -6,6 +6,7 @@ import {
   GetBucketVersioningCommand, GetObjectCommand, GetObjectLockConfigurationCommand,
   HeadObjectCommand, PutObjectCommand, S3Client, UploadPartCommand,
 } from "@aws-sdk/client-s3"
+import type { BucketStatus } from "../../shared/managed-backup"
 import { copyLimit, type CopyTarget } from "./copies"
 
 function objectName(name: string, json = false) {
@@ -105,7 +106,7 @@ export async function inspectS3(location: BucketLocation, catalog?: string, clie
   const s3 = checkedClient(location, client)
   const bucket = { Bucket: location.bucket, ExpectedBucketOwner: location.owner }
   const options = { abortSignal: AbortSignal.timeout(12_000) }
-  const result: { versioning?: "enabled" | "suspended" | "disabled"; objectLock?: boolean; expiresAt?: number } = {}
+  const result: BucketStatus = {}
   try {
     const [version, lock, head] = await Promise.allSettled([
       s3.send(new GetBucketVersioningCommand(bucket), options),
@@ -120,6 +121,9 @@ export async function inspectS3(location: BucketLocation, catalog?: string, clie
     if (lock.status === "fulfilled") {
       if (lock.value.ObjectLockConfiguration?.ObjectLockEnabled === "Enabled") result.objectLock = true
     } else if (lock.reason?.name === "ObjectLockConfigurationNotFoundError") result.objectLock = false
+    // A lock-enabled bucket need not have retention on any particular version.
+    const retainUntil = head.status === "fulfilled" ? head.value?.ObjectLockRetainUntilDate?.getTime() : undefined
+    if (Number.isFinite(retainUntil)) result.retainUntil = retainUntil
     // Expires is cache freshness. The lifecycle date is in x-amz-expiration.
     const expiry = head.status === "fulfilled" && head.value?.Expiration?.match(/(?:^|,\s*)expiry-date="([^"]+)"/i)?.[1]
     if (expiry && Number.isFinite(Date.parse(expiry))) result.expiresAt = Date.parse(expiry)

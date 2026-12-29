@@ -203,8 +203,15 @@ try {
         if ($LASTEXITCODE) { throw 'Cannot reset config fixture' }
     }
     Remove-Item -LiteralPath $folder -Recurse -Force
+    foreach ($overlap in @("$data\testcopies\", "$data\TestCopies\Other", "$data\Backups\Other")) {
+        try {
+            & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies" -AdditionalFolder $overlap
+            throw 'Accepted overlapping copy folders'
+        } catch { if ($_.Exception.Message -notlike 'Choose separate folders*') { throw } }
+    }
     [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
-    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies"
+    # Configure all three destinations. Leave S3 unchecked so the smoke test never makes an AWS request.
+    & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies" -AdditionalFolder "$data\TestCopies2" -S3Bucket 'example-archive' -S3Prefix 'test' -S3Region 'eu-west-1' -S3AccountId '123456789012'
     Wait-LockRemoved $lockPath 'Stale installer lock survived installation'
     $hostLog = Get-Content -LiteralPath "$data\Logs\host-startup.log" -Raw
     $workerLog = Get-Content -LiteralPath "$data\Logs\worker-startup.log" -Raw
@@ -246,7 +253,7 @@ try {
     Write-Output "Read status"
     $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 2) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 4) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -261,12 +268,21 @@ try {
     $enabled.request.policy.schedule.enabled=$true
     $denied=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
     if ($denied.error -notlike 'Verify the service*') { throw 'Unverified reader was accepted' }
-    [void](New-Item "$data\TestCopies" -ItemType Directory)
+    $destinations=$initial.status.copies.destinations
+    if ($destinations.Count -ne 3 -or $destinations[2].location.kind -ne 's3') { throw 'Missing deployment destinations' }
+    $copyFolders=@($destinations | Where-Object { $_.location.kind -eq 'folder' })
+    if ($copyFolders.Count -ne 2 -or $copyFolders[0].location.root -ne "$data\TestCopies" -or $copyFolders[1].location.root -ne "$data\TestCopies2") {
+        throw 'Missing copy folders'
+    }
+    foreach ($copy in $copyFolders) { [void](New-Item $copy.location.root -ItemType Directory) }
     $enabled.request.policy.schedule.enabled=$false
     $enabled.request.policy.secondaryId=$initial.status.secondaryId
+    $enabled.request.policy | Add-Member -NotePropertyName additionalId -NotePropertyValue $copyFolders[1].destinationId
     $enabled.request | Add-Member -NotePropertyName connection -NotePropertyValue @{ clientId=$id;name='Example';storage=@{kind='local'} }
     $saved=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
-    if (!(Get-ChildItem "$data\TestCopies" -Filter '*.check')) { throw ('Destination enrollment failed '+$saved.error) }
+    foreach ($copy in $copyFolders) {
+        if (!(Get-ChildItem -LiteralPath $copy.location.root -Filter '*.check')) { throw ('Destination enrollment failed '+$saved.error) }
+    }
     if ($saved.status.connection.clientId -ne $id) { throw 'Operator onboarding missing' }
     if ($saved.status.revision -ne 1) {throw ('Save failed '+$saved.error)}
     $conflict=Invoke-WorkerCheck ($licensed.Replace('ACTION','save'))
@@ -287,19 +303,25 @@ db.prepare("INSERT INTO copies(destination,tenant,backup,digest,name,payload) VA
 db.close()
 process.stdout.write(digest)
 '@
-    $digest = $fixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" $initial.status.secondaryId $id
-    if ($LASTEXITCODE -or !$digest) { throw 'Could not stage local test data' }
-    [void](Invoke-WorkerCheck ($licensed.Replace('ACTION','retryCopies')))
-    for ($attempt=0; $attempt -lt 30; $attempt++) {
-        $tick=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-        if ($tick.status.lastTick -and $tick.status.copies.lastObject -eq "$digest.tvc") { break }
-        Start-Sleep -Milliseconds 250
-    }
-    if (!$tick.status.lastTick -or $tick.status.copies.lastObject -ne "$digest.tvc" -or
-        (Get-FileHash "$data\TestCopies\$digest.tvc").Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
-    $index = (Invoke-WorkerCheck ($licensed.Replace('ACTION','index'))).index
-    if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne "$data\TestCopies") {
-        throw 'Missing verified service recovery entry'
+    foreach ($copy in $copyFolders) {
+        $digest = $fixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" $copy.destinationId $id
+        if ($LASTEXITCODE -or !$digest) { throw 'Could not stage local test data' }
+        $scoped = $licensed.Replace('ACTION','retryCopies') | ConvertFrom-Json
+        $scoped.request | Add-Member -NotePropertyName destinationId -NotePropertyValue $copy.destinationId
+        [void](Invoke-WorkerCheck ($scoped | ConvertTo-Json -Compress -Depth 10))
+        for ($attempt=0; $attempt -lt 30; $attempt++) {
+            $tick=Invoke-WorkerCheck '{"request":{"action":"read"}}'
+            $result=$tick.status.copies.destinations | Where-Object { $_.destinationId -eq $copy.destinationId }
+            if ($tick.status.lastTick -and $result.lastObject -eq "$digest.tvc") { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (!$tick.status.lastTick -or $result.lastObject -ne "$digest.tvc" -or
+            (Get-FileHash (Join-Path $copy.location.root "$digest.tvc")).Hash -ne $digest) { throw 'Local service tick did not deliver the fixture' }
+        $scoped.request.action = 'index'
+        $index = (Invoke-WorkerCheck ($scoped | ConvertTo-Json -Compress -Depth 10)).index
+        if ($index.entries.Count -ne 1 -or $index.entries[0].catalog -ne "$digest.tvc" -or $index.destination.root -ne $copy.location.root) {
+            throw 'Missing verified service recovery entry'
+        }
     }
     function Invoke-UpdateTask([bool]$ExpectFailure) {
         $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName

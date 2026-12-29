@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const appInfo = vi.hoisted(() => vi.fn())
-const licenseStatus = vi.hoisted(() => vi.fn(async () => ({ marker: "initial" })))
+const licenseStatus = vi.hoisted(() => vi.fn(async () => ({ marker: "initial", tenants: [] })))
 const licenseChanged = vi.hoisted(() => ({ current: null as ((status: unknown) => void) | null }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
@@ -73,13 +73,13 @@ describe("useInternalCisBenchmarks", () => {
     expect(hook.result.current).toBe(false)
 
     internal = true
-    await act(async () => { licenseChanged.current?.({ marker: "granted" }); await new Promise((resolve) => setTimeout(resolve, 0)) })
+    await act(async () => { licenseChanged.current?.({ marker: "granted", tenants: [] }); await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(hook.result.current).toBe(true)
-    expect(hook.result.licenseStatus).toEqual({ marker: "granted" })
+    expect(hook.result.licenseStatus).toEqual({ marker: "granted", tenants: [] })
 
     internal = false
-    await act(async () => { licenseChanged.current?.({ marker: "revoked" }); await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(hook.result.licenseStatus).toEqual({ marker: "revoked" })
+    await act(async () => { licenseChanged.current?.({ marker: "revoked", tenants: [] }); await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(hook.result.licenseStatus).toEqual({ marker: "revoked", tenants: [] })
     expect(hook.result.current).toBe(false)
     hook.unmount()
   })
