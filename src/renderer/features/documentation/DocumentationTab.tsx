@@ -75,6 +75,7 @@ function Workspace({ tenantId }: { tenantId: string }) {
         active.current = result.handle
         setSaved(undefined)
         setPreview(result)
+        setError("")
         setSelected(new Set(result.sections.flatMap(section => section.items.map(item => item.index))))
       } else if (preview) {
         const result = await bridge.documentation.exportLive(preview.handle, [...selected], operation, job)
