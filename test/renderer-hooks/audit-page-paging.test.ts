@@ -360,6 +360,14 @@ it.each(["community", "pro"] as const)("opens only the newest five backups on re
   expect(text()).not.toContain("Export evidence")
 })
 
+it("shows the scheduled trigger for a documentation export without a job", async () => {
+  state.selected = tenant(1, "one")
+  const log = { ...entry(1), eventType: "CONFIG_EXPORTED", action: "Export scheduled documentation", details: { trigger: "scheduled" } }
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => Response.json(path.endsWith("stats") ? {} : { data: [log] })))
+  await render()
+  expect(document.querySelector("tbody td:nth-child(4) span")?.textContent).toBe("scheduled")
+})
+
 it("shows coverage lists, neutral starts and copyable raw event details", async () => {
   state.selected = tenant(1, "one")
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :

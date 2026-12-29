@@ -444,6 +444,21 @@ it("asks users to check Outlook for a draft before retrying a timed-out handoff"
   expect(button("Send document").disabled).toBe(false)
 })
 
+it("clears the expiry alert when a pending refresh loads a new list", async ({ onTestFinished }) => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  await show("community")
+  await click(button("Load configurations"))
+  const refresh = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(refresh.promise)
+  await click(button("Refresh configurations"))
+  act(() => { vi.advanceTimersByTime(30 * 60_000) })
+  expect(host.querySelector('[role=alert]')).toBeTruthy()
+  await act(async () => refresh.resolve({ ...live, handle: "new", sections: [{ ...live.sections[0]!, label: "New policies" }] }))
+  expect(host.textContent).toContain("New policies")
+  expect(host.querySelector('[role=alert]')).toBeNull()
+})
+
 it("uses the refreshed list if main finished replacing the old one before Cancel", async () => {
   await show("community")
   await click(button("Load configurations"))

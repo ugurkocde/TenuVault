@@ -598,6 +598,7 @@ function AuditPageContent() {
     : entry.job?.producer === "backup-reader" ? "Backup Reader" : entry.job?.producer === "cloud-runbook" ? "Azure Automation" // i18n-ignore: product names
     : entry.context?.userAgent?.includes("MCP") || entry.details?.trigger === "mcp" ? "MCP" : "TenuVault"
   const trigger = (entry: AuditLogEntry) => entry.job?.trigger ? ui(triggerLabels[entry.job.trigger] ?? "common.unknown")
+    : entry.details?.trigger === "scheduled" ? ui("audit.scheduled")
     : entry.details?.trigger === "manual" ? ui("audit.manual") : entry.details?.trigger === "mcp" ? "MCP" : ui("backup.notRecorded")
   const result = (entry: AuditLogEntry) => entry.details?.outcome === "started" ? ui("backup.started")
     : entry.details?.outcome === "refused" ? ui("audit.refused") : entry.details?.outcome === "cancelled" ? ui("common.cancelled")
