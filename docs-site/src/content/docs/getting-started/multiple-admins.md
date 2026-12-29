@@ -98,7 +98,7 @@ Replace the example account with the same account used in each desktop profile t
 
 Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. In operators mode, review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
-<figure class="docs-screenshot" data-focus="5.37 58.9 15.43 4.24">
+<figure class="docs-screenshot" data-focus="5.37 58.76 14.7 4.38">
   <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
     <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1416" loading="lazy" decoding="async" />
   </a>
@@ -109,7 +109,7 @@ Reload shared settings. If another request is keeping the service busy, wait a m
 
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
-<figure class="docs-screenshot" data-focus="38.64 71.8 22.77 3.94">
+<figure class="docs-screenshot" data-focus="38.83 71.61 22.21 3.82">
   <a href="/images/screenshots/shared-join.webp" aria-label="Open full-size screenshot of the expanded Join this computer’s shared setup option on the Windows Connect step">
     <img src="/images/screenshots/shared-join.webp" alt="The expanded Join this computer’s shared setup option on the Windows Connect step" width="2112" height="1624" loading="lazy" decoding="async" />
   </a>

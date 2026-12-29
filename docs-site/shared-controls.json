@@ -12,17 +12,17 @@
     "label": "Shared administration",
     "rect": [
       618,
-      94,
+      90,
       1062,
-      140
+      144
     ]
   },
   "shared-status": {
     "label": "Last successful backup",
     "rect": [
       122,
-      846,
-      414,
+      844,
+      399,
       882
     ]
   },
@@ -39,8 +39,8 @@
     "label": "All operators have full access.",
     "rect": [
       48,
-      218,
-      429,
+      216,
+      410,
       254
     ]
   },
@@ -49,16 +49,16 @@
     "rect": [
       24,
       748,
-      350,
+      349,
       812
     ]
   },
   "shared-notifications": {
     "label": "Replace all channels",
     "rect": [
-      260,
+      259,
       772,
-      570,
+      569,
       836
     ]
   },
@@ -75,17 +75,17 @@
     "label": "Intune",
     "rect": [
       24,
-      814,
-      138,
-      852
+      816,
+      137,
+      854
     ]
   },
   "shared-confirm": {
     "label": "Export raw files and unredacted values",
     "rect": [
       76,
-      388,
-      589,
+      386,
+      586,
       424
     ]
   },
@@ -103,7 +103,7 @@
     "rect": [
       24,
       416,
-      446,
+      444,
       456
     ]
   },
@@ -111,26 +111,26 @@
     "label": "Added",
     "rect": [
       52,
-      628,
-      775,
-      662
+      626,
+      737,
+      664
     ]
   },
   "shared-viewer": {
     "label": "Sensitive permissions · None",
     "rect": [
       58,
-      604,
-      422,
+      602,
+      420,
       640
     ]
   },
   "shared-history": {
     "label": "View Changes",
     "rect": [
-      1002,
+      1027,
       104,
-      1293,
+      1309,
       168
     ]
   },
@@ -138,18 +138,18 @@
     "label": "Intune · Status, Backup History, Backup Details, Restore",
     "rect": [
       58,
-      492,
-      741,
+      490,
+      740,
       528
     ]
   },
   "shared-join": {
     "label": "Join this computer’s shared setup",
     "rect": [
-      828,
-      1178,
-      1285,
-      1218
+      832,
+      1175,
+      1277,
+      1213
     ]
   }
 }

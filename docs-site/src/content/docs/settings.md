@@ -222,7 +222,7 @@ The import saves an encrypted local backup. To preview a restore, select local s
 
 On Windows, Pro and Enterprise operators can [share a schedule on one computer](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer). Install the service for the tenant first. In **Storage and recovery**, select **Connect to this computer’s service** to load its schedule, Backup Reader and retention settings.
 
-<figure class="docs-screenshot" data-control="shared-heading" data-focus="25.42 13.53 19.63 11.55">
+<figure class="docs-screenshot" data-control="shared-heading" data-focus="25.42 12.87 19.63 12.87">
   <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration section in Storage and recovery on Windows">
     <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration section in Storage and recovery on Windows" width="2384" height="606" loading="lazy" decoding="async" />
   </a>
