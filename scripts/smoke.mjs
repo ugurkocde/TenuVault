@@ -1157,11 +1157,14 @@ await check("several tenants get the overview, switcher and schedule tab", async
 await check("secondary copies expose offline recovery and AWS destination settings", async () => {
   await go("#/portal/settings?section=storage", "Storage and recovery")
   await evaluate(`[...document.querySelectorAll('nav[aria-label="Settings sections"] a')].find(a => a.textContent.trim() === "Storage and recovery").click()`)
-  assert(await waitForText("Open encrypted copy"), "offline recovery missing")
+  assert(await waitForText("Recover a backup"), "recovery missing")
   await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
   assert(await waitForText("AWS account ID") && await waitForText("Review S3 destination"), "S3 configuration missing")
-  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Recover from Amazon S3")).click()`)
-  assert(await waitForText("Review and import from S3") && await waitForText("Read-only recovery"), "read-only recovery missing")
+  assert(await waitForText("can see sensitive settings") && await evaluate(`[...document.querySelectorAll("select")].some(s => s.value === "json")`), "readable S3 default or warning missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Recover a backup").click()`)
+  assert(await waitForText("Verify recoverability") && await waitForText("Review and import locally") && await waitForText("Import recovery index"), "read-only recovery missing")
+  assert(await evaluate(`[...document.querySelectorAll("select option")].some(o => o.value === "disk" && o.textContent === "File on disk")`), "offline recovery missing")
 })
 
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {

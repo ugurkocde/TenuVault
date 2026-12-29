@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { lstat } from "node:fs/promises"
 import { mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
-import { afterEach, expect, it, vi } from "vitest"
+import { afterEach, expect, expectTypeOf, it, vi } from "vitest"
 import { AccessGate, serviceMode, apiRule, requestWorkloads } from "../src/main/managed-backup/gate"
 import { rules } from "../src/main/managed-backup/rules"
 import { historyBroker } from "../src/main/managed-backup/broker"
@@ -13,7 +13,8 @@ import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { executionMetadata } from "../src/main/api/execution-metadata"
 import { withRouteTenant } from "../src/main/storage/blob-emulator"
 import { effectiveRights, ROLES, SERVICE_ACTIONS, WORKLOADS, type Role, type Workload } from "../src/shared/managed-access"
-import type { ManagedStatus } from "../src/shared/managed-backup"
+import { visibleCopyStatus } from "../src/main/managed-backup/desktop"
+import type { CopyAction, ManagedAction, ManagedStatus } from "../src/shared/managed-backup"
 import { BACKUP_CONTAINER, DELEGATED_CLIENT_SECRET, INTERNAL_API_ORIGIN, localStorageAccountName } from "../src/shared/constants"
 import * as list from "../src/portal/app/api/list-backups/route"
 import * as changes from "../src/portal/app/api/backup-changes/route"
@@ -45,6 +46,7 @@ it("covers registered desktop channels, file routes, dynamic routes, feature han
   const read = (file: string) => readFileSync(file, "utf8")
   const main = read("src/main/index.ts")
   for (const [, name] of main.matchAll(/handleTrusted\("([^"]+)"/g)) expect(rules.has(name!), name).toBe(true)
+  expectTypeOf<typeof SERVICE_ACTIONS[number]>().toEqualTypeOf<ManagedAction["action"]>()
   for (const action of SERVICE_ACTIONS) expect(rules.has("managed/" + action), action).toBe(true)
   for (const [, name] of read("src/main/mcp/tools.ts").matchAll(/register\("([^"]+)"/g)) expect(rules.has("mcp/" + name), name).toBe(true)
   const paths = globSync("src/portal/app/api/**/route.ts").map(file => file.slice("src/portal/app".length, -"/route.ts".length))
@@ -58,6 +60,41 @@ it("covers registered desktop channels, file routes, dynamic routes, feature han
     if (!route) continue
     const handlers = source.split(/(?:const handlers: Record<string, ActionHandler> = |return featureRoute\("[^"]+", deps, )\{/)[1]!.split("\n  }")[0]!
     for (const [, action] of handlers.matchAll(/^    "?([\w-]+)"?[:,]/gm)) expect(rules.has(route + "/" + action), route + "/" + action).toBe(true)
+  }
+})
+
+const copyRules = {
+  status: "status", inspect: "config.edit", s3: "config.edit", folder: "config.edit", disable: "config.edit",
+  retry: "config.edit", abandon: "config.edit", history: "raw.export", openIndex: "raw.export",
+  index: "raw.export", recover: "raw.export", file: "raw.export",
+} as const satisfies Record<CopyAction["action"], string>
+
+it.each(ROLES)("checks desktop copies and recovery for %s with and without sensitive grants", async role => {
+  const location = { kind: "s3" as const, bucket: "example-archive", owner: "123456789012", region: "eu-west-1",
+    prefix: "daily", format: "json" as const, kmsKey: "private-kms" }
+  const state = { location, lastObject: "catalog.json", problem: "diagnostics", pending: 1, failed: 1 }
+  for (const workloads of [[], ["intune"], WORKLOADS] as const) {
+    const { gate, options } = setup(role)
+    const rights = effectiveRights([{ sid: tenant, role, workloads: WORKLOADS },
+      { sid: tenant, role, workloads, sensitive: ["raw.export", "recovery.key"] }], [tenant])
+    options.read.mockResolvedValue({ ...status(role), rights })
+    const config = role === "administrator", raw = workloads.length === 2
+    for (const [action, permission] of Object.entries(copyRules)) {
+      expect(rules.get("copies/" + action)).toBe(permission)
+      const result = gate.ipc("backups:copies", [tenant, { action, verifyOnly: true }])
+      if (permission === "status" || (permission === "config.edit" ? config : raw)) await result
+      else await expect(result).rejects.toThrow()
+    }
+    const visible = visibleCopyStatus(state, rights)
+    expect(visible.location?.kind).toBe(config || raw ? "s3" : undefined)
+    if (visible.location?.kind === "s3") expect(visible.location.kmsKey).toBe(config ? location.kmsKey : undefined)
+    expect(visible.lastObject).toBe(config || raw ? state.lastObject : undefined)
+    expect(visible.problem).toBe(config ? state.problem : undefined)
+    for (const channel of ["backups:exportRecoveryKey", "backups:importRecoveryKey"]) {
+      const result = gate.ipc(channel, [])
+      if (config || workloads.length) await result
+      else await expect(result).rejects.toThrow()
+    }
   }
 })
 

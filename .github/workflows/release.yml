@@ -232,6 +232,24 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Run once per nightly, before signing. Set both Actions secrets below for the scoped
+      # test user. Repository variables can override the test bucket, owner and region.
+      # The bucket lifecycle expires each run's objects. The user has no delete permission.
+      - name: Test JSON and encrypted Secondary Copies on Amazon S3
+        if: runner.os == 'macOS' && needs.meta.outputs.channel == 'nightly'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.TENUVAULT_TEST_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TENUVAULT_TEST_S3_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ vars.TENUVAULT_TEST_S3_REGION || 'eu-north-1' }}
+          TENUVAULT_TEST_S3_BUCKET: ${{ vars.TENUVAULT_TEST_S3_BUCKET || 'tenuvault-nightly-test-863864096227' }}
+          TENUVAULT_TEST_S3_ACCOUNT_ID: ${{ vars.TENUVAULT_TEST_S3_ACCOUNT_ID || '863864096227' }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::Skipping Secondary Copies on S3 because the test credentials are incomplete."
+            exit 0
+          fi
+          npx vitest run test/secondary-s3.integration.test.ts
+
       - name: Vet and test the MCP bridge
         working-directory: native/mcp-bridge
         run: |

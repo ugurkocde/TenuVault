@@ -100,6 +100,7 @@ Roles control what TenuVault and its service do. They do not control independent
 
 - Host administrators, SYSTEM and anyone who can change the service, its folder or the installed app can bypass roles.
 - A user with an Azure Blob data role, a storage key, a SAS or file rights can read backups outside TenuVault. Backups in Azure are not encrypted by TenuVault.
+- Anyone with bucket read access can read S3 JSON copies, including secrets, regardless of TenuVault roles. For restricted users, limit bucket access or use the encrypted format and keep the recovery key separate.
 - A user with Microsoft admin rights can change the tenant in the portal, with Graph or with a TenuVault copy on another computer.
 - Someone who exported a recovery key or raw backup keeps it after their role is removed.
 

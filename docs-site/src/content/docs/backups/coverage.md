@@ -38,6 +38,13 @@ Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tu
 
 To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. That table rates individual features, so its status can differ from the type counts here. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
+<figure class="docs-screenshot" data-focus="10.3 52 22 2.9">
+  <a href="/images/screenshots/backup-custom-types.webp" aria-label="Open full-size screenshot of the custom backup picker">
+    <img src="/images/screenshots/backup-custom-types.webp" alt="Compliance scripts is the only selected type in the expanded Intune compliance area. The last backup held five scripts." width="1632" height="2313" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose Custom and expand an area to select individual types. In this example the backup will include only compliance scripts.</figcaption>
+</figure>
+
 ## Read the coverage count
 
 **Sign-in results** and **Tenants** show how many of the selected types your sign-in can back up, for each service. The sign-in count uses verified permissions and, on **Tenants**, recent backup outcomes for your current sign-in. A backup may still find a role refusal or a service that needs a license. Types that require a Backup Reader are tracked separately in **Settings > Services and permissions**.
@@ -60,7 +67,7 @@ The two automatic enrollment policy types support [in-place restore of MDM and M
 
 ### Conditional Access
 
-Off until you turn the area on under Entra ID for the tenant in **Settings** > **Services and permissions**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
+Off by default. In **Settings** > **Services and permissions**, choose the tenant and turn on **Conditional Access** in the row below **Entra ID**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
 
 | Type | Assignments | Notes |
 | --- | --- | --- |

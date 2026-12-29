@@ -187,7 +187,7 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
       tone={known && keyFiles === count ? "neutral" : "error"}
       summary={ui("damagedBackupFilesNotice.countBackupFilesNeedAttention", { count })}
       action={keyFiles > 0
-        ? <Button type="button" variant="outline" size="sm" className="bg-white" title={reason("config.edit")} disabled={!!reason("config.edit") || pending || refreshing || exporting} onClick={() => setImporting(value => !value)}>
+        ? <Button type="button" variant="outline" size="sm" className="bg-white" title={reason("recovery.key")} disabled={!!reason("recovery.key") || pending || refreshing || exporting} onClick={() => setImporting(value => !value)}>
             <Upload className="mr-2 h-4 w-4" /> {ui("common.importRecoveryKey")}
           </Button>
         : <Button type="button" variant="outline" size="sm" className="bg-white" title={reason("raw.export")} disabled={!!reason("raw.export")} onClick={() => void openFolder()}>

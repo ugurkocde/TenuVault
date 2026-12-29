@@ -95,11 +95,11 @@ The original property path is shown in small print under each name. Values show 
 
 A change marked **Reverted** was already reverted with TenuVault. A change marked **Result of Revert** appeared because you reverted the item between the two backups; no action is needed.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/drift-results.webp" aria-label="Open full-size screenshot: drift results">
-    <img src="/images/screenshots/drift-results.webp" alt="Drift results group added, modified and deleted policies, with filters for reviewing changes" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.7 74.4 14.2 6.9">
+  <a href="/images/screenshots/drift-results.webp" aria-label="Open full-size screenshot of the expanded compliance policy">
+    <img src="/images/screenshots/drift-results.webp" alt="The iOS compliance policy is expanded to show the OS version and passcode length before and after the change" width="2800" height="2500" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Drift results group added, modified and deleted policies, with filters for reviewing changes. Example comparison data. Select the image to view it full size.</figcaption>
+  <figcaption>Expand a modified policy to compare the values. In this example the minimum passcode length fell from six characters to four.</figcaption>
 </figure>
 
 ## What drift detection compares

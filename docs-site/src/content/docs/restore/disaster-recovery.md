@@ -28,7 +28,7 @@ Work through this checklist for every tenant you protect:
 1. **Schedule backups.** Set a daily (Pro and Enterprise) or weekly schedule so a recent backup always exists. See [Schedule backups](/backups/schedules/).
 2. **Save the recovery key, for backups on the device.** Go to **Settings** > **Storage and recovery** and click **Save recovery key**. Store the file in your password manager. Without it, backups on the device can only be read on the device that made them. Azure backups do not need it. See [Encryption and recovery key](/security/encryption/).
 3. **Keep backups off the admin device.** Use an Azure storage account (Pro and Enterprise), which every admin with access can read from any computer, or point the local backup folder at a network share, where the files stay encrypted. See [Backup storage and retention](/backups/storage/).
-4. **Keep an independent copy.** A storage administrator can delete or lock a storage account. Keep a second copy of important backups under your own recovery policy.
+4. **Keep an independent copy.** A storage administrator can delete or lock a storage account. If you use [Secondary copies](/settings/#secondary-copies), save the recovery index off the device and keep any recovery key separately. Test the copy with **Verify recoverability**.
 5. **Check recovery readiness.** Open a backup in the restore wizard and expand **Recovery readiness** to see which items restore automatically and which need manual work. See [Check recovery readiness](#check-recovery-readiness).
 6. **Keep installer backups and external artifacts.** Capture supported Win32 installers from Intune with [free App Backup](/apps/app-backup/) before they are needed, and keep a separate copy of its encrypted folder and recovery key. For unsupported installers and Apple tokens, record their trusted source and who can obtain or renew them.
 7. **Practice a restore.** [Run a recovery drill](/restore/recovery-drill/) (Pro and Enterprise): it restores chosen policies as unassigned `[Drill]` copies, times the restore, checks every copy against the backup and saves a PDF log as evidence. On Community, restore an item with **Create copies**. Copies are unassigned by default and never change existing items, so a test is safe.
@@ -75,6 +75,14 @@ Backups in your Azure storage account are readable from any device with access t
 After you import a key, click **Save recovery key** again. The saved bundle includes all keys on the device, so one file opens every backup.
 :::
 
+### Recover from Amazon S3 or a secondary folder
+
+<!-- nightly-0.7 -->
+
+Connect the original tenant, then open **Settings** > **Storage and recovery** > **Secondary copies** > **Recover a backup**. Use **Import recovery index** to select a capture from your previous computer. Encrypted copies need the original desktop or service recovery key. Readable JSON needs no TenuVault recovery key. S3 access must be available to the new computer's AWS profile.
+
+Choose **Verify recoverability** to check the copy, or **Review and import locally** to add it to encrypted local backup history. Confirm the capture date and tenant before import. Select local storage for that tenant to preview a restore. See [Recovery with or without an index](/settings/#recover-a-backup).
+
 ### Restore from a ZIP export
 
 If you only have a ZIP export of a backup (from **Download** in **Backup Details**), you can import it on any device:
@@ -114,11 +122,11 @@ On **Choose what to restore**, expand **Recovery readiness for N objects**. For 
 
 "Readiness unavailable. Retry loading the backup." means TenuVault could not assess the object. A missing assessment is not a pass. The report assumes the harder cross-tenant case, so some items flagged for review restore without extra work in their own tenant. No tenant changes happen while you review it.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-selection.webp" aria-label="Open full-size screenshot: restore selection">
-    <img src="/images/screenshots/restore-selection.webp" alt="Inspect recovery readiness in the Items step before a recovery exercise" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.17 76.8 21.25 11">
+  <a href="/images/screenshots/restore-readiness.webp" aria-label="Open full-size screenshot. Expanded recovery readiness lists a manual action for Defender and automatic restore for BitLocker.">
+    <img src="/images/screenshots/restore-readiness.webp" alt="Expanded recovery readiness lists a manual action for Defender and automatic restore for BitLocker." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Inspect recovery readiness in the Items step before a recovery exercise. Example backup contents; no restore was performed. Select the image to view it full size.</figcaption>
+  <figcaption>In this example, BitLocker needs no manual steps. Copying Defender to another tenant requires new group targeting.</figcaption>
 </figure>
 
 ## Handle external artifacts

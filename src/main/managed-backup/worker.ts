@@ -24,13 +24,22 @@ import { decodeToken, entitlementCurrent } from "../license/service"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../storage/blob-emulator"
 import { LocalBlobStore } from "../storage/local-blob-store"
 import { SecureStore } from "../storage/secure-store"
-import { CopyQueue } from "./copies"
+import { CopyQueue, recoveryLocation } from "./copies"
 import { SharedPolicies } from "./policy"
 import { recordRequestError, type RequestStep, type WorkerPhase } from "./startup"
 import { managedResult, runManagedTick } from "./runner"
-import { checkDestination, folderTarget, s3Target } from "./targets"
+import { checkDestination, folderTarget, s3ErrorMessage, s3Target } from "./targets"
 
 export { managedResult }
+
+class DestinationError extends Error {}
+
+function serviceS3Error(error: unknown) {
+  if (error instanceof Error && error.name === "CredentialsProviderError") {
+    return "AWS credentials were not found. Configure an AWS profile for the Windows service identity."
+  }
+  return s3ErrorMessage(error)
+}
 
 const serviceVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
@@ -56,7 +65,13 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   assertStorageAccountName(account)
   if (account.startsWith("tvlocal-") && account !== local) throw new Error("Unexpected local account")
   const location = deployment.secondary
-  const destinationId = location ? createHash("sha256").update(tenant + JSON.stringify(location, Object.keys(location).sort())).digest("hex")
+  const json = location?.kind === "s3" && location.format === "json"
+  // The original S3 deployment schema always meant encrypted. Keep its identity
+  // when the installer names that mode explicitly, but never redirect it to JSON.
+  const binding = location?.kind === "s3" && location.format === "encrypted" ? { ...location, format: undefined } : location
+  // A downgraded worker can parse this deployment but cannot write JSON. Isolate
+  // its calculated destination ID so it cannot append .tvc files to this index.
+  const destinationId = binding ? createHash("sha256").update((json ? "json:" : "") + tenant + JSON.stringify(binding, Object.keys(binding).sort())).digest("hex")
     .slice(0, 32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, "$1-$2-$3-$4-$5") : null
   if (master.length !== 32) throw new Error("Service key unavailable")
   const state = new SecureStore(join(root, "state.bin"), {
@@ -91,9 +106,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const store = new LocalBlobStore(join(root, "Backups"), keys.keyring())
   const queue = new CopyQueue(db)
   db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
+  let transferProblem: string | undefined
   // Reinstallation may replace the configured location. Old work stays bound to its destination.
   const copyStatus = () => {
     const current = destinationId ? queue.status(destinationId, tenant) : { pending: 0, failed: 0, needsAttention: 0 }
+    const problem = current.failed ? transferProblem : undefined
     for (const id of queue.pendingDestinations(tenant)) {
       if (id === destinationId) continue
       const old = queue.status(id, tenant)
@@ -101,7 +118,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       current.failed += old.pending
       current.pending += old.pending
     }
-    return current
+    return { ...current, ...(location && { location: recoveryLocation(location) }), ...(problem && { problem }) }
   }
   const proof = (token?: string) => {
     const payload = decodeToken(token ?? state.get("entitlement") ?? "", trusted)
@@ -131,6 +148,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     if (last?.status === "Completed" && last.backup) state.set("lastSuccess", JSON.stringify(last))
   }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
+  const requireSavedKey = (secondaryId: string | null) => {
+    if ((local === account || (secondaryId && !json)) && !keySaved()) throw new Error("Save the service recovery key first.")
+  }
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
   // Never replay an ambiguous commit. Retire only that slot and allow later occurrences.
   if (db.prepare("UPDATE schedule_claims SET token=NULL,next_try=NULL WHERE token IS NOT NULL").run().changes) {
@@ -197,6 +217,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         key: () => keys.keyring()[0]!,
         background: work => {
           if (!transfer) transfer = work().finally(() => { transfer = undefined })
+        },
+        onDelivery: error => {
+          if (location?.kind === "s3") transferProblem = serviceS3Error(error)
         },
         reader: serviceReader, fetch: serviceFetch,
         audit: audit.callbacks,
@@ -329,7 +352,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       if (running) throw new ServiceError("busy")
       if (!policy) throw new ServiceError("invalid")
       if (reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
-      if ((local === account || policy.secondaryId) && !keySaved()) throw new Error("Save the service recovery key first.")
+      requireSavedKey(policy.secondaryId)
       const claim = policies.claim(tenant, new Date(), true)
       if (!claim) throw new ServiceError("busy")
       void tick(claim).catch(() => undefined)
@@ -371,17 +394,21 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         operator.save(tenant, current.revision, { ...current.policy, secondaryId: null })
         for (const id of queue.pendingDestinations(tenant)) queue.abandon(id, tenant, false)
         db.exec("COMMIT")
+        transferProblem = undefined
       } catch (error) { db.exec("ROLLBACK"); throw error }
     } else if (action === "save") {
       if (running) throw new Error("Policy changed. Reload after the run finishes.")
       if (queue.pendingDestinations(tenant).some(id => id !== request.policy.secondaryId)) throw new Error("Destination unavailable. Finish or discard pending transfers first.")
       if (request.policy.schedule.enabled && reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
-      if (request.policy.schedule.enabled && (local === account || request.policy.secondaryId) && !keySaved()) throw new Error("Save the service recovery key first.")
+      if (request.policy.schedule.enabled) requireSavedKey(request.policy.secondaryId)
       if (location && destinationId && request.policy.secondaryId === destinationId && operator.read(tenant)?.policy.secondaryId !== destinationId) {
         try {
           const target = location.kind === "folder" ? folderTarget(destinationId, location.root) : s3Target({ ...location, id: destinationId }, undefined, AbortSignal.timeout(45_000))
           try { await checkDestination(target) } finally { target.close?.() }
-        } catch { throw new Error("Destination unavailable. Check access for the Windows service identity.") }
+        } catch (error) {
+          const reason = location.kind === "s3" ? serviceS3Error(error) : undefined
+          throw new DestinationError(reason ?? "Destination unavailable. Check access for the Windows service identity.")
+        }
         if (running) throw new Error("Policy changed. Reload after the run finishes.")
       }
       operator.save(tenant, request.expected, request.policy)
@@ -521,7 +548,10 @@ export async function serveWorker(tenant: string, root: string, version: string,
         recordRequestError(root, action, step, error)
         if (!validSequence) throw error
         if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
-        const detail = error instanceof ServiceError ? error.message : error instanceof BackupReaderError && (mode === "operators" || ["certificate", "verify", "cancelRenewal"].includes(String(action))) ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
+        const readerDetail = error instanceof BackupReaderError && (mode === "operators" || ["certificate", "verify", "cancelRenewal"].includes(String(action)))
+        const detail = error instanceof ServiceError ? error.message
+          : error instanceof DestinationError || readerDetail ? error.message.slice(0, 2048)
+          : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
           ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
         pipe.write(sequence + " " + JSON.stringify({ error: detail, code: error instanceof ServiceError ? error.code : undefined }) + "\n")
       }

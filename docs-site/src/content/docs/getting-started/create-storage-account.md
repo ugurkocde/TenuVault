@@ -121,5 +121,12 @@ Backups store tenant configuration as JSON files, so most tenants store a modest
 ## After the account exists
 
 1. Tell the Intune administrators the storage account name.
-2. Each administrator chooses **Your Azure storage account** during tenant setup or in **Settings** > **Sign-in** > **Change storage**, picks the account and selects **Check access**. See [Choose where backups are stored](/getting-started/choose-storage/).
+2. Each administrator chooses **Your Azure storage account** during tenant setup or in **Settings** > **Sign-in** > **Change storage**, picks the account and checks that TenuVault confirms access. See [Choose where backups are stored](/getting-started/choose-storage/).
 3. Every administrator in the group then sees, compares and restores the same backups. No recovery key is handed over. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
+
+<figure class="docs-screenshot" data-focus="10.7 60.7 19.3 4">
+  <a href="/images/screenshots/setup-azure.webp" aria-label="Open full-size screenshot of the Azure storage picker on macOS with an example account and Access confirmed">
+    <img src="/images/screenshots/setup-azure.webp" alt="The Azure storage picker on macOS with an example account and Access confirmed" width="1376" height="1424" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose the account by name, resource group and region. Look for Access confirmed under the picker before starting the backup. This example uses a simulated access check.</figcaption>
+</figure>

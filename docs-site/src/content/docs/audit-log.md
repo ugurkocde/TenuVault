@@ -97,6 +97,13 @@ Select a tenant and open **Audit trail**. Check the tenant and storage account a
 
 The list opens on the last seven UTC days. Both date pickers use UTC. Choose a range of up to 90 days per query. Timestamps are in UTC. Hover over one for local time. Use **Needs review** for unsuccessful results and warnings or errors. Search by actor, action, resource or event ID, or filter by event type, severity and result. Search checks the event summary before loading separate detail pages.
 
+<figure class="docs-screenshot" data-focus="23.2 25.8 12.5 6.1">
+  <a href="/images/screenshots/audit-log.webp" aria-label="Open full-size screenshot of the Audit trail filters">
+    <img src="/images/screenshots/audit-log.webp" alt="Recorded activity for Contoso with All and Needs review above three example operations" width="2800" height="1880" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select Needs review to narrow the list to unsuccessful results, warnings and errors. The example shows all recorded operations in the selected period.</figcaption>
+</figure>
+
 Select an action to inspect the actor, source, trigger, result and event ID. Related entries share an operation ID and fall within the selected period. Older records can lack these fields. A missing detail page leaves the summary visible with a warning.
 
 ## Export the audit trail

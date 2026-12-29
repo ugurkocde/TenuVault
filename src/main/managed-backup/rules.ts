@@ -12,7 +12,7 @@ add("delegated", `api backups:importArchive settings:apply documentation:save do
 add("config.edit", `backupReader:deliverAudit backupReader:prepare backupReader:verify backupReader:cancelRenewal
   backupReader:exportCertificate backupReader:exportScript backupReader:remove services:setEnabled
   services:setArea services:setAccess services:confirmAddition backups:setScope backups:chooseFolder
-  backups:importRecoveryKey auth:appMetadataRemoval`)
+  auth:appMetadataRemoval`)
 add("status", `backupReader:status health:report health:check health:acknowledge backups:inventoryProblem backups:scope
   backups:retention services:status settings:joinManaged backups:managed schedules:refusals
   backups:failedAttempts backups:liveRuns appSources:deviceStatus appSources:deviceSignInStatus
@@ -23,7 +23,7 @@ add("history.read", `appSources:restoreReview appSources:loadRestoreSettings app
   documentation:configure documentation:retry`)
 add("raw.export", `backups:exportDamagedFiles backups:openFolder appSources:export appSources:openFolder
   appSources:downloadScript`)
-add("recovery.key", `backups:exportRecoveryKey`)
+add("recovery.key", `backups:exportRecoveryKey backups:importRecoveryKey`)
 add("restore", `appSources:restore auth:savedDirectoryRestores`)
 add("audit.read", `documentation:evidence documentation:evidenceBatch`)
 // The copy action selects status, configuration or raw recovery.
@@ -67,8 +67,8 @@ add("audit.read", "activity", "managed/")
 add("access.manage", "access saveAccess", "managed/")
 add("delegated", "audit broker", "managed/") // Main only, never accepted from IPC.
 add("status", "status", "copies/")
-add("config.edit", "abandon disable retry folder s3", "copies/")
-add("raw.export", "index file recover", "copies/")
+add("config.edit", "abandon disable retry folder s3 inspect", "copies/")
+add("raw.export", "index history openIndex file recover", "copies/")
 
 add("status", "cloud-backup-status fetch-tenant-details list-azure-resources tenant-metadata/check tenant-metadata/load audit/log backup/status restore-backup/progress", "/api/")
 add("config.edit", "tenant-metadata/delete tenant-metadata/save audit/cleanup", "/api/")
@@ -148,4 +148,3 @@ add("history.read", `get_backup_coverage get_backup_details get_policy_snapshot 
 add("audit.read", "get_audit_log", "mcp/")
 add("restore", "preview_restore request_restore", "mcp/")
 add("backup.run", "start_backup", "mcp/")
-

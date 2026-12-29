@@ -146,6 +146,13 @@ Each record shows the policy name (or "Object name unavailable"), the time, its 
 | `uncertain` | The response was lost. The same write is blocked until you resolve it. |
 | `reconciled` | You confirmed the write was applied and recorded its object ID. |
 
+<figure class="docs-screenshot" data-focus="41.11 88.6 24.31 5.6">
+  <a href="/images/screenshots/restore-write-history.webp" aria-label="Open full-size screenshot. Restore write history shows an uncertain request with Confirm applied and Confirm not applied buttons.">
+    <img src="/images/screenshots/restore-write-history.webp" alt="Restore write history shows an uncertain request with Confirm applied and Confirm not applied buttons." width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>An uncertain write can mean the policy already exists. Check the target tenant in the admin center before choosing either action.</figcaption>
+</figure>
+
 ### Resolve an uncertain write
 
 1. Open the admin center for the affected service in the tenant shown in the record and look for the object named in the record.

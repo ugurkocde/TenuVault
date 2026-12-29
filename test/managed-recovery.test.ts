@@ -241,3 +241,20 @@ it("orders verified catalogs by capture time and exports only this tenant and de
     await expect(recoveryIndex(tenant, async before => before ? undefined : page())).rejects.toThrow("destination changed")
   } finally { db.close() }
 })
+
+it("checks access before background or retry delivery can read the primary for a JSON copy", async () => {
+  const store = memoryStore()
+  let reads = 0
+  const copies = new DesktopCopies({
+    store, keys: new BackupKeys(store), path: ":memory:", primary: () => "/primary",
+    account: () => account, allowed: () => true,
+    authorize: async id => { expect(id).toBe(tenant); throw new Error("Access denied") },
+    source: () => { reads++; throw new Error("Unexpected primary read") },
+  })
+  copies.configure(tenant, { kind: "s3", format: "json", bucket: "example-archive", prefix: "daily", owner: "123456789012", region: "eu-west-1" })
+  copies.prepare({ jobId: "run", auth: "delegated", tenantId: tenant, backupId: backup, storageAccountName: account,
+    manifest: JSON.stringify({ ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }) }, copies.config(tenant)!.id)
+  for (const retry of [false, true]) await expect(copies.deliver(tenant, retry)).rejects.toThrow("Access denied")
+  expect(reads).toBe(0)
+  expect(copies.status(tenant).pending).toBe(1)
+})

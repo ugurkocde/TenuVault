@@ -87,7 +87,7 @@ try {
     const handle = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
     const M = globalThis.__marketingMock
     handle("backups:inventoryProblem", () => null)
-    handle("backups:copies", () => ({ pending: 0 }))
+    handle("backups:copies", () => ({ pending: 0, failed: 0 }))
     handle("backups:liveRuns", () => [])
     handle("backups:failedAttempts", () => [])
     handle("backups:managed", (_, action) => {
@@ -222,6 +222,10 @@ try {
       await waitFor('document.querySelector("[data-shared]").innerText.includes("Running")')
     }
     if (state === "administrator") {
+      await click("Amazon S3")
+      await waitFor('document.body.innerText.includes("can see sensitive settings") && !!document.querySelector("option[value=json]:checked")')
+      if (await evaluate('document.body.innerText.includes("Recover a backup")')) throw new Error("Administrator without raw export can recover copies")
+      await click("Amazon S3")
       await click("Notifications")
       await click("Add channel")
       await evaluate(`document.querySelector('[data-shared] input[type=password]').value = "https://alerts.example.org/channel"`)

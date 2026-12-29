@@ -115,6 +115,31 @@ it("upgrades only on enable, keeps operators when requested, records one reset a
   } finally { f.clean() }
 })
 
+it("returns JSON destination status and service index pages only to configuration editors", async () => {
+  const f = fixture()
+  const secondary = { kind: "s3", bucket: "example-archive", region: "eu-west-1", prefix: "daily", owner: "123456789012", format: "json" }
+  writeFileSync(join(f.root, "deployment.json"), JSON.stringify({ secondary, access: { administrator: admin, actor } }))
+  const worker = f.start()
+  const send = (group: string, request: ManagedAction) => worker.dispatch(actor, { request, token }, undefined, [group])
+  try {
+    const members = ROLES.map(role => ({ role, sid: role === "administrator" ? admin : entraSid(randomUUID()), workloads: WORKLOADS }))
+    await send(admin, { action: "saveAccess", expected: 1, assignments: members })
+    for (const { sid } of members) {
+      const { status } = await send(sid, { action: "read" })
+      if (sid === admin) {
+        expect(status.copies?.location).toEqual(secondary)
+        expect((await send(sid, { action: "index" })).index?.destination).toEqual(secondary)
+      } else {
+        expect(status.copies).toBeUndefined()
+        expect(status.destination).toBeUndefined()
+        expect(status.secondaryId).toBeNull()
+        await expect(send(sid, { action: "index", before: 10 })).rejects.toMatchObject({ code: "denied" })
+        await expect(send(sid, { action: "retryCopies" })).rejects.toMatchObject({ code: "denied" })
+      }
+    }
+  } finally { await worker.stop(); f.clean() }
+})
+
 it("enforces edits, lockout, expiry, actor stamping and recovery isolation on the worker", async () => {
   const f = fixture(), worker = f.start()
   const send = (group: string, request: ManagedAction, proof?: string) => worker.dispatch(actor, { request, token: proof }, undefined, [group])

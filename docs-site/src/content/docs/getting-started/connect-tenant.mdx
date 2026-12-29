@@ -12,6 +12,13 @@ Open **Connect a tenant** and start at **How do you want to connect?**. The same
 
 If the TenuVault app is temporarily unavailable, choose **Your own app registration**.
 
+<figure class="docs-screenshot" data-focus="39.4 75.6 21.3 6.8">
+  <a href="/images/screenshots/setup-method.webp" aria-label="Open full-size screenshot of the Connect step on macOS offering TenuVault app and Your own app registration">
+    <img src="/images/screenshots/setup-method.webp" alt="The Connect step on macOS offering TenuVault app and Your own app registration" width="2016" height="1068" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select Show the exact permissions to review the access each connection method needs.</figcaption>
+</figure>
+
 ## TenuVault app
 
 If you choose **TenuVault app** in **How do you want to connect?**, you sign in with Microsoft and approve backup permissions for the services you choose. Restore permissions are requested separately when you first need them.
@@ -47,6 +54,13 @@ The **Connect** step, **Create your TenuVault app registration**, takes one Micr
 
 For what happens in each step, what is created and how to remove it, see [Create the app registration](/getting-started/app-registration/).
 
+<figure class="docs-screenshot" data-focus="30.2 50.7 39.5 7.5">
+  <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot of the Connect step with I already have an app registration below the Microsoft setup button">
+    <img src="/images/screenshots/setup-connect.webp" alt="The Connect step with I already have an app registration below the Microsoft setup button" width="1376" height="1556" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>If your administrator gave you a tenant ID and a client ID, choose I already have an app registration.</figcaption>
+</figure>
+
 Under **Can’t sign in as an admin here?**:
 
 | Button | Use it when |
@@ -54,7 +68,6 @@ Under **Can’t sign in as an admin here?**:
 | **Copy instructions for my admin** | You cannot grant admin consent yourself. It copies a ready-to-send message for your Entra administrator. TenuVault keeps your place; when they send back the two lines, select **I already have an app registration** and paste them. |
 | **Create it by hand** | You need to create the app registration in the Entra admin center. |
 | **Use the setup script instead** | You want to create the app registration with the [PowerShell script](/getting-started/app-registration/#use-the-setup-script-instead). |
-| **I already have an app registration** | The tenant has an app registration from an earlier setup and you know its two IDs. It opens the **Sign in** step. |
 
 The admins who use TenuVault need roles for the services they choose. For Intune, for example, use Intune Administrator.
 
@@ -70,18 +83,11 @@ When another admin already uses TenuVault for the tenant, they can send you a se
 
 The file is a copy of the settings. Later edits stay on the computer where you make them. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit trail access](/audit-log/). The file holds no secret, so the other admin cannot sign in for you, and you get only the access your own account has.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/setup-from-file.webp" aria-label="Open full-size screenshot: set up from a file">
-    <img src="/images/screenshots/setup-from-file.webp" alt="Sign in to your tenant, filled in from a setup file, with a notice naming the tenant, app registration and storage account" width="1440" height="900" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="25.1 44.6 16.3 5.9">
+  <a href="/images/screenshots/setup-from-file.webp" aria-label="Open full-size screenshot of the From a setup file notice with Connection details expanded">
+    <img src="/images/screenshots/setup-from-file.webp" alt="The From a setup file notice with Connection details expanded" width="2200" height="1760" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The Sign in step filled in from a setup file, with a notice naming the tenant, app registration and storage account. Example tenant data. Select the image to view it full size.</figcaption>
-</figure>
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/setup-connect.webp" aria-label="Open full-size screenshot: setup connect">
-    <img src="/images/screenshots/setup-connect.webp" alt="Create your TenuVault app registration, with Set up with Microsoft sign-in and the collapsed Different tenant, Can&#x27;t sign in as an admin here and What the setup does sections" width="1440" height="900" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Connect explains what setup creates and offers Microsoft sign-in and alternative setup methods. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Open Connection details to check the tenant, app registration and storage account before you sign in. The values shown are examples.</figcaption>
 </figure>
 
 ## Sign in with your own app registration
@@ -107,11 +113,11 @@ The sign-in opens in your default browser, on Windows and on macOS. When it fini
 
 If you abandoned the sign-in in the browser, select **Cancel** to stop waiting and start again.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/setup-signin.webp" aria-label="Open full-size screenshot: setup signin">
-    <img src="/images/screenshots/setup-signin.webp" alt="Sign in to your tenant with the tenant ID or domain, the application (client) ID and an optional display name, when you already have an app registration" width="1440" height="900" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="37.1 85.6 25.9 4.3">
+  <a href="/images/screenshots/setup-signin.webp" aria-label="Open full-size screenshot of the sign-in form with empty tenant and client ID fields and Paste the script output">
+    <img src="/images/screenshots/setup-signin.webp" alt="The sign-in form with empty tenant and client ID fields and Paste the script output" width="1376" height="1380" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Use the Sign in step when you already have an app registration. Example setup with no credentials entered. Select the image to view it full size.</figcaption>
+  <figcaption>If you ran the setup script, expand Paste the script output to fill in the IDs together.</figcaption>
 </figure>
 
 ### Still waiting for Microsoft?

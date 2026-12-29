@@ -80,7 +80,7 @@ If the browser shows `AADSTS50011` (redirect URI mismatch), the app registration
 
 ### Read the connection health report
 
-Open **Settings > Services and permissions**, choose the tenant and select **Check again**. Graph sign-in, the Backup Reader and backup storage have separate states and next steps. A problem with one is never presented as proof that another is broken.
+Open **Settings > Services and permissions**, choose the tenant and select **Check again**. Expand **Connection health** to check Microsoft Graph sign-in, the Backup Reader and backup storage separately.
 
 | Report | What to do |
 | --- | --- |
@@ -89,8 +89,8 @@ Open **Settings > Services and permissions**, choose the tenant and select **Che
 | **Enterprise application is missing** | Ask the administrator to check the tenant and provision or consent to the application. |
 | **App registration is not configured** | Check the public client and localhost redirect configuration. |
 | **Account is locked or Microsoft blocked the sign-in address** | Check the sign-in logs. The error code does not distinguish these two causes. |
-| **Permission or admin consent is missing** | Review the registration's permissions and consent with your administrator. When exact permissions are known, expand the missing-permission routes. |
-| **Backup permissions are present. Restore needs: ...** | Backup permissions are present, but a backup still needs to verify read access. Restore permissions are missing. The Backup and restore access level requests those permissions; select Backup under Areas and access if you only need backup permissions. |
+| **Permission or admin consent is missing** | Review the registration's permissions and consent with your administrator. Expand **Areas and access** for the affected service to review the permissions you need. |
+| **Restore permissions missing** | Expand **Areas and access** to review the write permissions needed for a restore. Set **Access to request** to **Backup** if you only need read access. Run a backup to verify it. |
 | **Storage token acquired** | A storage token does not prove writes to your storage account. Run a backup; check the storage data role and firewall if writes fail. |
 | **The backup on [date] with your sign-in could not read: [types]** | Open that backup result for the listed types. This does not mean the whole backup failed. |
 | **Permissions present, not verified yet** | Run a backup. The new permission has not yet been verified by a read. |
@@ -98,15 +98,30 @@ Open **Settings > Services and permissions**, choose the tenant and select **Che
 | **Backup Reader lost access, your sign-in verified** | Fix the reader's access separately. A successful manual backup does not prove scheduled backups can read the same policies. |
 | **App registration replaced** | Review what the replacement lacks, add only the needed permissions, grant consent, check again and run a backup. |
 
-![The Backup Reader lost access while the admin's backup still verified the area](/images/services/reader-lost-access-dark.png)
+<figure class="docs-screenshot" data-focus="84 84 9.7 4.7">
+  <a href="/images/screenshots/reader-access-warning.webp" aria-label="Open full-size screenshot of the Backup Reader warning">
+    <img src="/images/screenshots/reader-access-warning.webp" alt="Intune access verified with the administrator account while the Backup Reader has lost access under Configuration and compliance" width="1524" height="1192" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Details under the affected area. In this example the administrator could read a type the Backup Reader could no longer access.</figcaption>
+</figure>
 
 If the Azure CLI route stops after login or reports a tenant mismatch, no later permission command runs. Sign in to the connected tenant and rerun. Run as an Application Administrator with delegated DelegatedPermissionGrant.ReadWrite.All access or a documented higher permission. The commands merge only the missing delegated scopes into an existing tenant-wide Graph grant with PATCH, or POST a new grant if none exists. They never delete grants. An earlier permission declaration can remain saved if a later step fails; if a request gets no answer, check consent before rerunning. They stop before any change when individual Graph consent exists; ask your administrator to merge the missing scopes without replacing those grants. Entra's Grant admin consent action also includes other pending permissions.
 
-![A storage token refusal has storage-specific next steps](/images/services/storage-consentMissing-dark.png)
+<figure class="docs-screenshot" data-focus="67 75.6 28.8 7.8">
+  <a href="/images/screenshots/storage-consent-warning.webp" aria-label="Open full-size screenshot of the storage consent warning">
+    <img src="/images/screenshots/storage-consent-warning.webp" alt="The Backup storage card reports missing consent and shows AADSTS65001 while the other two connections are available" width="1570" height="568" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check which card shows the error. Here AADSTS65001 applies to the storage token, so review Azure Storage permissions and consent.</figcaption>
+</figure>
 
 The change list may include a dated observation from an earlier sign-in. It does not describe the current account's role or permissions. Health is advisory; it never blocks starting a backup. For a **Coverage incomplete** backup, read the result lines for each type that was not read in full before relying on that backup for recovery.
 
-![A completed backup with incomplete coverage and reasons for the unread types](/images/services/backup-incomplete-light.png)
+<figure class="docs-screenshot" data-focus="76.1 38.5 13.6 4.6">
+  <a href="/images/screenshots/backup-coverage-warning.webp" aria-label="Open full-size screenshot of the incomplete backup result">
+    <img src="/images/screenshots/backup-coverage-warning.webp" alt="Backup Progress shows 36 policies saved but lists two unread Entra ID types under Details" width="1096" height="1328" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open Details even if policies were saved. This example lists a refused read for Authentication methods policy and missing access for Terms of use.</figcaption>
+</figure>
 
 ## License
 
@@ -143,7 +158,7 @@ Each TenuVault installation has its own installation ID, kept with the app's sav
 
 More on licenses: [Activate and manage your license](/licensing/manage/).
 
-For a backup access problem, open **Settings > Services and permissions** for the affected tenant. Check the Entra ID or Intune card for missing permissions and last-backup verification. Conditional Access has a separate status under Entra ID.
+For a backup access problem, open **Settings > Services and permissions** for the affected tenant. Expand **Areas and access** on the Entra ID, Conditional Access or Intune row to review missing permissions and the last backup result.
 
 ## Backup
 

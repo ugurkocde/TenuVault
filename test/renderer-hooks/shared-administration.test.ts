@@ -77,6 +77,7 @@ it("keeps the setup guide on connection errors and distinguishes a paused licenc
 
 it("shows capture time and keeps retry and discard available for exhausted sources", async () => {
   await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  await click("Recover a backup")
   expect(container.textContent).toContain("Selected backup captured " + new Date(copies.capturedAt).toLocaleString())
   expect(container.textContent).toContain("Copies are failing, retention is paused")
   await click("Save recovery index…")
@@ -308,3 +309,108 @@ it.each([ACCESS_ERRORS.denied, "Incompatible Windows service. Run Install-TenuVa
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(error)
     expect(buttons()).toEqual([])
   })
+
+const bucket = { kind: "s3", region: "eu-north-1", owner: "123456789012", prefix: "samples", bucket: "example-archive" }
+const latest = { backupId: copies.lastBackup, capturedAt: copies.capturedAt, catalog: copies.lastObject }
+const older = { backupId: "backup-2026-12-01-010000", capturedAt: "2026-12-01T01:00:00Z", catalog: "b".repeat(64) + ".tvc" }
+function control(label: string) {
+  const match = [...container.querySelectorAll("label")].find(element => element.textContent?.startsWith(label))
+  return match!.querySelector("input, select")! as HTMLInputElement | HTMLSelectElement
+}
+async function selectOption(label: string, value: string) {
+  const input = control(label)
+  await act(async () => { input.value = value; input.dispatchEvent(new Event("change", { bubbles: true })) })
+}
+
+it("prefills legacy S3 recovery, checks an older backup without importing and shows optional bucket details", async () => {
+  const state = { ...copies, location: bucket, needsAttention: 0, lastUploaded: Date.now(), sizeBytes: 2048, segmentCount: 2, keyFingerprint: "1234-5678-90AB" }
+  mocks.copies.mockImplementation(async (_, request) => {
+    if (request.action === "history") return { ...state, history: { destination: bucket, entries: [latest, older] } }
+    if (request.action === "recover" && request.verifyOnly) return { ...state, verifiedCopy: { backupId: request.backup, count: 15 } }
+    if (request.action === "inspect") return { ...state, bucketStatus: { versioning: "enabled", expiresAt: Date.now() } }
+    return state
+  })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  expect(container.textContent).toContain("1234-5678-90AB")
+  expect(container.textContent).toContain("2.0 KB")
+  await click("Check bucket settings")
+  expect(container.textContent).toContain("Bucket versioning · Enabled")
+  expect(container.textContent).toContain("Object Lock · Unavailable")
+  expect(container.textContent).toContain("Catalog expires")
+  await click("Recover a backup")
+  expect(control("Bucket").value).toBe(bucket.bucket)
+  expect(control("Region").value).toBe(bucket.region)
+  expect(control("AWS account ID").value).toBe(bucket.owner)
+  expect(control("Object prefix").value).toBe(bucket.prefix)
+  expect(control("Recovery file").value).toBe(latest.catalog)
+  await selectOption("Backup", older.catalog)
+  expect(control("Recovery file").value).toBe(older.catalog)
+  await click("Verify recoverability")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "recover", name: older.catalog, backup: older.backupId, verifyOnly: true })
+  expect(container.textContent).toContain("Verified " + older.backupId + " · 15 snapshots. Nothing was imported.")
+  await selectOption("Backup", latest.catalog)
+  expect(container.textContent).not.toContain("Nothing was imported")
+  await click("Review and import locally")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "recover", name: latest.catalog, backup: latest.backupId, verifyOnly: false })
+  await click("Recover a backup")
+  await click("Change destination")
+  await click("Amazon S3")
+  expect(control("Copy format").value).toBe("encrypted")
+})
+
+it("defaults new S3 destinations to readable JSON and warns before review", async () => {
+  mocks.copies.mockResolvedValue({ pending: 0, failed: 0 })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  await click("Amazon S3")
+  expect(control("Copy format").value).toBe("json")
+  expect(container.textContent).toContain("can see sensitive settings")
+  await selectOption("Copy format", "encrypted")
+  expect(container.textContent).not.toContain("can see sensitive settings")
+})
+
+it("uses a saved JSON index without enrollment and clears verification when a file picker is cancelled", async () => {
+  const state = { pending: 0, failed: 0 }
+  const entry = { ...latest, catalog: "d".repeat(64) + ".json" }
+  const destination = { ...bucket, format: "json" }
+  mocks.copies.mockImplementation(async (_, request) => {
+    if (request.action === "openIndex") return { ...state, history: { destination, entries: [entry] } }
+    if (request.action === "recover") return { ...state, verifiedCopy: { backupId: request.backup, count: 12 } }
+    return state
+  })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  await click("Recover a backup")
+  await click("Import recovery index…")
+  expect(control("Bucket").value).toBe(bucket.bucket)
+  expect(control("Recovery file").value).toBe(entry.catalog)
+  expect(container.textContent).toContain("Only use JSON copies from a trusted source")
+  await click("Verify recoverability")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "recover", name: entry.catalog, backup: entry.backupId, source: destination, verifyOnly: true })
+  expect(container.textContent).toContain("Nothing was imported")
+  await selectOption("Source", "disk")
+  await click("Verify recoverability")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "file", verifyOnly: true })
+  expect(container.textContent).not.toContain("Nothing was imported")
+  expect(mocks.copies).not.toHaveBeenCalledWith("tenant", expect.objectContaining({ action: "s3" }))
+})
+
+it("shows the readable S3 warning in the administrator configuration section", async () => {
+  await connect("administrator", { copies: { ...copies, location: { ...bucket, format: "json" } } })
+  expect(container.textContent).not.toContain("can see sensitive settings")
+  await click("Configuration")
+  expect(container.textContent).toContain("can see sensitive settings")
+})
+
+it("lets a raw export viewer recover copies without editing or inspecting the bucket", async () => {
+  const rights = effectiveRights([{ sid, role: "viewer", workloads: WORKLOADS, sensitive: ["raw.export"] }], [sid])
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess: async () => ({ governed: true, available: true, mode: "roles", rights }), onAccessChanged: () => () => {},
+  } } })
+  mocks.copies.mockResolvedValue({ ...copies, location: bucket })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  expect(container.textContent).not.toContain("Check bucket settings")
+  expect(container.textContent).not.toContain("Change destination")
+  await click("Save recovery index…")
+  await click("Recover a backup")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "history" })
+  expect(container.textContent).toContain("Import recovery index")
+})

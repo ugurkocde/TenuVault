@@ -13,7 +13,7 @@ Each feature below is **off by default**.
 
 | Destination | What goes there |
 | --- | --- |
-| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop app uses your profile's AWS credentials. The Windows service uses AWS credentials available to its service account. Each writes a small `.check` file to test its destination, then uploads encrypted backup parts (`.part`) and an encrypted catalog (`.tvc`) to the bucket and prefix you choose. |
+| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop uses your profile's AWS credentials. The Windows service uses its service account's credentials. Setup writes and reads a small `.check` file. New destinations default to readable JSON data and catalogs, which can include sensitive settings. With TenuVault encryption, S3 receives a `.tvc` file and any encrypted `.part` files. Recovery reads the selected catalog and its parts. |
 | [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure a separate secondary copy for the service. |
 | [Local MCP client](#local-mcp-access) and its provider | TenuVault returns tool results to the client on this computer. If the client uses a cloud provider, it forwards those results outside your Microsoft tenant. Even read-only results can include policy settings, identifiers and assignments. |
 
@@ -41,6 +41,13 @@ Each feature below is **off by default**.
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
 TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
+
+<figure class="docs-screenshot" data-focus="26.2 66.9 18 5.2">
+  <a href="/images/screenshots/setup-diagnostics.webp" aria-label="Open full-size screenshot of the Share setup diagnostics checkbox in Settings under About">
+    <img src="/images/screenshots/setup-diagnostics.webp" alt="The Share setup diagnostics checkbox in Settings under About" width="2292" height="1240" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open About to check whether this installation shares setup diagnostics. Select See exactly what is sent to review the fields.</figcaption>
+</figure>
 
 ## Tenant documentation and period evidence
 

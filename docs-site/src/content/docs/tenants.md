@@ -72,6 +72,13 @@ The **Dashboard** shows the backup state of the tenant selected in the switcher.
 
 Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (the default) or **Last 30 days**. The period applies to **Completed without warnings** and to the **Successful backups** tile with its **Failed** and **Running** counts. The number of backups in storage on **Last backup** covers all time. The dashboard reloads every 30 seconds; the refresh button reloads it right away, and **Last updated** shows when it last did. When the record of which tenant a backup belongs to could not be read, for example in a storage account several tenants share, the Dashboard leaves that backup out of every tile and says "N backups could not be read. Select Refresh to try again." A failed run whose backup is left out still counts once as **Failed**.
 
+<figure class="docs-screenshot" data-focus="68.6 8.4 11.6 5.7">
+  <a href="/images/screenshots/dashboard.webp" aria-label="Open full-size screenshot of the dashboard reporting period">
+    <img src="/images/screenshots/dashboard.webp" alt="The Contoso dashboard with Last 7 days selected for the reporting period" width="2720" height="1920" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Change the reporting period to recalculate the success figures. In this example, 71 of 72 backups completed without warnings over the last seven days.</figcaption>
+</figure>
+
 | Tile | What it shows |
 | --- | --- |
 | **Last backup** | How long ago the newest backup ran, its date and item count, and its state: **Running**, **Completed**, **Completed with warnings**, **Incomplete**, **Failed**, **Cancelled** or **Status unknown**. Also shows **Coverage incomplete** when selected types could not be read, **Tenant Health** (see below), the number of backups in storage of any status and age, including cancelled ones (for example "7 backups in storage"), and the buttons **Run Backup** (or **Sign in** when you are not signed in) and **Restore policies**. |
@@ -97,13 +104,6 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 :::note
 The Drift tile and the audit part of Recent Activity come from the audit trail. Without [audit trail access](/audit-log/#plan-requirements), these show only backup activity.
 :::
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/dashboard.webp" aria-label="Open full-size screenshot: dashboard">
-    <img src="/images/screenshots/dashboard.webp" alt="The selected tenant dashboard shows backup freshness, the share of backups completed without warnings and policy totals" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>The selected tenant dashboard shows backup freshness, the share of backups completed without warnings and policy totals. Example tenant data. Select the image to view it full size.</figcaption>
-</figure>
 
 ## The All tenants overview
 
@@ -132,11 +132,11 @@ The buttons on each card:
 
 Click a tenant's name, or its arrow button, to select it and open its dashboard. **Connect a tenant** opens the guided setup, **Set up TenuVault**.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/tenants-overview.webp" aria-label="Open full-size screenshot: tenants overview">
-    <img src="/images/screenshots/tenants-overview.webp" alt="All tenants puts backup status and schedules side by side" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="40.7 46.5 16.9 10.4">
+  <a href="/images/screenshots/tenants-overview.webp" aria-label="Open full-size screenshot of the All tenants schedule">
+    <img src="/images/screenshots/tenants-overview.webp" alt="The All tenants view shows the next automatic backup on each example tenant card" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>All tenants puts backup status and schedules side by side. Example MSP workspace with fictional tenants. Select the image to view it full size.</figcaption>
+  <figcaption>Check Automatic backups on each card. Contoso runs daily at 02:00 and Fabrikam at 01:30 in this example.</figcaption>
 </figure>
 
 ## The Tenant Management page
@@ -178,11 +178,11 @@ Select tenants with **Select tenant** on each card, or with the check boxes in t
 
 In the list view, **Check all** in the **Drift** column compares each tenant's two newest backups and shows **No drift**, the number of changes and critical changes, **Not available** (hover for the reason) or **Not checked**. The change count also shows how many types could not be compared and whether an older backup recorded a read failure without identifying the type. These warnings stay visible even when the count is zero. This needs the Enterprise plan on every tenant it checks. If any checked tenant is not on Enterprise, the whole check is refused. See [Drift detection](/drift/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/tenant-management.webp" aria-label="Open full-size screenshot: tenant management">
-    <img src="/images/screenshots/tenant-management.webp" alt="Tenant Management offers search, tags and actions for connected tenants" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="73.4 22.6 22.9 6.2">
+  <a href="/images/screenshots/tenant-management.webp" aria-label="Open full-size screenshot of the actions for selected tenants">
+    <img src="/images/screenshots/tenant-management.webp" alt="Contoso and Fabrikam selected in Tenant Management with Backup Selected and Tag Selected available" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Tenant Management offers search, tags and actions for connected tenants. Example MSP workspace. Select the image to view it full size.</figcaption>
+  <figcaption>Select tenant cards to reveal the group actions. Here, Backup Selected or Tag Selected would apply to Contoso and Fabrikam.</figcaption>
 </figure>
 
 ## Sign in again or change storage

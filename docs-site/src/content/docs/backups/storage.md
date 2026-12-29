@@ -29,6 +29,13 @@ To manage the folder, open **Settings**, go to **Storage and recovery** and use 
 * **Change folder** lets you pick another folder. A network share works, since the files are encrypted.
 * **Open folder** opens the folder in Explorer or Finder.
 
+<figure class="docs-screenshot" data-focus="41.4 55.8 19 5.6">
+  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot of the local backup folder controls">
+    <img src="/images/screenshots/settings-storage.webp" alt="The Backups on this device card has Change folder and Open folder buttons beneath the current path." width="2880" height="1500" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use Open folder to locate your existing backups before choosing a different folder.</figcaption>
+</figure>
+
 :::caution
 Changing the folder does not move existing backups. Move the folder's contents yourself to keep them visible in TenuVault.
 :::
@@ -67,13 +74,6 @@ A damaged or unreadable file affects only what it belongs to:
 If TenuVault closes during cleanup, it may leave encrypted files in a hidden folder named `.retired-*` inside the backup folder. Automatic local cleanup requires a drive that supports hard links (such as NTFS, APFS or ext4). On a later scan after at least one minute, TenuVault restores a held file automatically by hard link when its original path is free, or when the file at the original path already holds identical bytes. If the original path already holds a different or partial file, TenuVault leaves both files in place, marks only that backup unavailable, blocks deletes that touch or depend on that backup, and names both paths in the warning. Other backups, restores, and imports stay usable, and retention of unrelated expired backups continues when healthy backups cover them. To resolve a recovery conflict, first close TenuVault on every computer that uses this backup folder, then copy the backup folder, including the `.retired-*` folder, to a safe location, and then follow the exact guidance TenuVault shows in the warning. If TenuVault tells you it is safe to delete the file at the live path (because it verified the file is only an incomplete copy of the held file), delete that live file; TenuVault restores it from the held path on the next start and the backup becomes available again. If TenuVault tells you to keep both files, do not delete either file and contact support with both paths.
 
 TenuVault checks each file's header when it reads the inventory. Damage further into a file is found when the file is read, and that read fails with the reason instead of returning damaged content. From then on, that backup is unavailable and retention is paused, as for other damage, also after TenuVault restarts. TenuVault keeps that in `.tenuvault-damaged.json` in the tenant's backup folder, which holds the encrypted file names only, and removes the entry once the file is restored or removed. TenuVault never writes over a damaged file.
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot: settings storage">
-    <img src="/images/screenshots/settings-storage.webp" alt="Storage and recovery holds the folder, ZIP import and recovery-key controls" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Storage and recovery holds the folder, ZIP import and recovery-key controls. Example local folder; no recovery key is displayed. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Backups in your Azure storage account
 
@@ -156,6 +156,8 @@ The **TenuVault Backup Writer** role can overwrite existing blobs in `intune-bac
 If an earlier Lab build used the stable backup folder, Lab can still browse it. Backups, archive imports and retention use a separate folder. Choose a destination outside the stable backup folder for downloads and exports. Archive saves require a new filename. In **Settings > Storage and recovery**, choose **Use the TenuVault Lab Backups folder**. If the profile has a Lab-created recovery key that only Lab used to save backups, you can choose **Copy verified Lab backups**. Lab checks the copied files and leaves the originals where they are. Unreadable files and conflicting copies are reported.
 
 ### Restore from a secondary cloud copy
+
+For an Amazon S3 or folder copy from a desktop or shared Windows schedule, use [Recover a backup](/settings/#recover-a-backup). The steps below apply to Azure Automation.
 
 When [a second cloud copy](/backups/cloud/#copy-future-backups-to-a-second-storage-account) is in `intune-backups`, use **Change storage** to select the secondary account. Confirm access, save, then open Backup History and select the backup to restore. You need access to the account even if it is in another subscription. When both accounts are available, switch back to the primary after recovery to resume desktop backups and see the cloud schedule status there.
 

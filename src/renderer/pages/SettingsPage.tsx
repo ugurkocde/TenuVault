@@ -365,7 +365,7 @@ function BackupsOnDevice() {
             >
               <Save className="mr-2 h-4 w-4" /> {ui("settings.saveRecoveryKey")}
             </Button>
-            <Button variant="ghost" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit")} onClick={() => setImporting((v) => !v)}>
+            <Button variant="ghost" size="sm" title={reason("recovery.key")} disabled={!!reason("recovery.key")} onClick={() => setImporting((v) => !v)}>
               <Upload className="mr-2 h-4 w-4" /> {ui("settings.importARecoveryKey")}
             </Button>
           </div>

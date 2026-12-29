@@ -25,6 +25,7 @@ interface Runner {
   signal?: AbortSignal
   keys?: () => Buffer[]
   background?: (work: () => Promise<void>) => void
+  onDelivery?(error?: unknown): void
   key?: () => Buffer
   destination(tenant: string, id: string): { target: CopyTarget; key: Buffer }
 }
@@ -180,8 +181,10 @@ async function drain(host: Runner, tenant: string, now: Date, result: Pick<TickR
       return path => writer.readArchiveBytes(path)
     }, now.getTime(), host.signal).catch(() => { failed = true })
     const name = await queue.deliverNext(target, tenant, now.getTime(), keys, host.signal)
+    if (name) host.onDelivery?.()
     return { ...result, delivery: name ? "verified" : failed ? "failed" : "idle", name }
-  } catch {
+  } catch (error) {
+    if (destination && !host.signal?.aborted) host.onDelivery?.(error)
     return { ...result, delivery: "failed" }
   } finally { destination?.close?.() }
 }

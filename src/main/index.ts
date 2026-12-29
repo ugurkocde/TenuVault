@@ -6,8 +6,9 @@ import { auditedSetter, auditChange, operationAudit } from "./api/operation-audi
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
-import { folderTarget } from "./managed-backup/targets"
-import { reviewStoredCopy } from "./managed-backup/copies"
+import { folderTarget, s3ErrorMessage } from "./managed-backup/targets"
+import { recoveryIndex, reviewStoredCopy } from "./managed-backup/copies"
+import { parseRecoveryIndex, readRecoveryIndex } from "./managed-backup/recovery-index"
 import { AccessGate, apiRule, intuneRoute, namedTenants, requestWorkloads, resolvePrincipal, serviceMode } from "./managed-backup/gate"
 import { rules } from "./managed-backup/rules"
 import { sharedHistory } from "./managed-backup/history"
@@ -15,7 +16,7 @@ import { ACCESS_ERRORS, can, WORKLOADS, type Assignment, type ManagedChannel } f
 import { historySession, managedRequest, ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
-import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
+import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation, visibleCopyStatus } from "./managed-backup/desktop"
 import { unfinishedCopies, type CopyAction, type CopyLocation, type ManagedAction } from "../shared/managed-backup"
 import { resolveBundledMcpBridgePath, type McpBridgeChannelName } from "./mcp/bridge-path"
 import { mcpIsAllowedInstallDeeplink } from "./mcp/client-detect"
@@ -3128,73 +3129,111 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:copies", async (_event, tenant: unknown, action: CopyAction) => {
     const id = connectedTenant(tenant).toLowerCase()
     if (!isGuid(id)) throw new Error("Connect a tenant first.")
-    if (action.action === "status") return copies.status(id)
+    const governed = await gate.status(id)
+    const canSaveIndex = !governed || can(governed.rights, "raw.export", WORKLOADS)
+    const currentStatus = () => visibleCopyStatus(copies.status(id), governed?.rights)
+    if (action.action === "status") return currentStatus()
     const saveIndex = async () => {
       await gate.check(id, "raw.export")
       return saveRecoveryIndex(mainWindow!, id, false, async before => copies.recoveryPage(id, before), saveLabDownload)
     }
+    if (action.action === "inspect") return copies.inspect(id)
+    if (action.action === "history") {
+      const current = currentStatus()
+      if (!current.lastObject) return current
+      const text = await recoveryIndex(id, async before => copies.recoveryPage(id, before))
+      return { ...current, history: parseRecoveryIndex(text, id) }
+    }
+    if (action.action === "openIndex") {
+      const { filePaths } = await dialog.showOpenDialog(mainWindow!, {
+        title: "Import recovery index", properties: ["openFile"], filters: [{ name: "Recovery index", extensions: ["json"] }],
+      })
+      const history = filePaths[0] ? await readRecoveryIndex(filePaths[0], id) : undefined
+      return { ...currentStatus(), history }
+    }
     if (action.action === "index") {
       await saveIndex()
-      return copies.status(id)
+      return currentStatus()
     }
     if (action.action === "abandon") {
       const current = copies.config(id)
-      if (!current) return copies.status(id)
-      const pending = unfinishedCopies(copies.status(id))
-      const offer = !!copies.status(id).lastObject
+      if (!current) return currentStatus()
+      const pending = unfinishedCopies(currentStatus())
+      const offer = canSaveIndex && !!currentStatus().lastObject
       const choice = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Stop secondary copies",
         message: `Discard ${pending} pending copies for ${id}?`,
         detail: "This removes the encrypted queue from this computer and stops future transfers. Already delivered objects and your primary backups are kept.",
         buttons: ["Cancel", "Discard and stop", ...(offer ? ["Save recovery index first…"] : [])], cancelId: 0, defaultId: 0 })
       if (choice.response === 2) await saveIndex()
       if (choice.response === 1) {
-        if (engine.liveRuns(id).length || unfinishedCopies(copies.status(id)) !== pending) throw new Error("The queue changed. Review it again.")
+        if (engine.liveRuns(id).length || unfinishedCopies(currentStatus()) !== pending) throw new Error("The queue changed. Review it again.")
         copies.abandon(id, current.id)
       }
-      return copies.status(id)
+      return currentStatus()
     }
     if (action.action === "recover" || action.action === "file") {
-      const file = action.action === "file" ? (await dialog.showOpenDialog(mainWindow!, {
-        title: "Choose an encrypted secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc"] }],
+      // An imported folder index can suggest a catalog, never authorize reading its path.
+      const file = action.action === "file" ? (await dialog.showOpenDialog(mainWindow!, action.name ? {
+        title: "Choose the folder containing the backup", properties: ["openDirectory"],
+      } : {
+        title: "Choose a secondary copy", properties: ["openFile"], filters: [{ name: "TenuVault copy", extensions: ["tvc", "json"] }],
       })).filePaths[0] : undefined
-      if (action.action === "file" && !file) return copies.status(id)
+      if (action.action === "file" && !file) return currentStatus()
       assertLocalFolderIdle(false)
       importingArchive = true
       let close: (() => void) | undefined
       try {
-        const archive = action.action === "recover" ? await copies.review(id, action.name, action.backup, action.source)
-          : await reviewStoredCopy(folderTarget(randomUUID(), dirname(file!)), basename(file!), backupKeys.existingKeyring(), id, "")
+        const name = action.action === "recover" ? action.name : action.name || basename(file!)
+        if (typeof name !== "string" || !/^[a-f0-9]{64}\.(?:tvc|json)$/.test(name)) throw new Error("Choose a recovery object")
+        const json = name.endsWith(".json")
+        const archive = action.action === "recover" ? await copies.review(id, name, action.backup, action.source)
+          : await reviewStoredCopy(folderTarget(randomUUID(), action.name ? file! : dirname(file!), json), name, json ? [] : backupKeys.existingKeyring(), id, action.backup ?? "")
         if ("close" in archive && typeof archive.close === "function") close = archive.close as () => void
+        if (action.verifyOnly === true) {
+          return { ...currentStatus(), verifiedCopy: { backupId: archive.backupId, count: archive.count } }
+        }
         const confirm = async () => (await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Recover secondary copy",
           message: `Import ${archive.backupId} to encrypted local storage?`,
-          detail: `Captured ${new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString(sayLocale("") || undefined)}\nTenant ${id}\n${archive.count} snapshots. This does not change Microsoft Intune.${"path" in archive ? " Import reads the archive a second time and may incur storage transfer costs." : ""}`,
+          detail: [
+            json && nativeText("JSON copies can be modified by anyone with write access. Only import a trusted backup."),
+            nativeText(`Captured ${new Date(parseBackupName(archive.backupId)!.timestamp).toLocaleString(sayLocale("") || undefined)}`),
+            nativeText(`Tenant ${id}`),
+            nativeText(`${archive.count} snapshots. This does not change Microsoft Intune.`),
+            "path" in archive && nativeText("Import reads the archive a second time and may incur storage transfer costs."),
+          ].filter(Boolean).join("\n"),
           buttons: ["Cancel", "Import locally"], defaultId: 0, cancelId: 0 })).response === 1
+        const beforeImport = async () => {
+          await gate.check(id, "raw.export")
+          await license.checkNewTenant(id, { retry: false })
+        }
         if ("path" in archive) {
           if (await confirm()) {
-            await license.checkNewTenant(id, { retry: false })
+            await beforeImport()
             await importLargeArchive(getLocalStore(), archive)
           }
-        } else await importConfirmedArchive(getLocalStore(), archive, confirm, tenantId => license.checkNewTenant(tenantId, { retry: false }))
+        } else await importConfirmedArchive(getLocalStore(), archive, confirm, beforeImport)
       } finally { close?.(); importingArchive = false }
-      return copies.status(id)
+      return currentStatus()
     }
     if (action.action === "retry") {
-      try { await copies.deliver(id, true) } catch { throw new Error("Delivery failed. Check destination access and retry.") }
-      return copies.status(id)
+      try { await copies.deliver(id, true) } catch (error) { throw new Error(s3ErrorMessage(error) ?? "Delivery failed. Check destination access and retry.") }
+      return currentStatus()
     }
     let location: CopyLocation | null = null
     if (action.action === "folder") {
       const selection = await dialog.showOpenDialog(mainWindow!, { title: "Select a separate backup destination", properties: ["openDirectory", "createDirectory"] })
-      if (selection.canceled || !selection.filePaths[0]) return copies.status(id)
+      if (selection.canceled || !selection.filePaths[0]) return currentStatus()
       location = { kind: "folder", root: selection.filePaths[0] }
     } else if (action.action === "s3") location = checkedS3(action.location)
     else if (action.action !== "disable") throw new Error("Invalid destination")
     const label = !location ? "Existing copies will be kept." : location.kind === "folder" ? location.root :
       `s3://${location.bucket}/${location.prefix}\n${nativeText(`Region ${location.region} · AWS account ${location.owner}`)}${location.kmsKey ? `\n${location.kmsKey}` : ""}`
-    const current = copies.status(id)
-    const offer = current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
+    const current = currentStatus()
+    const offer = canSaveIndex && current.lastObject && current.location && (!location || !sameCopyLocation(current.location, location))
     const consent = await dialog.showMessageBox(mainWindow!, { type: "warning", title: "Secondary backup destination",
-      message: location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
+      message: location?.kind === "s3" && location.format === "json"
+        ? "Send readable JSON backups here? Anyone with permission to read these objects can see sensitive settings."
+        : location ? "Send encrypted copies of future complete backups here?" : "Stop sending secondary copies?",
       detail: [`Tenant ${id}`, label, ...(location ? ["Creates a small .check file to verify write and read access."] : [])].map(nativeText).join("\n"), buttons: ["Cancel", location ? "Enable copies" : "Stop copies", ...(offer ? ["Save recovery index first…"] : [])], defaultId: 0, cancelId: 0 })
     if (consent.response === 2) await saveIndex()
     if (consent.response === 1) {
@@ -3202,7 +3241,7 @@ async function bootstrap(): Promise<void> {
       if (location) await copies.enroll(id, location)
       else copies.configure(id, null)
     }
-    return copies.status(id)
+    return currentStatus()
   })
   const permissionAdditions = new AddPermissionsFlow({
     fetch: bridgedFetch,
