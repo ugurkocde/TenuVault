@@ -39,6 +39,11 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
   return reportFailure
 }
 
+export function auditGateOperation(tenant: string, permission: string | undefined, refused: boolean) {
+  if (refused) operationAudit(tenant, "Write refused", { permission })("refused")
+  else if (permission !== "audit.read" && permission !== "history.read") operationAudit(tenant, "Desktop operation", { permission })("started")
+}
+
 export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {
   if (typeof input.tenantId !== "string") return
   const cleanup = path === "/api/audit/cleanup" && input.preview !== true

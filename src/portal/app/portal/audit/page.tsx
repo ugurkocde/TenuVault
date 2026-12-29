@@ -592,7 +592,8 @@ function AuditPageContent() {
   const actionText = (action: string) => Object.hasOwn(actionLabels, action) ? ui(actionLabels[action]!) : uiKnown(action)
   const entryAction = (entry: AuditLogEntry) => {
     const route = entry.details?.route
-    return route && Object.hasOwn(routeLabels, route) ? ui(routeLabels[route]!) + " · " + actionText(entry.action) : actionText(entry.action)
+    const action = route && Object.hasOwn(routeLabels, route) ? ui(routeLabels[route]!) + " · " + actionText(entry.action) : actionText(entry.action)
+    return entry.details?.permission === "restore+config.edit" ? action + " · " + ui("audit.restoreAndEditConfiguration") : action
   }
   const receipt = (entry: AuditLogEntry) => entry.windowsSid && entry.desktopReceivedAt &&
     <span className="block break-all text-xs">{ui("roles.desktopReceipt", { sid: entry.windowsSid, time: utcTime(entry.desktopReceivedAt) })}</span>

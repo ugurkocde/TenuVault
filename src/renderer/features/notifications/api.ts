@@ -270,8 +270,8 @@ export interface AuditWatchBody {
 const PATH = "/api/notifications" as const
 
 function showWatcherNotice<T>(result: T): T {
-  const { watcherSync } = result as { watcherSync?: { needsAdministrator?: boolean; error: string } }
-  if (watcherSync?.needsAdministrator) toast(uiKnown(watcherSync.error), "info")
+  const { watcherSync } = result as { watcherSync?: { needsAdministrator?: boolean; accessUnverified?: boolean; error: string } }
+  if (watcherSync?.needsAdministrator || watcherSync?.accessUnverified) toast(uiKnown(watcherSync.error), "info")
   return result
 }
 

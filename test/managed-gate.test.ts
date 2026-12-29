@@ -5,6 +5,10 @@ import { lstat } from "node:fs/promises"
 import { readdirSync, truncateSync, mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
 import { afterEach, onTestFinished, expect, expectTypeOf, it, vi } from "vitest"
 import { AccessGate, serviceMode, apiRule, requestWorkloads } from "../src/main/managed-backup/gate"
+import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
+import { auditGateOperation } from "../src/main/api/operation-audit"
+import { projectDetails, projectEntry } from "../src/portal/lib/audit/projection"
+import { pendingEvents, setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
 import { rules } from "../src/main/managed-backup/rules"
 import { historyBroker } from "../src/main/managed-backup/broker"
 import { HistoryReader, sharedHistory } from "../src/main/managed-backup/history"
@@ -42,6 +46,30 @@ function setup(role: Role = "viewer", workloads: readonly Workload[] = WORKLOADS
   return { options, gate: new AccessGate(options) }
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it("projects every registered gate rule and rejects unknown permissions", () => {
+  for (const permission of new Set(rules.values())) expect(projectDetails({ permission })?.permission).toBe(permission)
+  expect(projectDetails({ permission: "unregistered" })?.permission).toBeUndefined()
+})
+
+it.each(["refused", "started"])("records both watcher deployment permissions when %s", async outcome => {
+  const { options } = setup("restoreOperator")
+  const access = status("restoreOperator")
+  if (outcome === "started") access.rights = { ...access.rights, ...status("administrator").rights }
+  options.read.mockResolvedValue(access)
+  setMainAuditSink(new AuditSink({
+    bind: tenantId => ({ tenantId, storageAccountName: account, user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => ({ deliver: async () => {} }),
+  }))
+  onTestFinished(() => { setMainAuditSink(undefined); setAuditOutboxStore(undefined) })
+  const gate = new AccessGate({ ...options, audit: (id, rule, _scopes, refused) => auditGateOperation(id, rule, refused) })
+  const response = await gate.guard(request("notifications", { tenantId: tenant, action: "watcher-deploy-start" }))
+  expect(response?.status ?? 200).toBe(outcome === "started" ? 200 : 403)
+  const events = pendingEvents(account).map(projectEntry)
+  expect(events).toHaveLength(1)
+  expect(events[0]).toMatchObject({ action: outcome === "started" ? "Desktop operation" : "Write refused",
+    details: { outcome, permission: "restore+config.edit" } })
+})
 
 it("refreshes both watcher grants on recheck and probes automatic updates without auditing", async () => {
   const { options } = setup("administrator")

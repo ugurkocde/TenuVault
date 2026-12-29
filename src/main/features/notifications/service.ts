@@ -1018,7 +1018,7 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 
 export type WatcherPushResult =
   | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
-  | { ok: false; error: string; status: number; needsAdministrator?: boolean }
+  | { ok: false; error: string; status: number; needsAdministrator?: boolean; accessUnverified?: boolean }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
@@ -1154,9 +1154,14 @@ export function pushWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: st
 
 async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor: string | null, options: WatcherWriteOptions): Promise<WatcherPushResult> {
   // Keep the connection captured at enqueue time, but check rights when this write reaches the front.
-  if (options.automatic && !await deps.canEditConfig(tenantId).catch(() => false)) {
-    return { ok: false, status: 403, needsAdministrator: true,
-      error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." }
+  if (options.automatic) {
+    try {
+      if (!await deps.canEditConfig(tenantId)) return { ok: false, status: 403, needsAdministrator: true,
+        error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." }
+    } catch {
+      return { ok: false, status: 503, accessUnverified: true,
+        error: "TenuVault could not verify your access. The Azure watcher is still sending the previous alerts. Save again or update the watcher later to apply your changes." }
+    }
   }
   const fail = (error: string, status = 400): WatcherPushResult => {
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)

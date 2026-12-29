@@ -16,7 +16,9 @@ export const OWN_OPERATION_NOTICE = 'TenuVault own-operation history: actions Te
 
 /** Legacy events may still contain data from old writers. Export only known detail fields. */
 export function redactAuditEntry(entry: AuditLogEntry): AuditLogEntry {
-  return projectEntry(redactSecrets(entry))
+  const safe = projectEntry(redactSecrets(entry))
+  if (safe.details?.permission === "restore+config.edit") safe.details.permissionLabel = say("Restore and edit configuration")
+  return safe
 }
 
 /** Verified, failed, partial or unknown: an entry without a recorded result stays unknown. */

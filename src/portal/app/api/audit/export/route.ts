@@ -113,7 +113,7 @@ function generatePDFContent(logs: AuditLogEntry[], coverage: string): string {
               <td>${escape(log.eventType)}</td>
               <td class="severity-${escape(log.severity)}">${escape(severityText(log.severity))}</td>
               <td>${escape(actorText(log))}</td>
-              <td>${escape(known(log.action))}</td>
+              <td>${escape(known(log.action))}${log.details?.permissionLabel ? " · " + escape(log.details.permissionLabel) : ""}</td>
               <td>${escape(log.resource.type)}: ${escape(log.resource.name)}</td>
               <td class="result-${escape(log.result)}">${escape(outcomeText(log.result))}</td>
               <td>${log.duration ? `${log.duration}ms` : '-'}</td>

@@ -1,6 +1,6 @@
-import type { Permission } from "../../shared/managed-access"
+import type { ACCESS_RULES } from "../../shared/managed-access"
 
-export type Rule = Permission | "restore+config.edit" | "personal" | "delegated"
+export type Rule = typeof ACCESS_RULES[number]
 export const requiresRestore = (rule: Rule | undefined) => rule === "restore" || rule === "restore+config.edit"
 export const rules = new Map<string, Rule>()
 function add(rule: Rule, names: string, prefix = "") {

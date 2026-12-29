@@ -2,7 +2,7 @@ import { readHistorySnapshots } from "../portal/app/api/restore-preview/route"
 import { safetyWorkloads } from "./managed-backup/safety"
 import { executionMetadata } from "./api/execution-metadata"
 import { auditFacts, saveCloudLink } from "./api/audit-coverage"
-import { auditedSetter, auditChange, operationAudit } from "./api/operation-audit"
+import { auditedSetter, auditChange, auditGateOperation, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
@@ -731,11 +731,8 @@ async function bootstrap(): Promise<void> {
     jobTenant: job => engine.get(job)?.tenantId,
     changed: id => mainWindow?.webContents.send("backups:accessChanged", id),
     audit: (tenant, rule, scopes, refused) => {
-      if (!refused) {
-        if (rule !== "audit.read" && rule !== "history.read") operationAudit(tenant, "Desktop operation", { permission: rule })("started")
-        return
-      }
-      operationAudit(tenant, "Write refused", { permission: rule })("refused")
+      auditGateOperation(tenant, rule, refused)
+      if (!refused) return
       const action = requiresRestore(rule) ? "restore" : rule === "backup.run" ? "backup" :
         rule === "raw.export" || rule === "recovery.key" ? "export" : rule === "history.read" ? "compare" : "settings"
       void managedRequest(managedExecutable, tenant, { action: "audit", event: {

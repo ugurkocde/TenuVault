@@ -458,14 +458,16 @@ describe("the Azure watcher card", () => {
   })
   const card = (container: HTMLElement) => container.querySelector('[aria-labelledby="notifications-watcher-sync-heading"]') as HTMLElement
 
-  it("shows a watcher notice while returning the locally saved channel", async () => {
+  it.each([
+    { needsAdministrator: true, error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." },
+    { accessUnverified: true, error: "TenuVault could not verify your access. The Azure watcher is still sending the previous alerts. Save again or update the watcher later to apply your changes." },
+  ])("shows a watcher notice while returning the locally saved channel ($error)", async watcherSync => {
     const { notificationsApi } = await vi.importActual<typeof import("../../src/renderer/features/notifications/api")>("../../src/renderer/features/notifications/api")
-    const error = "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts."
-    vi.stubGlobal("fetch", async () => Response.json({ channel: teams, watcherSync: { needsAdministrator: true, error } }))
+    vi.stubGlobal("fetch", async () => Response.json({ channel: teams, watcherSync }))
     try {
       const result = await notificationsApi.revokeDisableChannel(tenant, teams.id)
       expect(result.channel).toEqual(teams)
-      expect(notify).toHaveBeenCalledWith(error, "info")
+      expect(notify).toHaveBeenCalledWith(watcherSync.error, "info")
     } finally { vi.unstubAllGlobals() }
   })
 

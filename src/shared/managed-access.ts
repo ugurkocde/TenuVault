@@ -8,8 +8,10 @@ export const ROLES = ["viewer", "backupOperator", "restoreOperator", "auditor", 
 export type Role = typeof ROLES[number]
 export const SENSITIVE = ["recovery.key", "raw.export"] as const
 export type Sensitive = typeof SENSITIVE[number]
-export type Permission = Sensitive | "status" | "history.list" | "history.read" | "backup.run" | "schedule.edit" |
-  "restore" | "audit.read" | "config.edit" | "access.manage"
+const PERMISSIONS = [...SENSITIVE, "status", "history.list", "history.read", "backup.run", "schedule.edit",
+  "restore", "audit.read", "config.edit", "access.manage"] as const
+export type Permission = typeof PERMISSIONS[number]
+export const ACCESS_RULES = [...PERMISSIONS, "restore+config.edit", "personal", "delegated"] as const
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   viewer: ["status", "history.list", "history.read"],
   backupOperator: ["status", "history.list", "backup.run", "schedule.edit"],
