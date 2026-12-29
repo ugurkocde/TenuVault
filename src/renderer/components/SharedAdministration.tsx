@@ -232,7 +232,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <label className="block">{ui("settings.backupReaderClientId")}<input className={field} value={reader} onChange={event => setReader(event.target.value.trim())} /></label>
         <Button size="sm" variant="outline" disabled={!reader} onClick={() => void run({ action: "verify", clientId: reader })}>{ui("settings.verifyWithMicrosoft")}</Button>
       </>}
-        <label>{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
+      <label className="block">{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
       {status.copies?.location?.kind === "s3" && status.copies.location.format === "json" && <p className="font-medium">{ui("settings.jsonAccess")}</p>}
       {status.secondaryId && <label className="flex gap-2"><input type="checkbox" checked={!!draft.secondaryId} onChange={e => setDraft({ ...draft, secondaryId: e.target.checked ? status.secondaryId : null })} /> {ui("settings.sendCopiesToTheAdministrator")}</label>}
       <details>
