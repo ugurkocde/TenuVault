@@ -7,6 +7,33 @@ if ($errors) { throw $errors[0] }
 foreach ($definition in $ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
+& {
+    $primary = 'C:\ProgramData\TenuVaultBackup-Test\Backups'
+    if (@(Get-CopyDestinations $primary).Count) { throw 'Unexpected copy destination' }
+    $SecondaryFolder = 'E:\Offsite'
+    if (@(Get-CopyDestinations $primary).Count -ne 1) { throw 'Missing single copy folder' }
+    foreach ($AdditionalFolder in @('relative', 'E:\OFFSITE\', 'e:\offsite\archive', 'E:\', $primary, "$primary\test")) {
+        $rejected = $false
+        try { $null = Get-CopyDestinations $primary }
+        catch { $rejected = $_.Exception.Message -like 'Choose *folder*' }
+        if (!$rejected) { throw "Accepted an invalid destination $AdditionalFolder" }
+    }
+    $AdditionalFolder = '\\server\backup\tenant'
+    $S3Bucket = 'example-archive'
+    $S3Region = 'eu-west-1'
+    $S3Prefix = 'secondary'
+    $S3AccountId = '123456789012'
+    $S3Format = 'encrypted'
+    $AzureStorageAccount = 'examplestorage'
+    $config = @{ account=$AzureStorageAccount; destinations=@(Get-CopyDestinations $primary) } |
+        ConvertTo-Json -Compress -Depth 4 | ConvertFrom-Json
+    if ($config.account -ne $AzureStorageAccount -or $config.destinations.Count -ne 3 -or
+        $config.destinations[0].root -cne $SecondaryFolder -or $config.destinations[1].root -cne $AdditionalFolder -or
+        $config.destinations[2].bucket -ne $S3Bucket -or $config.destinations[2].format -ne 'encrypted') {
+        throw 'Missing a copy destination from the service deployment'
+    }
+    Write-Output 'PASS Windows folder validation, Azure primary, two copy folders and S3'
+}
 function Get-CimInstance([string]$ClassName, [string]$Filter) {
     if ($ClassName -ne 'Win32_Group') { throw 'Expected a group check' }
     if ($Filter -ne "SID='S-1-5-21-10-20-30-1001'") { return @{ Name='Operators' } }
@@ -105,7 +132,7 @@ function Get-AuthenticodeSignature([string]$LiteralPath) {
 function Set-TestPackage([string]$Desktop, [string]$Image, [string]$Value) {
     $assembly = Join-Path $root "$Value.dll"
     if (!(Test-Path -LiteralPath $assembly)) {
-        Add-Type -TypeDefinition ('static class BuildInfo { public const string Handshake = "TVS1 ' + $Value + ' 1 2"; }') -OutputAssembly $assembly
+        Add-Type -TypeDefinition ('static class BuildInfo { public const string Handshake = "TVS1 ' + $Value + ' 1 4"; }') -OutputAssembly $assembly
     }
     Copy-Item -LiteralPath $assembly -Destination $Image -Force
     [IO.File]::WriteAllText($Desktop,($Value -split '[-+]')[0])

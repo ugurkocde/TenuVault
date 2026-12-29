@@ -504,7 +504,7 @@ async function exportWorkspace(body: RecordJson, workspace: FrameworkWorkspace):
   const { authorizeFrameworkTenant } = await import("./native")
   await authorizeFrameworkTenant(workspace.tenantId, CIS_FRAMEWORKS.has(workspace.frameworkId))
   requireEnabledFramework(workspace.frameworkId)
-  const context = { exportedAt: new Date().toISOString(), tenantName: tenantLabel(body.tenantName) }
+  const context = { exportedAt: new Date().toISOString(), tenantName: tenantLabel(body.tenantName), cisWorkspace: workspace.frameworkId === "cis-benchmarks" ? workspace : undefined }
   const base = `framework-${workspace.frameworkId}`
   // CIS files are named for the benchmark, the tenant and the day, so a saved file says what it holds.
   const cis = workspace.frameworkId === "cis-benchmarks"
@@ -648,6 +648,9 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
       if (body.frameworkId !== "cis-benchmarks") throw new FrameworkError("Select a tenant and framework.")
       const { authorizeFrameworkTenant } = await import("./native")
       await authorizeFrameworkTenant(tenantKey, true)
+    }
+    if (body.action.startsWith("workspace-cis-exception-") && tenantWriteLabel(tenantKey)) {
+      throw new FrameworkError("Wait for the tenant change to finish before editing CIS exceptions.", 409)
     }
     const workspace = loadWorkspace(body.tenantId, body.frameworkId)
     if (body.action === "workspace-cis-work") {

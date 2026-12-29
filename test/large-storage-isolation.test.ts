@@ -6,6 +6,7 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { BlobWriter } from "../src/main/backup/blob-writer"
+import { writeStagingRecord } from "../src/main/backup/copy-staging"
 import { notifiedStatus, scheduledResult } from "../src/main/backup/scheduler"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, rm } from "node:fs/promises"
@@ -19,7 +20,7 @@ import { FailedAttemptLog } from "../src/main/backup/failed-attempts"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { handleLocalBlobRequest } from "../src/main/storage/blob-emulator"
 import { NextRequest } from "../src/main/api/next-server-shim"
-import { BACKUP_CONTAINER, RESOURCE_SCOPES } from "../src/shared/constants"
+import { COPY_HOLD, COPY_READY, BACKUP_CONTAINER, RESOURCE_SCOPES } from "../src/shared/constants"
 import { backupBlobName, backupContainer, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
@@ -83,13 +84,13 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
     if (kind === "partial") f.refuse(403)
     const db = new DatabaseSync(":memory:")
     try {
-      const id = randomUUID(), key = randomBytes(32), queue = new CopyQueue(db)
+      const id = randomUUID(), other = randomUUID(), key = randomBytes(32), queue = new CopyQueue(db)
       const engine = new BackupEngine({
         fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }),
         services: () => ({ services: ["intune", "entra"] }),
         unattendedTokens: () => ({ mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }),
           storage: async () => "storage", excludedTypes: async () => ["DeviceCleanupRules"] }),
-        prepareCopy: intent => queue.prepare(id, intent, key),
+        prepareCopy: intent => { queue.prepare(id, intent, key); queue.prepare(other, intent, key) },
       })
       const folders = kind === "large" ? ["AuthorizationPolicy"] : ["DeviceCategories", "AuthorizationPolicy"]
       if (kind === "reader") {
@@ -113,6 +114,22 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
       const writer = new BlobWriter(f.fetcher, f.account, token)
       const restarted = new CopyQueue(db)
       expect(await restarted.materialize(id, TENANT, [key], () => path => writer.readArchiveBytes(path))).toBe(true)
+      const publish = vi.fn(async (hold: Parameters<typeof writeStagingRecord>[1]) => writeStagingRecord(writer, hold, COPY_READY))
+      await restarted.releaseHolds(TENANT, () => [key], publish)
+      expect(publish).not.toHaveBeenCalled()
+      restarted.abandon(other, TENANT)
+      const again = new CopyQueue(db)
+      const now = Date.now()
+      await again.releaseHolds(TENANT, () => [key], async () => { throw new Error("offline") }, now)
+      await again.releaseHolds(TENANT, () => [key], publish, now + 60_000)
+      expect(publish).toHaveBeenCalledTimes(azure ? 1 : 0)
+      if (azure) {
+        const primary = await f.read(job.backupFolder!)
+        for (const folder of [job.backupFolder!, primary.CompanionBackup].filter(Boolean)) {
+          expect(await f.read(folder, COPY_HOLD)).toEqual(await f.read(folder, COPY_READY))
+          expect(await f.read(folder, COPY_READY)).toMatchObject({ RunId: job.id, TenantId: TENANT, BackupFolder: folder })
+        }
+      }
       if (azure) expect(token.mock.calls.length).toBeGreaterThan(1)
       const target = folderTarget(id, f.root)
       const name = await restarted.deliverNext(target, TENANT)

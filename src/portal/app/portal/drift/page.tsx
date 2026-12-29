@@ -9,6 +9,7 @@ import { RestoreAccess, useRestoreAccess } from "@desktop/components/RestoreAcce
 import { UnknownComparisonTypes } from "~/components/backup/unknown-comparison-types"
 
 import { LargeComparison } from "~/components/backup/large-inventory"
+import { RestoreWizard } from "~/components/backup/restore-wizard"
 import { useState, useEffect, useMemo, useRef } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useTenants, useSelectedTenant } from "~/contexts/TenantContext"
@@ -136,6 +137,9 @@ export default function DriftDetectionPage() {
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
   const tenantId = selectedTenant?.credentials?.tenantId?.toLowerCase()
   const storageAccountName = selectedTenant?.resources?.storageAccountName
+  const restoreTenant = useMemo(() => selectedTenant?.credentials && storageAccountName
+    ? { name: selectedTenant.name, credentials: selectedTenant.credentials, storageAccountName } : null,
+  [selectedTenant?.name, selectedTenant?.credentials, storageAccountName])
   const job = useDriftJob(tenantId)
   const { result, loaded } = useDriftResult(tenantId)
   const attribution = useDriftAttribution(result?.drifts.length ? tenantId : undefined, result?.jobId)
@@ -200,6 +204,8 @@ export default function DriftDetectionPage() {
   // Set once the admin picks a backup, so loading the list or a result does not override the choice.
   const pairTouched = useRef(false)
   const [revertingDrift, setRevertingDrift] = useState<Drift | null>(null)
+  const [assignmentReview, setAssignmentReview] = useState<{ drift: Drift; tenantId?: string; storageAccountName?: string; jobId?: string } | null>(null)
+  const [restoring, setRestoring] = useState(false)
   const [pending, setConfirmDialog] = useState<{
     drift: Drift
     tenantId?: string
@@ -295,9 +301,12 @@ export default function DriftDetectionPage() {
   const confirmDialog = pending && !running && pending.tenantId === tenantId &&
     pending.storageAccountName === storageAccountName && pending.jobId === result?.jobId &&
     drifts.includes(pending.drift) ? pending : null
+  const assignmentDrift = assignmentReview && assignmentReview.tenantId === tenantId && assignmentReview.storageAccountName === storageAccountName &&
+    (restoring || (!running && assignmentReview.jobId === result?.jobId && drifts.includes(assignmentReview.drift))) ? assignmentReview.drift : null
   useEffect(() => {
     if (pending && !confirmDialog) setConfirmDialog(null)
-  }, [pending, confirmDialog])
+    if (assignmentReview && !assignmentDrift) setAssignmentReview(null)
+  }, [pending, confirmDialog, assignmentReview, assignmentDrift])
   const revertibleCount = revertibleDriftCount(drifts)
   // A failed or refused scan newer than the shown result.
   const failedJob = job && job.status === "failed" && (!result || (job.finishedAt ?? "") > result.lastScan) ? job : null
@@ -564,6 +573,17 @@ export default function DriftDetectionPage() {
           ) : undefined}
         />
       )}
+      {assignmentDrift && restoreTenant && <Dialog open onOpenChange={open => { if (!open && !restoring) setAssignmentReview(null) }}>
+        <DialogContent hideClose={restoring} className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogTitle className="break-words pr-10">{assignmentDrift.configName}</DialogTitle>
+          <DialogDescription>{ui("drift.reviewWithAssignments")} · {restoreTenant.name} · {backupTime(assignmentDrift.fromBackupTimestamp, assignmentDrift.fromBackup)}</DialogDescription>
+          {backups.some(backup => backup.id === assignmentDrift.fromBackup)
+            ? <RestoreWizard tenant={restoreTenant} backups={backups} initialBackupId={assignmentDrift.fromBackup}
+              driftItem={{ path: `${assignmentDrift.fromBackup}/${assignmentDrift.backupFile}`, id: assignmentDrift.configId }}
+              plan={plan} community={plan === "community" || plan === null} copyCandidates={[]} canCopyToTenants={false} onRunningChange={setRestoring} />
+            : <NoticeCard tone="error" summary={ui("drift.reviewUnavailable")} />}
+        </DialogContent>
+      </Dialog>}
       {/* Confirmation Dialog */}
       <Dialog open={!!confirmDialog} onOpenChange={(open) => { if (!open) setConfirmDialog(null) }}>
         {confirmDialog && (
@@ -796,7 +816,14 @@ export default function DriftDetectionPage() {
             </p>
           )}
 
-          {!!result.largeFolders?.length && selectedTenant && <LargeComparison key={`${tenantId}/${storageAccountName}/${result.baseline.id}/${result.comparison.id}`} credentials={{ ...selectedTenant.credentials, storageAccountName }} baseline={result.baseline.id} backupId={result.comparison.id} baselineByFolder={result.baselineByFolder} folders={result.largeFolders} />}
+          {!!result.largeFolders?.length && restoreTenant && <LargeComparison
+            key={`${tenantId}/${storageAccountName}/${result.jobId}/${result.baseline.id}/${result.comparison.id}`}
+            credentials={{ ...restoreTenant.credentials, storageAccountName: restoreTenant.storageAccountName }}
+            tenantName={restoreTenant.name} plan={plan}
+            baseline={result.inventoryBackups?.baseline ?? result.baseline.id}
+            backupId={result.inventoryBackups?.comparison ?? result.comparison.id}
+            baselineByFolder={result.inventoryBackups ? result.inventoryBackups.baselineByFolder : result.baselineByFolder}
+            folders={result.largeFolders} />}
           <UnknownComparisonTypes folders={result.unknownTypes} legacyReadFailure={result.legacyReadFailure} warnings={result.warnings} />
           {counts.added > 50 && <NoticeCard summary={ui("drift.thisComparisonFoundManyNew")}
             details={ui("drift.olderBackupsMayNotProvide")} />}
@@ -992,6 +1019,12 @@ export default function DriftDetectionPage() {
                                     <RefreshCw className="h-4 w-4 mr-1" />
                                     {drift.changeType === "deleted" ? ui("common.recreate") : ui("drift.revert")}
                                   </GatedButton>
+                                  {drift.reviewAssignments && drift.backupFile && drift.configId && <GatedButton
+                                    feature="restoreAssignments" plan={plan} size="sm" variant="outline"
+                                    disabled={running || !!revertingDrift || !!blockers.revert}
+                                    title={uiKnown(blockers.revert)}
+                                    onClick={() => setAssignmentReview({ drift, tenantId, storageAccountName, jobId: result.jobId })}
+                                  >{ui("drift.reviewWithAssignments")}</GatedButton>}
                                   <Button
                                     size="sm"
                                     variant="outline"

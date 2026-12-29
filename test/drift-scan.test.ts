@@ -177,6 +177,43 @@ const request = (body: Record<string, unknown> = {}) => new NextRequest('http://
 const comparable = (drifts: any[]) => drifts.map(({ id: _id, detectedAt: _at, ...rest }) => rest).sort((a, b) => a.backupFile.localeCompare(b.backupFile))
 
 describe('Drift scan', () => {
+  it.each([true, false])('uses only verified companions for group comparison (same run %s)', async linked => {
+    const backups = twoBackups(true)
+    for (const id of [OLD, NEW]) {
+      const companion = id.replace('backup-', 'backup-large-')
+      const outcomes = [{ Folder: 'Groups', Outcome: 'saved', Saved: 1 }]
+      Object.assign(backups[id]!.metadata!, { BackupFolder: id, RunId: id, CompanionBackup: companion, LargeBackupOutcomes: outcomes })
+      backups[companion] = { files: {}, metadata: {
+        Status: 'Success', Coverage: 'Complete', Failures: 0, TenantId: TENANT_A, BackupFolder: companion, CompanionBackup: id,
+        RunId: linked || id === NEW ? id : 'other-run', Scope: { Included: ['Groups'] }, Outcomes: outcomes,
+        LargeItems: { Groups: { version: 1, count: 1, shards: 1, complete: true } },
+      } }
+    }
+    fakeStorage(backups)
+    const response = await drift(request({ baseline: OLD, comparison: NEW }))
+    expect(response.status).toBe(200)
+    const result = await response.json()
+    if (linked) {
+      expect(result.inventoryBackups).toEqual({ baseline: OLD.replace('backup-', 'backup-large-'), comparison: NEW.replace('backup-', 'backup-large-') })
+      expect(result.largeFolders).toEqual(['Groups'])
+      expect(result.unknownTypes ?? []).not.toContain('Groups')
+    } else {
+      expect(result.inventoryBackups).toBeUndefined()
+      expect(result.largeFolders).toBeUndefined()
+      expect(result.unknownTypes).toContain('Groups')
+    }
+  })
+
+  it('offers assignment review only for a readable baseline with restorable assignments', async () => {
+    const backups = twoBackups(true)
+    backups[OLD]!.files['DeviceConfigurations/D.json'] = policy('d', 'D', { assignments: [{ target: { groupId: 'target' } }] })
+    fakeStorage(backups)
+    const response = await drift(request({ baseline: OLD, comparison: NEW }))
+    const { drifts } = await response.json()
+    expect(drifts.find((entry: any) => entry.configId === 'd')).toMatchObject({ changeType: 'deleted', reviewAssignments: true })
+    expect(drifts.filter((entry: any) => entry.reviewAssignments)).toHaveLength(1)
+  })
+
   it('reports unread Users declared on the ordinary manifest in an interactive comparison', async () => {
     const files = { 'DeviceConfigurations/A.json': policy('a', 'A') }
     const ordinary = { TenantId: TENANT_A, Scope: { Included: ['DeviceConfigurations'] }, Outcomes: [{ Folder: 'DeviceConfigurations', Outcome: 'saved', Saved: 1 }] }

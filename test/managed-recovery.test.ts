@@ -90,12 +90,12 @@ it("pins the selected destination, checks recovery export, and refuses a partial
     expect(keys.recoveryExportRecorded()).toBe(false)
     expect(() => copies.configure(tenant, { ...folder, root })).toThrow("separate")
     copies.configure(tenant, folder)
-    copies.configure(tenant, { ...folder, root: join(root, "other") })
+    copies.configure(tenant, { ...folder, root: join(root, "other") }, copies.config(tenant)!.id)
     const otherId = copies.config(tenant)!.id
-    copies.configure(tenant, folder)
+    copies.configure(tenant, folder, otherId)
     const id = copies.config(tenant)!.id
     expect(id).not.toBe(otherId)
-    copies.configure(tenant, { ...folder })
+    copies.configure(tenant, { ...folder }, id)
     expect(copies.config(tenant)!.id).toBe(id)
     const metadata = { ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }
     const run = { jobId: "run", auth: "delegated" as const, tenantId: tenant, backupId: backup, storageAccountName: account, read: async () => Buffer.alloc(0), manifest: JSON.stringify(metadata) }

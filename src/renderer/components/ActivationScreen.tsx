@@ -2,6 +2,7 @@ import { uiSource, useUiText } from "@desktop/lib/i18n"
 import { ArrowRight, DatabaseBackup, GitCompare, RotateCcw } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { onboardingCard, onboardingPrimary } from "./OnboardingCard"
+import { OfflineCopyRecovery } from "./CopyRecovery"
 import { BrandMark } from "./BrandMark"
 import { useLicense } from "../lib/license"
 import { firstTenantPlan, TrialOrKey } from "./PlanChoice"
@@ -53,6 +54,11 @@ export function ActivationScreen({ onSignIn }: { onSignIn: () => void }) {
         <div className="text-left">
           <TrialOrKey source="welcome" />
         </div>
+
+        <details className="space-y-3 text-left text-sm">
+          <summary className="cursor-pointer font-medium">{ui("settings.offlineRecovery")}</summary>
+          <OfflineCopyRecovery importKey />
+        </details>
 
         <WhatTenuVaultSends />
       </div>

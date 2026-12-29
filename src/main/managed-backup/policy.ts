@@ -1,21 +1,14 @@
-import { DEFAULT_SELECTION, MODULES, type ServiceSelection } from "../../shared/services/modules"
+import { destinationSelection, selectedDestinations, type SharedDraft } from "../../shared/managed-backup"
+import { DEFAULT_SELECTION, MODULES } from "../../shared/services/modules"
 import type { DatabaseSync } from "node:sqlite"
 import { randomUUID } from "node:crypto"
 import type { ScheduledRunResult } from "../backup/scheduler"
 import { effectiveRetentionDays, type Plan } from "../../shared/plans"
 import { inBlackout, normalizeSchedule, previousSlot, sameRecurrence } from "../../shared/schedule-slots"
 import { isGuid } from "../../shared/security"
-import { includedTypes, normalizeScope, type BackupScope } from "../../shared/intune/scope"
-import type { ScheduleInput } from "../../shared/ipc"
+import { includedTypes, normalizeScope } from "../../shared/intune/scope"
 
-export interface SharedPolicy {
-  selection?: ServiceSelection
-  schedule: ScheduleInput
-  scope: BackupScope
-  retentionDays: number
-  // Only service-enrolled destination IDs may be referenced by an operator.
-  secondaryId: string | null
-}
+export type SharedPolicy = SharedDraft
 
 export interface PendingCommit { account: string; folder: string; job: string }
 
@@ -62,12 +55,15 @@ export class SharedPolicies {
       const module = MODULES.find(m => m.id === id)
       if (!module || !Array.isArray(areas) || areas.some(area => !module.areas.some(a => a.id === area && a.optIn))) throw new Error("Invalid workload area")
     }
-    const { retentionDays, secondaryId } = input
+    const { retentionDays, secondaryId, additionalId, thirdId } = input
     if (canonical(schedule.tenantId) !== tenant || !schedule.timeZone) throw new Error("Check tenant and time zone")
     if (!Array.isArray(input.scope?.excluded) || (editing && scope.excluded.length !== input.scope.excluded.length) || !includedTypes(scope, selection).length) throw new Error("Invalid backup scope")
     if (!Number.isInteger(retentionDays) || retentionDays < 0 || retentionDays > 3650) throw new Error("Invalid retention")
-    if (secondaryId !== null && (!isGuid(secondaryId) || (editing && !this.authority.enrolled(tenant, secondaryId)))) throw new Error("Destination unavailable")
-    return { ...(input.selection ? { selection } : {}), schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, secondaryId }
+    const ids = selectedDestinations(input)
+    if ((secondaryId !== null && !isGuid(secondaryId)) || (additionalId !== undefined && (!secondaryId || !isGuid(additionalId))) ||
+        (thirdId !== undefined && (!additionalId || !isGuid(thirdId))) || new Set(ids).size !== ids.length ||
+        (editing && ids.some(id => !this.authority.enrolled(tenant, id)))) throw new Error("Destination unavailable")
+    return { ...(input.selection ? { selection } : {}), schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, ...destinationSelection(ids) }
   }
 
   read(id: string) {
@@ -95,12 +91,13 @@ export class SharedPolicies {
       policy = { schedule: { tenantId: tenant, enabled: false, frequency: "daily", time: "02:00", timeZone: "UTC" },
         scope: { excluded: [] }, secondaryId: null, retentionDays: 0 }
     }
-    let secondaryUnavailable = false
-    if (policy.secondaryId) {
-      try { secondaryUnavailable = !this.authority.enrolled(tenant, policy.secondaryId) }
-      catch { secondaryUnavailable = true }
-    }
-    return { revision: Number(row.revision), since: Number(row.since), actor: String(row.actor), policy, secondaryUnavailable }
+    const selected = selectedDestinations(policy)
+    const available = selected.filter(id => {
+      try { return this.authority.enrolled(tenant, id) }
+      catch { return false }
+    })
+    return { revision: Number(row.revision), since: Number(row.since), actor: String(row.actor), policy,
+      secondaryUnavailable: selected.length !== available.length, available }
   }
 
   save(id: string, expected: number, input: SharedPolicy) {
@@ -122,7 +119,7 @@ export class SharedPolicies {
   pauseForStorageChange(id: string) {
     const current = this.read(id)
     if (!current?.policy.schedule.enabled) return
-    this.save(id, current.revision, { ...current.policy, secondaryId: current.secondaryUnavailable ? null : current.policy.secondaryId,
+    this.save(id, current.revision, { ...current.policy, ...destinationSelection(current.available),
       schedule: { ...current.policy.schedule, enabled: false } })
   }
 
@@ -146,17 +143,16 @@ export class SharedPolicies {
     if (!result) return null
     const pending: PendingCommit | undefined = result.pending_commit ? JSON.parse(String(result.pending_commit)) : undefined
     const policy = { ...current.policy, retentionDays: effectiveRetentionDays(current.policy.retentionDays, plan),
-      secondaryId: current.secondaryUnavailable ? null : current.policy.secondaryId }
+      ...destinationSelection(current.available) }
     return { ...current, policy, slot, token, pending, canRun: Number(result.attempts) < MAX_ATTEMPTS }
   }
 
-  deliveryDestination(id: string) {
+  deliveryDestinations(id: string): string[] {
     const tenant = canonical(id)
     this.authority.authorize(tenant, "claim")
     const plan = this.authority.plan(tenant)
-    if (!plan || plan === "community") return null
-    const current = this.latest(tenant)
-    return current && !current.secondaryUnavailable ? current.policy.secondaryId : null
+    if (!plan || plan === "community") return []
+    return this.latest(tenant)?.available ?? []
   }
 
   finish(id: string, token: string, outcome: ScheduledRunResult & { reconciliationOnly?: boolean; retry?: boolean }, pending?: PendingCommit) {

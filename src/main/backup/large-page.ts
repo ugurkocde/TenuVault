@@ -1,4 +1,5 @@
-import { indexPath, LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard, type LargeEntry } from "../../shared/large-backup"
+import { createHash } from "node:crypto"
+import { indexPath, LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard, type LargeEntry, type LargeIndex } from "../../shared/large-backup"
 import { typeForFolder } from "../../shared/intune/registry"
 import type { JsonFileReader } from "./large-files"
 
@@ -55,9 +56,36 @@ export async function browseLargeFolder(metadata: Record<string, any>, folder: s
   return { folder, count: index.count, items, next: at < index.shards ? at : null }
 }
 
+/** Comparisons verify the original file bytes, including any whitespace, before parsing JSON. */
+export type ComparisonReader = (name: string) => Promise<Uint8Array>
+
+export async function readComparisonFile(read: ComparisonReader, path: string, sha256?: string): Promise<unknown> {
+  const bytes = await read(path)
+  if (sha256 !== undefined && createHash("sha256").update(bytes).digest("hex") !== sha256) {
+    throw new Error("This backup file does not match its recorded fingerprint.")
+  }
+  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }
+  catch { throw new Error("Invalid inventory page") }
+}
+
+export async function readComparisonShard(metadata: Record<string, unknown>, folder: string, index: LargeIndex, shard: number, read: ComparisonReader) {
+  const path = indexPath(folder, shard)
+  const hashes = metadata.LargeIndexHashes
+  // Older manifests may omit the map. A declared map must cover every shard we use.
+  let sha256: string | undefined
+  if (hashes !== undefined) {
+    if (!hashes || typeof hashes !== "object" || Array.isArray(hashes) || !Object.hasOwn(hashes, path)) throw new Error("Invalid inventory shard")
+    const hash = (hashes as Record<string, unknown>)[path]
+    if (typeof hash !== "string") throw new Error("Invalid inventory shard")
+    sha256 = hash
+  }
+  return readIndexShard(await readComparisonFile(read, path, sha256), Math.min(LARGE_SHARD_ITEMS, index.count - shard * LARGE_SHARD_ITEMS))
+}
+
 /** Merge two sorted inventories in bounded windows. A cursor is scoped to one folder and pair. */
-export async function compareLargePage(folder: string, before: Record<string, any>, after: Record<string, any>, positions: [number, number], readBefore: JsonFileReader, readAfter: JsonFileReader) {
-  const indexes = [largeIndexes(before)[folder], largeIndexes(after)[folder]]
+export async function compareLargePage(folder: string, before: Record<string, any>, after: Record<string, any>, positions: [number, number], readBefore: ComparisonReader, readAfter: ComparisonReader) {
+  const metadata = [before, after]
+  const indexes = metadata.map(side => largeIndexes(side)[folder])
   if (indexes.some(index => !index?.complete)) throw new Error("Both backups must completely cover this inventory")
   const readers = [readBefore, readAfter]
   const caches: Array<{ shard: number; entries: ReturnType<typeof readIndexShard> } | undefined> = []
@@ -67,7 +95,7 @@ export async function compareLargePage(folder: string, before: Record<string, an
     const at = pos[side]!, index = indexes[side]!
     if (at >= index.count) return null
     const shard = Math.floor(at / LARGE_SHARD_ITEMS)
-    if (caches[side]?.shard !== shard) caches[side] = { shard, entries: readIndexShard(await readers[side]!(indexPath(folder, shard)), Math.min(LARGE_SHARD_ITEMS, index.count - shard * LARGE_SHARD_ITEMS)) }
+    if (caches[side]?.shard !== shard) caches[side] = { shard, entries: await readComparisonShard(metadata[side]!, folder, index, shard, readers[side]!) }
     return caches[side]!.entries[at % LARGE_SHARD_ITEMS]!
   }
   const changes: Array<{ id: string; name?: string; change: "added" | "modified" | "removed" }> = []

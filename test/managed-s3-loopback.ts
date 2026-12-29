@@ -10,7 +10,7 @@ export async function loopbackS3() {
   let fault: "denied" | "corrupt" | undefined
   const server = createServer(async (req, res) => {
     requests.push(req.method!)
-    const name = req.url?.match(/^\/test-bucket\/json\/([a-f0-9]{64}\.(?:json|check))(?:\?|$)/)?.[1]
+    const name = req.url?.match(/^\/test-bucket\/json\/([a-f0-9]{64}\.(?:json|check|tvc|part))(?:\?|$)/)?.[1]
     if (!name || req.headers["x-amz-expected-bucket-owner"] !== location.owner) return res.writeHead(403).end()
     if (req.method === "PUT") {
       if (req.headers["if-none-match"] !== "*" || (name.endsWith(".json") && req.headers["content-type"] !== "application/json")) return res.writeHead(400).end()

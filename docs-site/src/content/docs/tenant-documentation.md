@@ -7,13 +7,14 @@ Use **Oversight → Documentation** in the Desktop sidebar to document the curre
 
 Community, Pro and Enterprise include PDF and Word exports for every tenant covered by your plan. Community covers one tenant. On Pro and Enterprise, both formats use your [branding settings](/settings/#pdf-branding).
 
-## Create a configuration PDF
+## Create a PDF or Word document
 
 1. Select the tenant in the tenant switcher and open **Oversight → Documentation**.
 2. Choose **Microsoft Intune**, **Microsoft Entra ID** or both. Select **Load configurations**. The progress screen shows the active section and the number of sections read for each product. During longer Intune reads, it also counts configurations in the current section. Select **Cancel** to stop. If a refresh or export has already finished, Desktop shows the new list or saved file.
-3. Review the collection time and warnings. All configurations start selected. Select or clear whole sections or individual configurations. To export only matching items, clear the selection, search by section or configuration name and select all shown results. Searching alone keeps hidden items selected.
-4. Check the selected counts for each product. Select **Create PDF** and choose a destination in the system save dialog. For an editable file, select **Create Word document** (.docx).
-5. After saving, choose **Open document** to review the file in your default PDF or Word app. **Send document** opens the macOS share menu or a draft with the file attached in classic Outlook on Windows. Outlook may sync the draft to its default mailbox. Check the account and recipients before sending. If Desktop times out waiting for Outlook, check for a draft before trying again. If no draft appears, attach the file manually. If sharing is unavailable, Desktop selects the file in its folder so you can attach it yourself.
+3. Review the collection time and warnings. All configurations start selected. Select or clear whole sections or individual configurations. To export a subset, search for a name, section or setting and choose **Select only results**.
+4. Check the counts under **Your document**, including any selections outside the search results. Select **Create PDF** or **Create Word document** (.docx) and choose a destination in the system save dialog.
+5. Follow the configuration count, elapsed time and current step as Desktop prepares, renders and saves the document. **Cancel** stops an export before publication and keeps your selection. If the file has already been saved, Desktop shows the saved file actions.
+6. Select **Open document** to launch your default PDF or Word app. Desktop checks the saved file before handing it to the app. You can cancel during that check. If the viewer takes a while to start or fails to open, choose **Show in folder** to find the file and open it with another app.
 
 <figure class="docs-screenshot" data-focus="75.3 38.4 21.8 11.8">
   <a href="/images/screenshots/documentation-picker.webp" aria-label="Open full-size screenshot of the document export options">
@@ -22,11 +23,23 @@ Community, Pro and Enterprise include PDF and Word exports for every tenant cove
   <figcaption>Check the counts under Your document before choosing Create PDF or Create Word document. All seven example configurations are selected.</figcaption>
 </figure>
 
-These actions apply to the latest file you saved from the current selection. Changing the selection or leaving the page clears the actions. If you move or edit the file, open it from its folder or create a fresh copy.
+## Export only matching configurations
+
+Search checks the loaded collection on this device. It matches product and section names, configuration names, and supported setting labels and values. For example, search for `Allow Archive Scanning` to find policies that configure that setting even when the policy name says nothing about scanning. Setting labels may be in English. **Matches a setting** identifies these results without displaying setting values. The search skips withheld settings, script contents and assignment targets.
+
+Searching preserves your selection. **Select only results** replaces it with every match, including rows beyond **Show more**. **Add results to selection** keeps earlier choices so you can combine searches. Clearing the search shows the full list and keeps your choices. Desktop disables export while a search is pending or when none of the current results are selected.
+
+Each selected configuration includes all its supported settings and assignments, even if only one setting matched. Large PDFs use a compact list of settings and values. Word documents remain editable.
 
 Desktop uses your selection from the loaded collection. It does not read the settings again when you save. The document shows separate collection and generation times.
 
 **Refresh configurations** reads the tenant again and selects everything in the new list. **Change scope** clears the collection and returns to the product choices. If the list expires or the connection changes, load the configurations again and review your selection.
+
+## Open or share the saved file
+
+**Open document**, **Show in folder** and **Send document** apply to the latest file you saved from the current selection. Changing the selection or leaving the page clears these actions. If you move or edit the file, open it from its folder or create a fresh copy.
+
+**Send document** opens the macOS share menu or a draft with the file attached in classic Outlook on Windows. Outlook may sync the draft to its default mailbox. Check the account and recipients before sending. If Desktop times out waiting for Outlook, check for a draft before trying again. If no draft appears, attach the file manually. If sharing is unavailable, Desktop selects the file in its folder so you can attach it yourself.
 
 ## Coverage and warnings
 

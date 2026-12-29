@@ -1,3 +1,4 @@
+import { CIS_ASSIGNMENT_NOTICE } from "../../../shared/frameworks/cis-assignments"
 import { getDeployment } from "../cis-remediation/api"
 import { useScopeNames } from "./useScopeNames"
 import { AssignmentDialog, type AssignmentTarget } from "./AssignmentPicker"
@@ -943,17 +944,18 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }
   // Fix keeps distinct finding keys. Exclusions instead apply to every occurrence
   // of a policy name and setting within the same benchmark, version and level.
-  const actionable = findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key))
+  const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
+  const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
+  const protectedFinding = (f: Finding) => excludedKeys.has(f.key) || (!!readiness && activeIdentities.size > 0 && activeIdentities.has(identityOf(f)))
+  const actionable = findings.filter(f => isSelectableFinding(f) && !protectedFinding(f))
   const selectedActions = actionable.filter(f => selected.has(f.key))
   const selectedKeys = new Set(selectedActions.map(f => f.key))
   const visibleKeys = new Set(findings.map(f => f.key))
   const selectedPolicies = new Set(selectedActions.map(f => f.policyIndex))
   // Deploying a complete policy must never bring back hidden or excluded settings.
   const policyFindings = assessment?.findings.filter(f => selectedPolicies.has(f.policyIndex)) ?? []
-  const policyHasExclusion = policyFindings.some(f => excludedKeys.has(f.key)) || (!selectedKeys.size && findings.some(f => selected.has(f.key) && excludedKeys.has(f.key)))
+  const policyHasExclusion = policyFindings.some(f => protectedFinding(f)) || (!selectedKeys.size && findings.some(f => selected.has(f.key) && protectedFinding(f)))
   const policyHasHidden = policyFindings.some(f => !visibleKeys.has(f.key))
-  const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
-  const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
   const hiddenIdentities = new Set(readiness && selectedActions.length ? assessment?.findings.filter(f => !visibleKeys.has(f.key) && f.status !== "Present").map(identityOf) : [])
   const candidates = readiness ? new Map(selectedActions.map(f => [identityOf(f), f] as const)) : new Map<string, Finding>()
   const sharedExclusion = [...candidates.keys()].some(key => hiddenIdentities.has(key) && !activeIdentities.has(key))
@@ -1305,12 +1307,13 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {contentStage === "results" && readiness && !selectedFinding && <section className="flex flex-wrap items-center gap-6 rounded-3xl bg-white px-7 py-5">
       {readiness.levels.filter(level => level.assessedSettings).map(level => {
         const head = levelHeadline(level)
-        return <div key={level.level}><p className="text-4xl font-medium tabular-nums tracking-tight">{rateText(head.rate)}</p><p className="text-xs text-gray-600">{uiKnown(head.label)}</p></div>
+        return <div key={level.level}><p className="text-4xl font-medium tabular-nums tracking-tight">{rateText(head.rate)}</p><p className="text-xs text-gray-600">{uiKnown(head.label)}</p>{head.exclusions > 0 && <p className="text-xs text-gray-600">{exclusionsLabel(head)}</p>}</div>
       })}
       <div className="border-l pl-5 text-sm"><strong>{openCount === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
       {assessment && firstGap && <button className={cn(primary, "ml-auto")} disabled={!!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
         {fixable.length && (searching || filter === "Owned") ? ui("frameworks.hubFixShown", { count: fixable.length }) : fixable.length === 1 ? ui("frameworks.hubFix") : fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
       </button>}
+      <p className="w-full text-xs text-gray-600">{uiKnown(CIS_ASSIGNMENT_NOTICE)}</p>
     </section>}
     {isCis && contentStage === "setup" && assessment && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       <div>
@@ -1572,7 +1575,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
               <span className="text-xs font-normal text-gray-600">{ui("frameworks.countFindings", { count: group.total })} · {statusMixLabel(group.counts)}</span>
             </h3>}
             {group.findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={!!selectedFinding} visit={visitFinding}
-            selectable={!historical && cisAllowed} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
+            selectable={!historical && cisAllowed} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !protectedFinding(f) ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
           </Fragment>)}
         </div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
@@ -1756,7 +1759,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {canRemediate && selectedTenant && assignmentTarget && assessment?.runId === assignmentTarget.runId && !historical &&
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) goHistory(id) }} />}
     {canRemediate && selectedTenant && fix && fix.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase() &&
-      <FixDialog historyAlert={historyAlert} tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
+      <FixDialog scopeNames={scopeNames} historyAlert={historyAlert} tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
         onApplied={setAppliedAt} onCheck={watchCheck} onClose={(id, _checkedRun, rollback) => {
           setFix(null)
           if (id) goHistory(id, rollback)

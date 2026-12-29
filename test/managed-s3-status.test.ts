@@ -37,9 +37,9 @@ it("reads versioning, Object Lock and the catalog lifecycle date with owner-boun
     requests.push(req.method + " " + url.pathname)
     if (url.searchParams.has("versioning")) res.end("<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
     else if (url.searchParams.has("object-lock")) res.end("<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled></ObjectLockConfiguration>")
-    else res.writeHead(200, { "x-amz-expiration": 'expiry-date="' + expiry + '", rule-id="test"', Expires: "Mon, 01 Jan 2029 00:00:00 GMT" }).end()
+    else res.writeHead(200, { "x-amz-object-lock-retain-until-date": "2027-01-01T00:00:00Z", "x-amz-expiration": 'expiry-date="' + expiry + '", rule-id="test"', Expires: "Mon, 01 Jan 2029 00:00:00 GMT" }).end()
   }, async client => {
-    expect(await inspectS3(location, catalog, client)).toEqual({ versioning: "enabled", objectLock: true, expiresAt: Date.parse(expiry) })
+    expect(await inspectS3(location, catalog, client)).toEqual({ versioning: "enabled", objectLock: true, retainUntil: Date.parse("2027-01-01T00:00:00Z"), expiresAt: Date.parse(expiry) })
     expect(requests.sort()).toEqual(["GET /test-bucket/", "GET /test-bucket/", "HEAD /test-bucket/secondary/copies/" + catalog])
   })
 })

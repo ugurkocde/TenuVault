@@ -31,6 +31,16 @@ function stubListing(listing: string) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps Azure secondary copy coordination records out of portable archives', async () => {
+  const files = ['metadata.json', 'secondary-pending.json', 'secondary-staged.json']
+  const bodies = stubListing(files.map(file => blob(`${args.backupId}/${file}`)).join(''))
+  const response = await download(request())
+  expect(response.status).toBe(200)
+  const zip = await JSZip.loadAsync(await response.arrayBuffer())
+  expect(Object.keys(zip.files)).toContain('metadata.json')
+  expect([...bodies, ...Object.keys(zip.files)].some(path => path.includes('secondary-'))).toBe(false)
+})
+
 it('masks the error in ZIP metadata for an older failed backup without writing to storage', async () => {
   const metadata = { TenantId: args.tenantId, Status: 'Failed', Error: "Session for 'admin@example.test' expired. Sign in again.", ItemCounts: { TotalPolicies: 0 } }
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

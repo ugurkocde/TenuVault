@@ -623,6 +623,78 @@ const intuneRestore = (snapshot: Item, assignments: Item[], live = true): GraphC
   return respond(404)
 }
 
+describe("Drift restore review", () => {
+  const review = async (replace = true) => {
+    const response = await restorePreview(request({ ...credentials, paths: [POLICY_PATH], live: replace, driftReview: true, assignments: true }))
+    const { items: [item] } = await response.json()
+    expect(item.driftReview).toMatchObject({ path: POLICY_PATH, sourceId: POLICY, sourceHash: expect.stringMatching(/^[a-f0-9]{64}$/) })
+    if (replace) expect(item.driftReview.liveHash).toEqual(item.live === "missing" ? null : expect.stringMatching(/^[a-f0-9]{64}$/))
+    return { ...restoreRequest, mode: replace ? "replace" : "copy", driftReview: item.driftReview,
+      selectedPolicies: [{ path: POLICY_PATH, reviewedTarget: item.live === "missing" ? null : item.liveId }] }
+  }
+  const recreate = { confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action: "recreate" }] }
+
+  it.each(["source", "source ID", "source hash", "live hash", "live settings", "live assignments", "deleted", "reappeared", "wrong path", "missing target"])("rejects a stale %s before group or policy writes", async scenario => {
+    const saved = policy(STATIC), current = policy(LIVE)
+    let exists = scenario !== "reappeared"
+    const calls = routeFixture(saved, { graph: (...args) => intuneRestore(current, [], exists)(...args) })
+    const body = await review()
+    calls.length = 0
+    if (scenario === "source") saved.displayName = "Changed policy and matching manifest"
+    if (scenario === "source ID") body.driftReview.sourceId = LIVE
+    if (scenario === "source hash") delete body.driftReview.sourceHash
+    if (scenario === "live hash") delete body.driftReview.liveHash
+    if (scenario === "live settings") current.displayName = "Newer admin edit"
+    if (scenario === "live assignments") current.assignments = [assignment(TARGET)]
+    if (scenario === "deleted") exists = false
+    if (scenario === "reappeared") exists = true
+    if (scenario === "wrong path") body.driftReview.path = POLICY_PATH + ".json"
+    if (scenario === "missing target") delete body.selectedPolicies[0]!.reviewedTarget
+    const response = await restoreBackup(request({ ...body, ...recreate }))
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "DRIFT_REVIEW_CHANGED" })
+    expect(calls.every(call => call.method === "GET" && call.path.startsWith("deviceManagement/"))).toBe(true)
+  })
+
+  it.each([true, false])("checks assignments again after a group remap (changed %s)", async changed => {
+    const current = policy(LIVE), assignments: Item[] = []
+    const restore = intuneRestore(current, assignments)
+    const calls = routeFixture(policy(STATIC), { graph: async (method, path, body, options) => {
+      if (path.startsWith(`groups/${TARGET}?`)) {
+        if (changed) current.assignments = [assignment(DYNAMIC)]
+        return respond(200, { id: TARGET, displayName: "Pilot", securityEnabled: true, groupTypes: [] })
+      }
+      return restore(method, path, body, options)
+    } })
+    const body = await review()
+    calls.length = 0
+    const response = await restoreBackup(request({ ...body, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action: "remap", targetGroupId: TARGET }] }))
+    const result = await response.json()
+    expect(result).toMatchObject({ success: !changed, details: { groupResults: [{ action: "remapped" }] } })
+    if (changed) {
+      expect(result.details.results[0].error).toContain("changed after preview")
+      expect(calls.every(call => call.method === "GET")).toBe(true)
+    } else expect(assignments).toEqual([{ assignments: [assignment(TARGET)] }])
+  })
+
+  it("binds assigned copies to the reviewed source and requires separate confirmation", async () => {
+    const saved = policy(STATIC), assignments: Item[] = []
+    const restore = intuneRestore(saved, assignments)
+    const calls = routeFixture(saved, { graph: (method, path, body, options) => method === "GET" && path.startsWith(`groups/${TARGET}`)
+      ? Promise.resolve(respond(200, { id: TARGET, securityEnabled: true, groupTypes: [] }))
+      : restore(method, path, body, options) })
+    const body = await review(false)
+    calls.length = 0
+    expect((await restoreBackup(request(body))).status).toBe(400)
+    saved.assignments = [assignment(TARGET)]
+    expect((await restoreBackup(request({ ...body, confirmAssignedCopy: true }))).status).toBe(409)
+    expect(calls).toEqual([])
+    const confirmed = await restoreBackup(request({ ...await review(false), confirmAssignedCopy: true }))
+    expect(await confirmed.json()).toMatchObject({ success: true })
+    expect(assignments).toEqual([{ assignments: [assignment(TARGET)] }])
+  })
+})
+
 describe("Group resolution through restore", () => {
   it("marks every requested group unknown when a successful batch has no body", async () => {
     const graph = vi.fn(async () => respond(200, null as unknown as Item))

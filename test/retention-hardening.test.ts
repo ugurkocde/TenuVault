@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine } from "../src/main/backup/engine"
 import { BlobWriter } from "../src/main/backup/blob-writer"
+import { writeStagingRecord } from "../src/main/backup/copy-staging"
 import {
   MAX_FRESH_BINDING_LENGTH,
   MAX_FRESH_FILE_NAME_LENGTH,
@@ -21,7 +22,7 @@ import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } fr
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
 import { BlobProtectedError, LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { LARGE_BACKUP_CONTAINER, backupBlobName, backupContainer, backupStoragePath, untrustedTimeMarker } from "../src/shared/backup-storage"
-import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
+import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, COPY_HOLD, COPY_READY, localStorageAccountName } from "../src/shared/constants"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { indexPath } from "../src/shared/large-backup"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
@@ -177,6 +178,23 @@ afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+it.each(["pending", "wrong run", "released"])("protects a different computer's Azure copy source while staging is %s", async state => {
+  const { engine, fetch, folder, has, seed } = setupAzure()
+  const backup = "backup-2026-07-12-120000"
+  const prefix = backup + "/"
+  const identity = { jobId: "11111111-2222-3333-4444-555555555555", tenantId: TENANT, storageAccountName: "contoso", auth: "delegated" as const, folders: [backup] }
+  const writer = new BlobWriter(fetch, "contoso", async () => "token")
+  folder(prefix, { ...OWNER, RunId: identity.jobId })
+  await writeStagingRecord(writer, identity, COPY_HOLD)
+  seed(prefix + "metadata.json", { ...COMPLETE_MANIFEST, RunId: identity.jobId, BackupFolder: backup })
+  if (state === "wrong run") seed(prefix + COPY_READY, { TenantId: TENANT, RunId: "other", BackupFolder: backup })
+  if (state === "released") await writeStagingRecord(writer, identity, COPY_READY)
+  const job = await runBackup(engine)
+  expect(has(prefix + "metadata.json"), job.log.join("\n")).toBe(state !== "released")
+  expect(has(prefix + "DeviceConfigurations/Old.json")).toBe(state !== "released")
+  expect(has(prefix + COPY_HOLD)).toBe(state !== "released")
 })
 
 describe("retention progress validation", () => {

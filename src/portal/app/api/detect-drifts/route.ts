@@ -5,7 +5,7 @@ import { BlobListError, decodeXml, listBlobPages, listLargeBackupPages, listOrdi
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
 import { complianceSettingLabel, complianceSettingValue } from "../../../../shared/intune/compliance-settings"
-import { withoutUnreadAssignments } from "../../../../shared/intune/read"
+import { assignmentsUnread, withoutUnreadAssignments } from "../../../../shared/intune/read"
 import { roleAssignmentSnapshot, withoutTokenSync } from "../../../../shared/intune/compare"
 import { comparisonCoverage } from "../../../../shared/intune/backup-read-coverage"
 import { itemsOf, sameItem, type BackupFingerprint, type BackupItems } from "../../../../shared/intune/backup-changes"
@@ -293,8 +293,8 @@ export async function POST(request: NextRequest) {
     }
     signal?.throwIfAborted()
 
-    // Split inventory is separate from the policy scan. A report can resolve both companions
-    // and compare them, while the interactive result must account for what it left unchecked.
+    // Keep the policy totals separate. A verified companion pair lets the page compare inventory
+    // in bounded windows without saving directory objects or their members in the drift result.
     let inventoryBackups: DriftResult["inventoryBackups"]
     const unknownTypes = new Set(coverage.unknown)
     if (!isLargeBackup(olderBackup.name) && !isLargeBackup(newerBackup.name)) {
@@ -305,7 +305,8 @@ export async function POST(request: NextRequest) {
         if (!Array.isArray(outcomes)) continue
         for (const outcome of outcomes) if (typeof outcome?.Folder === "string") declared.add(outcome.Folder)
       }
-      if (documentItems) {
+      const comparableInventory = new Set<string>()
+      if (backups.some(backup => backup.metadata.CompanionBackup)) {
         const companionOf = async (backup: SelectedBackup) => {
           const id = backup.metadata.CompanionBackup
           if (!isBackupName(id) || !isLargeBackup(id)) return null
@@ -334,22 +335,30 @@ export async function POST(request: NextRequest) {
               baseline: inventoryPair.baseline.name, comparison: current.id,
               baselineByFolder: inventoryPair.categories?.baselineByFolder,
             }
+            for (const folder of Object.keys(inventoryPair.categories?.baselineByFolder ?? {})) comparableInventory.add(folder)
           } catch (error) {
             signal?.throwIfAborted()
             if (!(error instanceof DriftPairError)) throw error
           }
         } else {
           const earlier = await companionOf(olderBackup)
-          if (earlier && current) inventoryBackups = { baseline: earlier.id, comparison: current.id }
+          if (earlier && current) {
+            inventoryBackups = { baseline: earlier.id, comparison: current.id }
+            const earlierIndexes = largeIndexes(earlier.metadata)
+            const currentIndexes = largeIndexes(current.metadata)
+            for (const folder of comparisonCoverage(earlier.metadata, current.metadata).shared) {
+              if (earlierIndexes[folder]?.complete && currentIndexes[folder]?.complete) comparableInventory.add(folder)
+            }
+          }
         }
       }
       if (!declared.size && !largeFolders.length && !inventoryBackups && backups.some(backup => (backup.metadata as Record<string, unknown>).CompanionBackup)) {
         declared.add("Large inventory")
       }
-      if (documentItems) {
-        for (const folder of declared) if (!largeFolders.includes(folder)) largeFolders.push(folder)
-      } else {
-        for (const folder of declared) unknownTypes.add(folder)
+      for (const folder of declared) {
+        if (documentItems || comparableInventory.has(folder)) {
+          if (!largeFolders.includes(folder)) largeFolders.push(folder)
+        } else unknownTypes.add(folder)
       }
     }
 
@@ -706,12 +715,16 @@ function typeOfFile(fileName: string) {
  * that cannot run leaves the actions offered; the restore itself still refuses server-side,
  * and one odd snapshot must not fail the whole comparison.
  */
-function restoreBlockers(fileName: string, snapshot: PolicyContent | null): Pick<Drift, 'createBlocker' | 'replaceBlocker'> {
+function restoreBlockers(fileName: string, snapshot: PolicyContent | null): Pick<Drift, 'createBlocker' | 'replaceBlocker' | 'reviewAssignments'> {
   const type = typeOfFile(fileName)
   if (!type || !snapshot) return {}
   try {
     const { blocker, replaceBlocker } = restoreCapabilities(type, snapshot as Item)
-    return { ...(blocker ? { createBlocker: blocker } : {}), ...(replaceBlocker ? { replaceBlocker } : {}) }
+    return {
+      ...(blocker ? { createBlocker: blocker } : {}), ...(replaceBlocker ? { replaceBlocker } : {}),
+      ...(type.assign && type.assign !== "post" && Array.isArray(snapshot.assignments) && !assignmentsUnread(type, snapshot)
+        ? { reviewAssignments: true } : {}),
+    }
   } catch {
     return {}
   }

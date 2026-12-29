@@ -2,6 +2,7 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
 import { InventoryDialog, LargeComparison } from "../../src/portal/components/backup/large-inventory"
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 let container: HTMLDivElement
@@ -38,6 +39,29 @@ const groups = [{ folder: "Groups", count: 84 }]
 const dialog = (props = {}) => createElement(InventoryDialog, { credentials, backupId: "backup", timestamp: "2026-12-23T10:26:00Z", types: groups, folder: "Groups", onFolderChange: vi.fn(), onClose: vi.fn(), ...props })
 const shown = () => document.querySelector('[role="dialog"]')?.textContent ?? ""
 const button = (label: string) => [...document.querySelectorAll("button")].find(entry => entry.textContent === label)
+it("reads members on request and reviews the same group from its own category baseline", async () => {
+  const calls: any[] = []
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    const body = JSON.parse(init.body)
+    calls.push({ url, ...body })
+    if (url === "/api/restore-directory") return Response.json({ runId: "review", rows: [], more: false })
+    if (body.groupId) return Response.json({ addedCount: 0, removedCount: 1, added: [], removed: ["old-id"] })
+    return Response.json({ changes: [{ id: "team", name: "Team", change: "modified" }, { id: "gone", change: "removed" }], examined: 2, unchanged: 0, next: null })
+  }))
+  await render(createElement(LargeComparison, { credentials, plan: "pro", backupId: "new", baseline: "old", baselineByFolder: { Groups: "older" }, folders: ["Groups"] }))
+  expect(calls).toHaveLength(1)
+  await act(async () => button("Compare members")!.click())
+  expect(calls[1]).toMatchObject({ baseline: "older", backupId: "new", groupId: "team" })
+  expect(container.textContent).toContain("Removed member IDsold-id")
+  await act(async () => button("Compare members")!.click())
+  expect(container.textContent).not.toContain("old-id")
+  const reviews = [...container.querySelectorAll("button")].filter(entry => entry.textContent === "Review this group")
+  expect(reviews).toHaveLength(2)
+  await act(async () => reviews[1]!.click())
+  await act(async () => button("Preview directory changes")!.click())
+  expect(calls).toHaveLength(3)
+  expect(calls[2]).toMatchObject({ url: "/api/restore-directory", action: "preview", path: "older/Groups/gone.json", backupId: "older", approvals: {} })
+})
 async function search(value: string) {
   const input = document.querySelector<HTMLInputElement>('input[type="search"]')!
   await act(async () => {

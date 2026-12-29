@@ -6,12 +6,13 @@ param(
     [string]$OperatorGroup,
     [string]$AzureStorageAccount,
     [string]$SecondaryFolder,
+    [string]$AdditionalFolder,
     [string]$S3Bucket,
     [string]$S3Region,
     [string]$S3Prefix,
     [string]$S3AccountId,
     [string]$S3KmsKey,
-    [ValidateSet("json", "encrypted")][string]$S3Format = "json",
+    [ValidateSet("json", "encrypted")][string]$S3Format = "encrypted",
     [string]$AwsProfile,
     [string]$AwsConfigFile,
     [Parameter(ParameterSetName='Tenant')][switch]$Update,
@@ -399,6 +400,31 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     }
     Write-UpdateResult 'updated'
 }
+function Get-CopyDestinations([string]$PrimaryFolder) {
+    # Check spelling without connecting to a share. The service checks aliases and access on enrollment.
+    $paths = @()
+    if (!$AzureStorageAccount) { $paths += [IO.Path]::GetFullPath($PrimaryFolder).TrimEnd('\') + '\' }
+    foreach ($directory in @($SecondaryFolder,$AdditionalFolder)) {
+        if (!$directory) { continue }
+        if ($directory -notmatch '^(?:[A-Za-z]:\\|\\\\[^\\/?]+\\[^\\/?]+(?:\\|$))') { throw 'Choose an absolute secondary folder.' }
+        $path = [IO.Path]::GetFullPath($directory).TrimEnd('\') + '\'
+        foreach ($other in $paths) {
+            if ($path.StartsWith($other,[StringComparison]::OrdinalIgnoreCase) -or $other.StartsWith($path,[StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Choose separate folders for the primary backup and each copy.'
+            }
+        }
+        $paths += $path
+        # Preserve the configured spelling because it is part of the destination ID.
+        @{ kind='folder'; root=$directory }
+    }
+    if ($S3Bucket) {
+        if (!$S3Region -or !$S3Prefix -or !$S3AccountId) { throw 'Specify the region, prefix and AWS account.' }
+        if ($S3Format -eq "json") {
+            Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
+        }
+        @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() }
+    }
+}
 function Install-OrRemoveService {
     $name = "TenuVaultBackup-$TenantId"
     $root = Join-Path $env:ProgramData $name
@@ -425,12 +451,7 @@ function Install-OrRemoveService {
         }
     }
     if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
-    if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
-    if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
-    if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-    if ($S3Bucket -and $S3Format -eq "json") {
-        Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
-    }
+    $targets = @(Get-CopyDestinations (Join-Path $root 'Backups'))
     $sid = Resolve-OperatorGroupSid $OperatorGroup
     Assert-OperatorGroup $sid
     if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
@@ -481,10 +502,7 @@ function Install-OrRemoveService {
             $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
         }
         Set-Acl -LiteralPath $history -AclObject $historyAcl
-        $target = $null
-        if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
-        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() } }
-        $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
+        $config = @{ account=$AzureStorageAccount; destinations=$targets; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress -Depth 4
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
         Start-CheckedService

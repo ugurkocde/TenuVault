@@ -34,6 +34,36 @@ const click = (element: HTMLElement) => act(() => element.click())
 const chooseCustom = (container: HTMLElement) => click(container.querySelectorAll<HTMLInputElement>('input[name="backup-scope"]')[2]!)
 
 describe("Custom backup scope", () => {
+  it("keeps off services and directory groups visible under Everything", () => {
+    const host = mount(POLICIES_ONLY)
+    click(host.querySelectorAll<HTMLInputElement>('input[name="backup-scope"]')[1]!)
+    expect(host.textContent).toContain("Entra Conditional Access")
+    expect(host.textContent).toContain("Groups")
+    expect(host.textContent).toContain("macOS PKG")
+    expect(host.querySelector('a[href="/portal/settings?section=services"]')).toBeTruthy()
+    expect(host.querySelector('a[href="/portal/app-backup"]')).toBeTruthy()
+  })
+
+  it("distinguishes manual coverage from the reader and lists only selected unread types", () => {
+    const host = document.body.appendChild(document.createElement("div"))
+    const root = createRoot(host)
+    roots.push(root)
+    const render = (manual: boolean, excluded: string[]) => act(() => root.render(createElement(MemoryRouter, null,
+      createElement(BackupScopePicker, {
+        value: { excluded }, tenantId: "tenant-a", onChange: () => {},
+        selection: { services: ["intune", "conditionalAccess"] },
+        readerCoverage: { excludedTypes: ["Apps", "ConditionalAccessPolicies", "Groups"], manual },
+      }))))
+    render(false, ["Apps"])
+    expect(host.querySelector("summary")?.textContent).toContain("Backup Reader schedule · 1")
+    expect(host.querySelector("details li")?.textContent).toMatch(/conditional access policies/i)
+    expect(host.querySelector('a[href*="tenant=tenant-a"]')).toBeTruthy()
+    render(true, [])
+    expect(host.querySelector("summary")?.textContent).toContain("Backup Reader on this computer · 2")
+    render(true, ["Apps", "ConditionalAccessPolicies"])
+    expect(host.querySelector("summary")).toBeNull()
+  })
+
   it("starts with nothing selected when Custom is chosen", () => {
     const container = mount(POLICIES_ONLY)
     chooseCustom(container)

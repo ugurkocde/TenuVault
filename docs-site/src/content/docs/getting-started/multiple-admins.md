@@ -9,7 +9,7 @@ Several admins can use TenuVault for the same tenant, each on their own computer
 
 ## Share a schedule on one Windows computer
 
-Pro and Enterprise operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+An all-users installation keeps settings and sign-ins in separate Windows profiles. Give each operator an individual Windows account. No shared local login is required. Pro and Enterprise operators can manage one tenant schedule from those profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -37,7 +37,7 @@ $group = Read-Host 'Windows operator group'
   -OperatorGroup $group -SecondaryFolder 'E:\Offsite'
 ```
 
-Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
+Use an existing folder. Add `-AdditionalFolder` for a second encrypted copy. Each folder must support hard links and be separate from the primary backup folder and the other copy, including through junctions. Omit both folder options to skip folder copies.
 
 **Amazon S3 secondary copies**
 
@@ -47,7 +47,7 @@ Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
   -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
 ```
 
-Replace the example bucket, region, account ID and prefix. The default `-S3Format json` lets anyone with read access to the objects see the backup contents, including sensitive settings. Add `-S3Format encrypted` to encrypt with the service's recovery key. Older deployments with no saved format stay encrypted on update. When reinstalling, pass the format you want for future copies. Existing copies stay as they are.
+Replace the example bucket, region, account ID and prefix. New installations default to `-S3Format encrypted` with the service’s recovery key. Opting into `-S3Format json` lets readers see sensitive settings. Either or both folder copies can run alongside S3. Updates preserve existing JSON destinations. Older deployments with no saved format stay encrypted on update. When reinstalling, pass the format you want for future copies. Existing copies stay as they are.
 
 Use `-S3KmsKey` for optional AWS KMS encryption at rest with either format. To select a service profile or configuration file, use `-AwsProfile` or `-AwsConfigFile`. Use an existing config file under Program Files. Administrators or Windows must control the file and its parent folders.
 
@@ -58,11 +58,21 @@ Use `-S3KmsKey` for optional AWS KMS encryption at rest with either format. To s
   -OperatorGroup $group -AzureStorageAccount 'examplestorage'
 ```
 
-Replace the example account with the same account used in each desktop profile to share live history. You can add the folder or S3 options above.
+Replace the example account with the same account used in each desktop profile to share live history. To keep copies on a local disk, a network share and Amazon S3 alongside the primary in Azure, use all three options together.
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -AzureStorageAccount 'examplestorage' `
+  -SecondaryFolder 'E:\Offsite' -AdditionalFolder '\\fileserver\backups\tenant' `
+  -S3Bucket 'example-archive' -S3Region 'eu-west-1' `
+  -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
+```
+
+Each destination has its own queue and recovery index. If the share is offline, the service can still send the local and S3 copies. Review the status of each destination before retiring any of them.
 
 ### 3. Grant storage access
 
-* **Folder**. Grant `NT SERVICE\TenuVaultBackup-<tenant-guid>` read and modify rights to the secondary folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
+* **Folder**. Grant `NT SERVICE\TenuVaultBackup-<tenant-guid>` read and modify rights to each local copy folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
 * **S3**. Give the service credentials, such as a workload role, with read and write access to the prefix. An interactive user's AWS profile is separate. See [Secondary copies](/settings/#secondary-copies).
 * **Azure**. Provision the containers and grant the application's Backup Reader access to read and create blobs. The service cannot prune Azure backups.
 
@@ -77,7 +87,7 @@ Replace the example account with the same account used in each desktop profile t
 
 1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. For Azure, use a profile configured for the service’s storage account the first time. Later saves from other profiles keep those storage details. Save again after changing the registration or tenant name.
 2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
-3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
+3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Select each approved destination you want to use. Saving writes and reads back a small `.check` file for each newly enabled destination. Check delivery status, retry or discard pending copies separately for each destination. Enable the shared schedule and save.
 
 <figure class="docs-screenshot" data-focus="3.7 53.9 22.1 4.5">
   <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
@@ -112,7 +122,7 @@ The next operator selects **Join this computer’s shared setup**, enters the te
 
 ### Keep a recovery index
 
-After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing the format, KMS key or destination or stopping copies. Each index lists the current destination, verified backup IDs, UTC capture dates and exact catalog names. The index is a JSON file for both formats. It contains no recovery key.
+For each destination with a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing the format, KMS key or destination or stopping copies. Each index lists the current destination, verified backup IDs, UTC capture dates and exact catalog names. The index is a JSON file for both formats. It contains no recovery key.
 
 If Windows cannot restrict the key or index to your account, select **Choose another location**. Use **Save here anyway** only if you control access to the destination. Anyone with access can read the file.
 
@@ -124,7 +134,7 @@ Windows keeps the service host, app and license verification keys up to date fro
 
 The task installs only newer versions from the same verified publisher. It compares the full version, including the nightly build number. For example, a newer 0.7.0 nightly replaces an older one, and stable 0.7.0 replaces any 0.7.0 nightly. The task skips equal versions and downgrades.
 
-Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
+Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. A binary update preserves the existing single-destination database format so the previous worker can resume pending transfers after rollback. Reinstall with the new destination options to enable multiple copies. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
 
 To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
 

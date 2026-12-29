@@ -26,7 +26,7 @@ export interface LiveReport {
 
 // Keep only printable values. In particular never forward a section folder,
 // reference key, setting definition or arbitrary object to either serializer.
-async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveReport> {
+async function project(doc: LiveDocument, signal: AbortSignal, progress?: (completed: number) => void): Promise<LiveReport> {
   const clean = createReportText("value")
   const sections: LiveReport["sections"] = []
   let configurations = 0
@@ -44,7 +44,11 @@ async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveRepo
     const items: LiveReport["sections"][number]["items"] = []
     const notes = section.warnings.map(clean)
     for (const item of section.items) {
-      if (++configurations % 128 === 0) await setImmediate(undefined, { signal })
+      if (configurations && configurations % 128 === 0) {
+        progress?.(configurations)
+        await setImmediate(undefined, { signal })
+      }
+      configurations++
       const fields: Array<[string, string]> = []
       for (const field of item.fields) {
         const value = field.value === "true" ? "Yes" : field.value === "false" ? "No" : field.value
@@ -71,6 +75,7 @@ async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveRepo
     if (section.selectedFieldsOnly && section.status === "partial") notes.unshift("Selected fields only")
     sections.push({ product, label: clean(section.label), status, count: unavailable ? "—" : String(items.length), notes, items })
   }
+  progress?.(configurations)
   const title = [...new Set(sections.map(s => s.product))].join(" & ") || "Tenant"
   const coverage = "Complete means all supported fields were collected for the selected configurations. Sensitive values and script contents are omitted."
   return { title, tenant, coverage, facts, sections, totals: [
@@ -113,10 +118,10 @@ function paragraphs(data: LiveReport, theme: Report["theme"]) {
 }
 
 export async function renderLiveDocument(doc: LiveDocument, format: DocumentFormat, branding: PdfBranding | undefined,
-  signal: AbortSignal, printPdf?: FeatureDeps["printPdf"]): Promise<Buffer> {
+  signal: AbortSignal, printPdf?: FeatureDeps["printPdf"], progress?: (completed: number) => void): Promise<Buffer> {
   signal.throwIfAborted()
   const { theme, logo } = prepareReport(format, branding)
-  const data = await project(doc, signal)
+  const data = await project(doc, signal, progress)
   signal.throwIfAborted()
   let bytes: Buffer
   if (format === "pdf" && printPdf) {
@@ -124,8 +129,8 @@ export async function renderLiveDocument(doc: LiveDocument, format: DocumentForm
   } else {
     // Headless hosts do not supply a Chromium printer.
     const report = { theme, logo, signal, paragraphs: paragraphs(data, theme) }
-    bytes = format === "docx" ? await renderWord(report) : await renderPdf(report)
+    bytes = format === "docx" ? await renderWord(report) : await renderPdf(report, true)
   }
   signal.throwIfAborted()
-  return checkReportOutput(bytes, format)
+  return checkReportOutput(bytes, format, true)
 }

@@ -23,7 +23,7 @@ let root: Root
 let container: HTMLDivElement
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.license.mockReturnValue({ status: null })
+  mocks.license.mockReturnValue({ status: { tenants: [{ tenantId: "tenant", plan: "pro", entitled: true }] } })
   Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true })
   container = document.body.appendChild(document.createElement("div"))
   root = createRoot(container)
@@ -166,14 +166,14 @@ it("prefills legacy S3 recovery, checks an older backup without importing and sh
   expect(control("Copy format").value).toBe("encrypted")
 })
 
-it("defaults new S3 destinations to readable JSON and warns before review", async () => {
+it("defaults new S3 destinations to encryption and warns on explicit JSON opt-in", async () => {
   mocks.copies.mockResolvedValue({ pending: 0, failed: 0 })
   await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
   await click("Amazon S3")
-  expect(control("Copy format").value).toBe("json")
-  expect(container.textContent).toContain("can see sensitive settings")
-  await selectOption("Copy format", "encrypted")
+  expect(control("Copy format").value).toBe("encrypted")
   expect(container.textContent).not.toContain("can see sensitive settings")
+  await selectOption("Copy format", "json")
+  expect(container.textContent).toContain("can see sensitive settings")
 })
 
 it("uses a saved JSON index without enrollment and clears verification when a file picker is cancelled", async () => {
@@ -199,4 +199,103 @@ it("uses a saved JSON index without enrollment and clears verification when a fi
   expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "file", verifyOnly: true })
   expect(container.textContent).not.toContain("Nothing was imported")
   expect(mocks.copies).not.toHaveBeenCalledWith("tenant", expect.objectContaining({ action: "s3" }))
+})
+
+it.each(["community", null, "pro", "msp"])("keeps recovery available and gates sending by this tenant's plan (%s)", async plan => {
+  const canSend = plan === "pro" || plan === "msp"
+  mocks.license.mockReturnValue({ status: { plan: "msp", tenants: [
+    { tenantId: "tenant", plan, entitled: canSend },
+    { tenantId: "another", plan: "msp", entitled: true },
+  ] } })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  const buttons = [...container.querySelectorAll("button")]
+  expect(buttons.find(b => b.textContent === "Retry now")?.disabled).toBe(!canSend)
+  expect(buttons.some(b => b.textContent === "Amazon S3")).toBe(canSend)
+  expect(container.textContent?.includes("requires Pro or Enterprise for this tenant")).toBe(!canSend)
+  expect(buttons.find(b => b.textContent === "Save recovery index…")?.disabled).toBe(false)
+  expect(buttons.find(b => b.textContent === "Discard pending and stop…")?.disabled).toBe(false)
+  await click("Recover a backup")
+  expect(container.textContent).toContain("Selected backup captured")
+})
+
+it("scopes desktop actions independently and preserves saved JSON when editing a dual destination", async () => {
+  const s3 = { ...copies, location: { ...bucket, format: "json" }, destinationId: "s3-id", needsAttention: 0, lastObject: "c".repeat(64) + ".json" }
+  const folder = { ...copies, destinationId: "folder-id" }
+  mocks.copies.mockResolvedValue({ pending: 0, failed: 0, needsAttention: 1, destinations: [folder, s3] })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  expect(container.textContent).toContain("s3://example-archive/samples")
+  await click("Retry now")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "retry", destinationId: "folder-id" })
+  const second = async (label: string) => {
+    const buttons = [...container.querySelectorAll("button")].filter(b => b.textContent === label)
+    expect(buttons).toHaveLength(2)
+    await act(async () => buttons[1]!.click())
+  }
+  await second("Save recovery index…")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "index", destinationId: "s3-id" })
+  await second("Change destination")
+  await click("Amazon S3")
+  expect(control("Copy format").value).toBe("json")
+  expect(container.textContent).toContain("can see sensitive settings")
+})
+
+it("selects both service folders and S3 and routes each recovery index to the right destination", async () => {
+  const folder = { ...copies, destinationId: "folder-id" }
+  const share = { ...copies, location: { kind: "folder", root: "//fileserver/backups" }, destinationId: "share-id" }
+  const s3 = { ...copies, location: bucket, needsAttention: 0, destinationId: "s3-id" }
+  const result = { ...service, secondaryId: "folder-id", copies: { pending: 0, failed: 0, destinations: [folder, s3, share] },
+    policy: { ...service.policy, secondaryId: "folder-id" } }
+  mocks.managed.mockImplementation(async (_, request) => ({ ...result, policy: request.policy ?? result.policy }))
+  await act(async () => root.render(createElement(SharedAdministration)))
+  await click("Connect to this computer’s service")
+  const labels = [...container.querySelectorAll("label")].filter(label => label.textContent?.includes("administrator-approved"))
+  expect(labels).toHaveLength(3)
+  expect(labels[0]!.querySelector("input")!.checked).toBe(true)
+  await act(async () => labels[1]!.querySelector("input")!.click())
+  await act(async () => labels[2]!.querySelector("input")!.click())
+  await click("Save shared settings")
+  expect(mocks.managed).toHaveBeenCalledWith("tenant", expect.objectContaining({ action: "save",
+    policy: expect.objectContaining({ secondaryId: "folder-id", additionalId: "s3-id", thirdId: "share-id" }) }))
+  expect(labels.every(label => label.querySelector("input")!.checked)).toBe(true)
+  await act(async () => labels[0]!.querySelector("input")!.click())
+  await click("Save shared settings")
+  expect(mocks.managed).toHaveBeenLastCalledWith("tenant", expect.objectContaining({ action: "save",
+    policy: expect.objectContaining({ secondaryId: "s3-id", additionalId: "share-id", thirdId: undefined }) }))
+  for (const [label, destinationId] of [["Example", "folder-id"], ["s3://example-archive/samples", "s3-id"], ["//fileserver/backups", "share-id"]]) {
+    const group = container.querySelector('[role="group"][aria-label="' + label + '"]')!
+    const button = [...group.querySelectorAll("button")].find(element => element.textContent === "Save service recovery index…")!
+    await act(async () => button.click())
+    expect(mocks.managed).toHaveBeenLastCalledWith("tenant", { action: "index", destinationId })
+  }
+})
+
+it("starts recovery from a source tenant ID with no connection and drops the imported index when the ID changes", async () => {
+  const { OfflineCopyRecovery } = await import("../../src/renderer/components/CopyRecovery")
+  const id = "11111111-2222-3333-4444-555555555555"
+  mocks.copies.mockImplementation(async (_, request) => request.action === "openIndex"
+    ? { history: { destination: bucket, entries: [latest] } }
+    : request.verifyOnly ? { verifiedCopy: { backupId: request.backup, count: 3 } } : { importedCopy: request.backup })
+  await act(async () => root.render(createElement(OfflineCopyRecovery)))
+  const enter = async (text: string) => {
+    const input = control("Source tenant ID")
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+  }
+  await enter("wrong")
+  expect(container.textContent).not.toContain("Verify recoverability")
+  expect(mocks.copies).not.toHaveBeenCalled()
+  await enter(id)
+  await click("Import recovery index…")
+  await click("Verify recoverability")
+  expect(container.textContent).toContain("Nothing was imported")
+  await click("Review and import locally")
+  expect(container.textContent).toContain("Imported " + latest.backupId)
+  expect(mocks.copies).toHaveBeenCalledWith(id, { action: "recover", name: latest.catalog, backup: latest.backupId,
+    source: { ...bucket, format: "encrypted" }, offline: true, verifyOnly: true })
+  expect(mocks.copies.mock.calls.every(([tenant, request]) => tenant === id && request.offline && !request.destinationId)).toBe(true)
+  await enter("22222222-2222-3333-4444-555555555555")
+  expect(control("Recovery file").value).toBe("")
+  expect(container.textContent).not.toContain(latest.backupId)
 })

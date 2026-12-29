@@ -14,9 +14,15 @@ export interface RecoveryIndex { destination: CopyLocation; entries: RecoveryEnt
 export interface BucketStatus {
   versioning?: "enabled" | "suspended" | "disabled"
   objectLock?: boolean
+  retainUntil?: number
   expiresAt?: number
 }
 export interface CopyStatus {
+  destinationId?: string
+  destinations?: CopyStatus[]
+  transferring?: boolean
+  importedCopy?: string
+  indexSaved?: boolean
   lastUploaded?: number
   sizeBytes?: number
   segmentCount?: number
@@ -39,17 +45,45 @@ export function unfinishedCopies(status: CopyStatus) {
   return status.pending + (status.needsAttention ?? 0)
 }
 
-export type CopyAction = { action: "status" | "index" | "history" | "openIndex" | "inspect" | "abandon" | "disable" | "retry" | "folder" } |
+export function copySummary(destinations: CopyStatus[]): CopyStatus {
+  if (destinations.length === 1) return destinations[0]!
+  const total = (key: "pending" | "failed" | "needsAttention") => destinations.reduce((sum, item) => sum + (item[key] ?? 0), 0)
+  return { pending: total("pending"), failed: total("failed"), needsAttention: total("needsAttention"), destinations }
+}
+
+export function copyDestinations(status?: CopyStatus) {
+  return status?.destinations ?? (status ? [status] : [])
+}
+
+export function copyLabel(status: CopyStatus) {
+  const location = status.location
+  return !location ? status.destinationId : location.kind === "folder" ? location.root : "s3://" + location.bucket + "/" + location.prefix
+}
+
+export type CopyAction = ({ action: "status" | "index" | "history" | "openIndex" | "inspect" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
   { action: "file"; verifyOnly?: boolean; name?: string; backup?: string } |
-  { action: "recover"; name: string; backup: string; source?: S3Location; verifyOnly?: boolean }
+  { action: "recover"; name: string; backup: string; source?: S3Location; verifyOnly?: boolean }) &
+  { destinationId?: string; offline?: boolean }
 
 export interface SharedDraft {
   selection?: import("./services/modules").ServiceSelection
   schedule: import("./ipc").ScheduleInput
   scope: import("./intune/scope").BackupScope
   retentionDays: number
+  /** Stable destination IDs, in selection order. A legacy policy has only secondaryId. */
   secondaryId: string | null
+  additionalId?: string
+  thirdId?: string
+}
+
+export function selectedDestinations(policy: Pick<SharedDraft, "secondaryId" | "additionalId" | "thirdId">) {
+  return [policy.secondaryId, policy.additionalId, policy.thirdId].filter((id): id is string => id != null)
+}
+
+export function destinationSelection(ids: string[]) {
+  if (ids.length > 3) throw new Error("Destination unavailable")
+  return { secondaryId: ids[0] ?? null, additionalId: ids[1], thirdId: ids[2] }
 }
 export interface SharedConnection {
   clientId: string
@@ -58,15 +92,17 @@ export interface SharedConnection {
 }
 
 export type ManagedAction =
-  | { action: "read" | "cancelRenewal" | "recoverAudit" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
-  | { action: "index"; before?: number }
-  | { action: "discard"; expected: number; pending: number }
+  | { action: "read" | "cancelRenewal" | "recoverAudit" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
+  | { action: "retryCopies"; destinationId?: string }
+  | { action: "index"; before?: number; destinationId?: string }
+  | { action: "discard"; expected: number; pending: number; destinationId?: string }
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
 export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
 export const MANAGED_PROTOCOL = 1
-export const MANAGED_SCHEMA = 2
+// Schema 3 belongs to role-managed deployments. This operator worker cannot open those databases.
+export const MANAGED_SCHEMA = 4
 
 export function managedHandshake(version: string) {
   return `TVS1 ${version} ${MANAGED_PROTOCOL} ${MANAGED_SCHEMA}`
@@ -77,6 +113,7 @@ export function compatibleService(status: ManagedStatus) {
 }
 
 export interface ManagedStatus {
+  indexSaved?: boolean
   recoveryFailed?: number
   auditInstance?: string
   auditLatest?: string

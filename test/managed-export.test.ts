@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { randomUUID } from "node:crypto"
 import { afterEach, expect, it, vi } from "vitest"
 import type { BrowserWindow } from "electron"
 import type { ManagedAction, ManagedStatus } from "../src/shared/managed-backup"
@@ -55,13 +59,30 @@ it("withholds acknowledgement when a confirmed write fails", async () => {
 })
 
 it.each([true, false])("requires the same confirmation for recovery indexes (shared=%s)", async shared => {
+  const root = mkdtempSync(join(tmpdir(), "tv-index-"))
+  const path = join(root, "index.json")
   setup(true)
-  choose.mockResolvedValueOnce({ filePath: "second" })
+  choose.mockResolvedValueOnce({ filePath: path })
+  restrict.mockImplementationOnce((file, content) => writeFileSync(file, content))
   const read = vi.fn(async () => ({ destinationId: "id", destination: { kind: "folder" as const, root: "example" },
-    entries: [{ backupId: "backup", capturedAt: "2026-12-15", catalog: "example.tvc" }] }))
-  expect(await saveRecoveryIndex(parent, "example", shared, read)).toBe(true)
+    entries: [{ backupId: "backup-2026-12-15-010000", capturedAt: "2026-12-15T01:00:00.000Z", catalog: "a".repeat(64) + ".tvc" }] }))
+  try {
+    expect(await saveRecoveryIndex(parent, randomUUID(), shared, read)).toBe(true)
+  } finally { rmSync(root, { force: true, recursive: true }) }
   expect(warn).toHaveBeenCalledWith(parent, expect.objectContaining({ detail: expect.stringContaining("read the recovery index") }))
   expect(read).toHaveBeenCalledTimes(1)
-  expect(restrict).toHaveBeenLastCalledWith("second", expect.any(Buffer))
+  expect(restrict).toHaveBeenLastCalledWith(path, expect.any(Buffer))
   expect(plain).not.toHaveBeenCalled()
+})
+
+it("refuses a saved index whose bytes changed on disk", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-index-"))
+  const path = join(root, "index.json")
+  choose.mockResolvedValueOnce({ filePath: path })
+  restrict.mockImplementationOnce((file, content) => writeFileSync(file, content.toString().replace("example", "other")))
+  const read = async () => ({ destinationId: "id", destination: { kind: "folder" as const, root: "example" },
+    entries: [{ backupId: "backup-2026-12-15-010000", capturedAt: "2026-12-15T01:00:00.000Z", catalog: "a".repeat(64) + ".tvc" }] })
+  try {
+    await expect(saveRecoveryIndex(parent, randomUUID(), false, read)).rejects.toThrow("Invalid recovery index")
+  } finally { rmSync(root, { force: true, recursive: true }) }
 })
