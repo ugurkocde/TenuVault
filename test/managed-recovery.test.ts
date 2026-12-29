@@ -84,6 +84,10 @@ it("pins the selected destination, checks recovery export, and refuses a partial
     const folder = { kind: "folder" as const, root: join(root, "secondary") }
     expect(() => copies.configure(tenant, folder)).toThrow("recovery key")
     store.set("backup.recovery-exported", keys.fingerprint())
+    // Older versions recorded only the active key. It still protects new secondary copies
+    // even when Settings asks for a full export to cover an additional historical key.
+    keys.importRecoveryKey(keys.exportRecoveryKey() + "." + randomBytes(32).toString("base64url"))
+    expect(keys.recoveryExportRecorded()).toBe(false)
     expect(() => copies.configure(tenant, { ...folder, root })).toThrow("separate")
     copies.configure(tenant, folder)
     copies.configure(tenant, { ...folder, root: join(root, "other") })

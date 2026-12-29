@@ -672,7 +672,7 @@ async function bootstrap(): Promise<void> {
   const getCheckStore = () => (checkStore ??= new LocalBlobStore(localFolder(), backupKeys.keyring(), undefined, guardBackupWrites))
   const backupSettings = async () => {
     const folder = localFolder()
-    const settings = await readBackupSettings(folder, backupKeys, appStore)
+    const settings = await readBackupSettings(folder, backupKeys)
     return __TV_LAB_BUILD__ && labReadOnly(folder) ? { ...settings, labFolderReadOnly: true, canCopyLabBackups: labCopyKeys().length > 0 } : settings
   }
 
@@ -3233,9 +3233,10 @@ async function bootstrap(): Promise<void> {
     if (failure) throw new Error(failure)
   })
   handleTrusted("backups:exportRecoveryKey", async () => {
+    const { fingerprint, recoveryKey, record } = backupKeys.prepareRecoveryExport()
     const result = await dialog.showSaveDialog(mainWindow!, {
       title: "Save backup recovery key",
-      defaultPath: join(app.getPath("documents"), `TenuVault recovery key ${backupKeys.fingerprint()}.txt`),
+      defaultPath: join(app.getPath("documents"), `TenuVault recovery key ${fingerprint}.txt`),
       filters: [{ name: "Text", extensions: ["txt"] }],
     })
     if (result.canceled || !result.filePath) return { saved: false }
@@ -3248,8 +3249,8 @@ async function bootstrap(): Promise<void> {
         "Anyone with this key and your backup files can read your Intune configuration.",
         "Store it like a password, for example in your password manager, and delete this file.",
         "",
-        `Key fingerprint: ${backupKeys.fingerprint()}`,
-        `Recovery key:    ${backupKeys.exportRecoveryKey()}`,
+        `Key fingerprint: ${fingerprint}`,
+        `Recovery key:    ${recoveryKey}`,
         "",
       ].join("\n"),
       { mode: 0o600 },
@@ -3257,7 +3258,8 @@ async function bootstrap(): Promise<void> {
     // The mode only applies to a new file; an overwritten file keeps its old permissions.
     // Windows has no owner-only mode bits, the profile folder's ACL protects the file there.
     if (!saveLabDownload && process.platform !== "win32") await chmod(result.filePath, 0o600)
-    appStore.set("backup.recovery-exported", backupKeys.fingerprint())
+    appStore.setMany(record)
+    if (!backupKeys.recoveryExportRecorded()) throw new Error("The recovery key changed during export. Save the recovery key again.")
     return { saved: true, path: result.filePath }
   })
   handleTrusted("backups:importRecoveryKey", async (_event, recoveryKey: string) => {

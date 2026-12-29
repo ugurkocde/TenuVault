@@ -3344,6 +3344,7 @@
       "theOriginalFilesStayIn": "Les fichiers d'origine restent dans leur dossier.",
       "thePermissionPacksChangedDuring": "Les packs d'autorisations ont changé pendant la connexion. Examinez-les et réessayez.",
       "theQueueChangedReviewIt": "La file d'attente a changé. Examinez-la à nouveau.",
+      "theRecoveryKeyChangedDuring": "La clé de récupération a changé pendant l’exportation. Enregistrez-la à nouveau.",
       "theServiceReturnedNoFile": "Le service n'a renvoyé aucun fichier.",
       "theSettingsOfTenantWere": "Les paramètres de {{tenant}} ont été comparés. Cliquez pour examiner les résultats.",
       "theSettingsOfYourTenant": "Les paramètres de votre locataire ont été comparés. Cliquez pour examiner les résultats.",

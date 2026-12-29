@@ -565,9 +565,17 @@ jobs:
           TENUVAULT_SMOKE_SECTION: backup-upgrade
         run: node scripts/smoke.mjs out/smoke-upgrade
 
-      - name: Check frozen 0.5.x backups and keyring
-        if: runner.os == 'macOS'
+      - name: Check frozen backups, keyring and recovery imports
         run: npm exec vitest run test/backup-upgrade.test.ts
+
+      # An unsigned Mac app cannot reliably reopen its own Keychain item. Release always
+      # runs the signed upgrade chain on both platforms before publishing.
+      - name: Save and download an encrypted backup across a packaged app restart
+        if: runner.os == 'Windows' || (github.event_name == 'workflow_dispatch' && inputs.signed_macos)
+        timeout-minutes: 5
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: node scripts/backup-continuity.mjs
 
       # The same steps as the Release workflow's: the test is checked out from the workflow's own
       # commit and installed on its own, so every pull request proves the release gate's setup.
