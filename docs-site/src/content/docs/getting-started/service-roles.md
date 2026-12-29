@@ -112,9 +112,9 @@ If you reinstall with `-EnableRoles` over saved role assignments, the installer 
 
 In **Settings > Storage and recovery > Shared administration**, select the tenant and connect. Under **Configuration**, set the scope and retention. Save shared settings with the schedule paused. This publishes the connection for colleagues. For Azure, use a profile set up with the service’s storage account. Save the service recovery key in a vault for encrypted backups or copies. Save the public certificate, upload it to the Backup Reader registration, enter its client ID and select **Verify with Microsoft**.
 
-<figure class="docs-screenshot" data-focus="0.84 64.34 24.3 7.69">
+<figure class="docs-screenshot" data-focus="0.84 61.79 24.3 5.46">
   <a href="/images/screenshots/shared-configuration.webp" aria-label="Open full-size screenshot of the Administrator’s Configuration tab with a verified certificate, client ID and retention">
-    <img src="/images/screenshots/shared-configuration.webp" alt="The Administrator’s Configuration tab with a verified certificate, client ID and retention" width="1436" height="1144" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-configuration.webp" alt="The Administrator’s Configuration tab with a verified certificate, client ID and retention" width="1436" height="1612" loading="lazy" decoding="async" />
   </a>
   <figcaption>Check the client ID before you verify the service identity. Save any changes to retention or backup scope.</figcaption>
 </figure>

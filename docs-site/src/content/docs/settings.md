@@ -225,9 +225,9 @@ TenuVault checks the source tenant against the index and backup, then imports on
 
 On Windows, Pro and Enterprise operators can [share a schedule on one computer](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer). Install the service for the tenant first. In **Storage and recovery**, select **Connect to this computer’s service** to load its schedule, Backup Reader and retention settings.
 
-<figure class="docs-screenshot" data-control="shared-heading" data-focus="25.42 12.87 19.63 12.87">
+<figure class="docs-screenshot" data-control="shared-heading" data-focus="25.42 12.07 19.63 12.07">
   <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration section in Storage and recovery on Windows">
-    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration section in Storage and recovery on Windows" width="2384" height="606" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration section in Storage and recovery on Windows" width="2384" height="646" loading="lazy" decoding="async" />
   </a>
   <figcaption>Select the tenant whose service you want to manage. Connecting this profile leaves the shared schedule unchanged.</figcaption>
 </figure>

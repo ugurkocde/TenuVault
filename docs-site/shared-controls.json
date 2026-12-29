@@ -3,9 +3,9 @@
     "label": "Connect to this computer’s service",
     "rect": [
       618,
-      452,
+      492,
       1116,
-      516
+      556
     ]
   },
   "shared-heading": {
@@ -21,18 +21,18 @@
     "label": "Last successful backup",
     "rect": [
       122,
-      844,
+      884,
       399,
-      882
+      922
     ]
   },
   "shared-schedule": {
     "label": "Run while users are signed out",
     "rect": [
       90,
-      876,
+      1004,
       510,
-      916
+      1044
     ]
   },
   "shared-operators": {
@@ -48,9 +48,9 @@
     "label": "Verify with Microsoft",
     "rect": [
       24,
-      748,
+      1008,
       349,
-      812
+      1072
     ]
   },
   "shared-notifications": {

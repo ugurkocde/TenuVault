@@ -86,9 +86,9 @@ Each destination has its own queue and recovery index. If the share is offline, 
 
 ### 4. Enroll the first operator
 
-<figure class="docs-screenshot" data-focus="25.42 72.61 21.9 14.52">
+<figure class="docs-screenshot" data-focus="25.42 74.3 21.9 13.62">
   <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration card on Windows with Contoso selected and Connect to this computer’s service">
-    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="606" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="646" loading="lazy" decoding="async" />
   </a>
   <figcaption>Check the tenant name before you connect to the Windows service. Each tenant has its own service on this computer.</figcaption>
 </figure>
@@ -97,9 +97,9 @@ Each destination has its own queue and recovery index. If the share is offline, 
 2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Select each approved destination you want to use. Saving writes and reads back a small `.check` file for each newly enabled destination. Check delivery status, retry or discard pending copies separately for each destination. Enable the shared schedule and save.
 
-<figure class="docs-screenshot" data-focus="3.81 61.98 21.68 4.59">
+<figure class="docs-screenshot" data-focus="3.81 65.18 21.68 4.2">
   <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
-    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1394" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1522" loading="lazy" decoding="async" />
   </a>
   <figcaption>After you verify the service identity and pause personal schedules, select Run while users are signed out. This example uses the Berlin time zone.</figcaption>
 </figure>
@@ -108,9 +108,9 @@ Each destination has its own queue and recovery index. If the share is offline, 
 
 Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. In operators mode, review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
-<figure class="docs-screenshot" data-focus="5.37 58.76 14.7 4.38">
+<figure class="docs-screenshot" data-focus="5.37 50.82 14.7 3.61">
   <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
-    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1416" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1716" loading="lazy" decoding="async" />
   </a>
   <figcaption>Compare Last successful backup with the expected run time. In this example, the service checked in again after the backup finished.</figcaption>
 </figure>
