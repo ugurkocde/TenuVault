@@ -308,9 +308,26 @@ describe("onboarding draft", () => {
 })
 
 describe("OnboardingPage", () => {
+  it("keeps the client ID field focused while typing in the wizard", async () => {
+    const container = await render(createElement(OnboardingPage))
+    await act(async () => button(container, "I already have an app registration")!.click())
+    type(container.querySelector<HTMLInputElement>("#tenant")!, "contoso.onmicrosoft.com")
+    const client = container.querySelector<HTMLInputElement>("#clientId")!
+    client.focus()
+    for (const value of ["a", "ab", "abc", "abcd"]) {
+      type(client, value)
+      expect(client.isConnected).toBe(true)
+      expect(document.activeElement).toBe(client)
+      expect(client.value).toBe(value)
+      expect(client.closest("details")).toBeNull()
+    }
+  })
+
   it("resumes at the sign-in with the IDs entered before the restart", async () => {
     state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account: null }))
     const container = await render(createElement(OnboardingPage))
+    const client = container.querySelector<HTMLInputElement>("#clientId")!
+    expect(client.closest("details")?.open).toBe(false)
     expect(container.textContent).toContain("Welcome back.")
     expect(container.textContent).toContain(`Continuing setup for tenant ${TENANT} with app registration ${CLIENT}.`)
     expect(button(container, "Start over")).toBeTruthy()
@@ -318,6 +335,11 @@ describe("OnboardingPage", () => {
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Connect")
     // No tenant yet: there is no dashboard to go back to.
     expect(container.textContent).not.toContain("Back to dashboard")
+
+    type(client, "abcd")
+    await act(async () => button(container, "Sign in with Microsoft")!.click())
+    expect(client.closest("details")?.open).toBe(true)
+    expect(client.getAttribute("aria-invalid")).toBe("true")
   })
 
   it("clears the resumed draft when starting over", async () => {

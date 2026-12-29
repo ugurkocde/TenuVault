@@ -248,6 +248,7 @@ interface TenantSignInFormProps {
 /** Tenant, client id and optional display name, then interactive Microsoft sign-in. */
 export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel, initial, autoSignIn, hidePaste = false, choice, wizard, expectedTenant }: TenantSignInFormProps) {
   const ui = useUiText()
+  const [initiallyFilled] = useState(Boolean(initial?.tenant && initial.clientId))
   const [tenant, setTenant] = useState(initial?.tenant ?? "")
   const [clientId, setClientId] = useState(initial?.clientId ?? "")
   const [displayName, setDisplayName] = useState(initial?.displayName ?? "")
@@ -508,7 +509,7 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel, init
     <div className="space-y-4">
       {automatic && status}
       {!wizard && pasteOutput}
-      {wizard && initial?.tenant && initial.clientId
+      {wizard && initiallyFilled
         ? <details open={Boolean(errors.tenant || errors.clientId) || undefined} className="space-y-3 text-sm">
             <summary className="cursor-pointer underline underline-offset-2">{ui("onboarding.connectionDetails")}</summary>
             {fields}
