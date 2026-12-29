@@ -13,8 +13,11 @@ const root = join(import.meta.dirname, "..")
 const dir = mkdtempSync(join(root, ".service-test-"))
 const out = join(root, "out")
 const previous = join(dir, "previous")
-if (existsSync(out)) renameSync(out, previous)
+const remove = path => rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+let prepared = false
 try {
+  if (existsSync(out)) renameSync(out, previous)
+  prepared = true
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
   const tenantId = randomUUID()
   function grant(seconds) {
@@ -62,7 +65,11 @@ try {
   const [code] = await once(smoke, "close")
   if (code !== 0) throw new Error("Windows service smoke failed: " + code)
 } finally {
-  rmSync(out, { recursive: true, force: true })
-  if (existsSync(previous)) renameSync(previous, out)
-  rmSync(dir, { recursive: true, force: true })
+  try {
+    if (prepared) remove(out)
+    if (existsSync(previous)) renameSync(previous, out)
+  } finally {
+    // Preserve the original build if a scanner prevents restoring it.
+    if (!existsSync(previous)) remove(dir)
+  }
 }

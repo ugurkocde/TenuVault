@@ -1,10 +1,10 @@
 // Real packaged renderer, preload, IPC and local Windows service. No main-process inspector.
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { createDevToolsConnector } from "./devtools-client.mjs"
 import { disableAutoUpdate, RUN_SWITCH } from "./smoke-update-policy.mjs"
@@ -21,7 +21,7 @@ try {
   if (policy.error) throw new Error(policy.error)
   const args = [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`, "--proxy-server=http://127.0.0.1:1"]
   if (policy.token) args.push(`${RUN_SWITCH}=${policy.token}`)
-  app = spawn(exe, args, { stdio: "ignore" })
+  app = spawn(exe, args, { cwd: dirname(exe), stdio: "ignore" })
   await once(app, "spawn")
   const connect = createDevToolsConnector(() => "Packaged desktop exit code: " + app.exitCode)
   page = await connect(`http://127.0.0.1:${port}/json/list`, t => t.type === "page" && t.url.startsWith("file:"))
@@ -49,11 +49,17 @@ try {
   try {
     if (app?.pid && app.exitCode === null && app.signalCode === null) {
       const exited = once(app, "exit")
-      app.kill()
+      // Chromium children can otherwise keep the profile and package locked.
+      const killed = spawnSync(join(process.env.SystemRoot, "System32", "taskkill.exe"),
+        ["/PID", String(app.pid), "/T", "/F"], { stdio: "ignore", timeout: 10000 })
+      if (killed.status !== 0) app.kill()
       await exited
     }
   } finally {
-    if (policy && !policy.restore()) process.exitCode = 1
-    rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+    try {
+      if (policy && !policy.restore()) process.exitCode = 1
+    } finally {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   }
 }

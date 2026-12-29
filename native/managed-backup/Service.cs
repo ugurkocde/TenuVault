@@ -259,6 +259,12 @@ sealed class ManagedBackup : ServiceBase {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetNamedPipeClientProcessId(SafePipeHandle handle, out uint pid);
 
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool CancelIoEx(SafePipeHandle handle, IntPtr overlapped);
+
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool DisconnectNamedPipe(SafePipeHandle handle);
+
     static NamedPipeServerStream LocalPipe(string name, SecurityIdentifier user, SecurityIdentifier operators = null, bool mutable = false) {
         var acl = new PipeSecurity();
         acl.SetAccessRuleProtection(true, false);
@@ -318,19 +324,60 @@ sealed class ManagedBackup : ServiceBase {
             bool ready = false;
             var connectionLock = new object();
             long generation = 0;
+            int acceptFailures = 0;
             while (!stopping) {
                 try {
                     pipe.WaitForConnection();
-                    // The initial probe already has the service startup deadline.
+                    acceptFailures = 0;
+                } catch (Exception e) {
+                    if (stopping) return;
+                    // A client can open and close before ConnectNamedPipe runs. Framework
+                    // still considers the instance disconnected, so reset only the native end.
+                    int code = e.HResult & 0xFFFF;
+                    if (e is IOException && (code == 232 || code == 109 || code == 233)) {
+                        try {
+                            if (DisconnectNamedPipe(pipe.SafePipeHandle)) {
+                                acceptFailures = 0;
+                                continue;
+                            }
+                        } catch (ObjectDisposedException) { if (stopping) return; }
+                    }
+                    if (++acceptFailures >= 3) {
+                        Log("listener accept failed repeatedly");
+                        Environment.Exit(1);
+                        return;
+                    }
+                    Thread.Sleep(150);
+                    continue;
+                }
+
+                try {
                     long connection;
                     lock (connectionLock) connection = ++generation;
+                    // A queued callback can outlive Change or Dispose. Check both the
+                    // connection and its current deadline before touching the handle.
+                    var stall = new Stopwatch();
                     using (var timeout = new Timer(delegate {
                         lock (connectionLock) {
-                            if (generation == connection) try { pipe.Disconnect(); } catch { }
+                            if (generation != connection || !stall.IsRunning || stall.ElapsedMilliseconds < 2500) return;
+                            try { CancelIoEx(pipe.SafePipeHandle, IntPtr.Zero); }
+                            catch (ObjectDisposedException) { } // Service shutdown.
                         }
-                    }, null, ready ? 2500 : Timeout.Infinite, Timeout.Infinite)) {
-                        var request = Read(new BufferedStream(pipe), 65536, true);
-                        if (ready) timeout.Change(Timeout.Infinite, Timeout.Infinite);
+                    }, null, Timeout.Infinite, Timeout.Infinite)) {
+                        Action arm = delegate {
+                            lock (connectionLock) {
+                                stall.Restart();
+                                // Retry if cancellation landed between two overlapped operations.
+                                timeout.Change(2500, 100);
+                            }
+                        };
+                        if (ready) arm();
+                        var input = new BufferedStream(pipe);
+                        var request = Read(input, 65536, true);
+                        lock (connectionLock) {
+                            stall.Reset();
+                            timeout.Change(Timeout.Infinite, Timeout.Infinite);
+                        }
                         if (!ready) Phase("identify listener probe");
                         string actor = null;
                         pipe.RunAsClient(delegate { actor = Caller(); });
@@ -344,7 +391,8 @@ sealed class ManagedBackup : ServiceBase {
                             Phase("return listener probe");
                             ready = true;
                             Write(pipe, reply);
-                            pipe.WaitForPipeDrain();
+                            arm();
+                            input.ReadByte(); // The startup probe closes after reading the handshake.
                             continue;
                         }
                         string prefix = (++sequence).ToString(System.Globalization.CultureInfo.InvariantCulture) + " ";
@@ -362,22 +410,24 @@ sealed class ManagedBackup : ServiceBase {
                         // Only stalled client I/O consumes this deadline. Reset it on write progress.
                         var bytes = Utf8.GetBytes(response.Substring(prefix.Length) + "\n");
                         for (int offset = 0; offset < bytes.Length; offset += 32768) {
-                            timeout.Change(2500, Timeout.Infinite);
+                            arm();
                             pipe.Write(bytes, offset, Math.Min(32768, bytes.Length - offset));
                         }
-                        timeout.Change(2500, Timeout.Infinite);
-                        pipe.WaitForPipeDrain();
+                        arm();
+                        // One frame per connection. EOF acknowledges the complete reply.
+                        // Extra input violates the protocol and ends the connection too.
+                        input.ReadByte();
                     }
                 } catch (Exception e) {
                     if (!ready && !stopping) LogFailure("listener failed during", e);
-                    if (!stopping) Thread.Sleep(150);
+                    if (!ready && !stopping) Thread.Sleep(150);
                 }
                 // A caller that went away leaves the pipe broken, not connected. It still has to be
                 // disconnected, or the listener can never accept the next caller.
                 finally {
                     lock (connectionLock) {
                         ++generation;
-                        try { pipe.Disconnect(); } catch { }
+                        try { pipe.Disconnect(); } catch (IOException) { } catch (InvalidOperationException) { }
                     }
                 }
             }
@@ -437,6 +487,7 @@ sealed class ManagedBackup : ServiceBase {
         ServiceStatus status;
         int needed, size = Marshal.SizeOf(typeof(ServiceStatus));
         if (!QueryServiceStatusEx(handle, 0, out status, size, out needed) || status.ProcessId == 0) return 1;
+        string reply;
         using (var pipe = OpenClient(name)) {
             try { pipe.Connect(wait); }
             catch (UnauthorizedAccessException) { return 4; }
@@ -448,9 +499,11 @@ sealed class ManagedBackup : ServiceBase {
             if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out pid) || pid == 0) return 2;
             if (!QueryServiceStatusEx(handle, 0, out status, size, out needed) || status.ProcessId != pid) return 2;
             Write(pipe, request);
-            Write(Console.OpenStandardOutput(), Read(new BufferedStream(pipe), ResponseLimit, true));
-            return 0;
+            reply = Read(new BufferedStream(pipe), ResponseLimit, true);
         }
+        // Release the instance even if the desktop is slow to consume stdout.
+        Write(Console.OpenStandardOutput(), reply);
+        return 0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
