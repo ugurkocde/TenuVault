@@ -935,6 +935,7 @@ async function bootstrap(): Promise<void> {
     allowed: tenant => allowsSecondaryCopies(license.plan(tenant)) && !!tenantProfile(tenant),
     busy: tenant => engine.liveRuns(tenant).length > 0,
     account: tenant => tenantProfile(tenant)?.storageAccountName,
+    afterDelivery: tenant => checkCopyHold(tenant, false, copies.status(tenant)),
     release: hold => writeStagingRecord(copyStorage(hold), hold, COPY_READY),
     source: intent => {
       const writer = copyStorage(intent)
@@ -947,9 +948,7 @@ async function bootstrap(): Promise<void> {
       ? say("Open Storage and recovery and review Shared administration.")
       : say("Open Storage and recovery and review Secondary copies.")}`)
   })
-  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).then(() => {
-    checkCopyHold(tenant, false, copies.status(tenant.toLowerCase()))
-  }).catch(() => {
+  const deliverCopies = (tenant: string) => copies.deliver(tenant.toLowerCase()).catch(() => {
     console.warn("[secondary] Delivery pending. Check Storage and recovery.")
   })
   /** The daily window with the Windows service's policy for the same Azure account. Zero keeps everything. */

@@ -66,8 +66,8 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     handle('backups:managed', (_, id, request) => {
       if (id !== tenantId || !['read','save'].includes(request.action)) throw Error('Unexpected service request')
       if (request.action === 'save') {
-        m.policy = request.policy
-        return { ...m.lastStatus, revision:++m.revision, policy:m.policy }
+        m.policy = { ...request.policy, secondaryId:'folder', additionalId:'archive' }
+        m.revision++
       }
       const actor = 'S-1-5-21-1111111111-2222222222-3333333333-1001'
       const offset = days => new Date(Date.now() + days * 86400000).toISOString()
@@ -76,12 +76,12 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
         schemaVersion:m.access.governed ? ${SERVICE_SCHEMAS.roles.multiple} : ${SERVICE_SCHEMAS.operators.multiple},
         mode:m.access.mode, caller:m.caller, callerName:names[m.caller]?.name, rights:m.access.governed ? m.access.rights : undefined, workloads:['intune','entra'],
         retentionDays:m.policyUnreadable ? undefined : 90,
-        revision:m.revision, policy:m.policy ?? { schedule, selection:{services:["intune","entra","conditionalAccess"]}, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:null },
+        revision:m.revision, policy:m.policy ?? { schedule, selection:{services:["intune","entra","conditionalAccess"]}, scope:{excluded:['Apps','ShellScripts']}, retentionDays:90, secondaryId:"folder", additionalId:"archive" },
         copies:{pending:0, failed:0, destinations:[
-          {destinationId:'folder', pending:0, failed:0, location:{kind:'folder', root:'D:/Backup copies'}},
+          {destinationId:'folder', pending:0, failed:0, location:{kind:'folder', root:'D:\\\\Backup copies'}},
           {destinationId:'archive', pending:0, failed:0, location:{kind:'s3', bucket:'contoso-backups', prefix:'archive', format:'encrypted'}}
         ]},
-        expires:m.license.tenants[0].expiresAt, savedKey:true, secondaryId:null, pending:0,
+        expires:m.license.tenants[0].expiresAt, savedKey:true, secondaryId:'folder', pending:0,
         running:false, stagingPending:false, transferring:false, interrupted:false, lastTick:new Date().toISOString(),
         last:{ time:backup.timestamp, backup:backup.id, status:'Completed' },
         reader:{ state:'verified', clientId:'29bdf940-1f30-4c44-95e3-cba17fd90f07', notAfter:offset(300), renewal:false },
@@ -90,6 +90,7 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
       }
       status.lastSuccess = status.last
       projection.projectStatus(status, () => channels)
+      if (m.access.governed && !m.access.rights['config.edit'] && (status.copies || status.policy?.secondaryId || status.policy?.additionalId)) throw Error('Destination details exposed')
       m.lastStatus = status
       return status
     })
@@ -182,6 +183,13 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
   await size(1600, 1540)
   await evaluate(`${card}.scrollIntoView({block:'center', behavior:'instant'})`)
   await crop('shared-status')
+  const checkCopies = async () => {
+    const labels = await evaluate(`[...${card}.querySelectorAll('label')].filter(l => l.querySelector('input:checked')).map(l => l.innerText)`)
+    for (const name of ['D:\\Backup copies', 'contoso-backups/archive']) {
+      if (!labels.some(label => label.includes(name))) throw Error('Missing selected destination ' + name)
+    }
+  }
+  await checkCopies()
   await crop('shared-schedule')
 
   const shared = 'document.querySelector("[data-shared]")'
@@ -218,6 +226,7 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     await assertText('Your access')
     if (scene === 'administrator') {
       await press('Configuration')
+      await checkCopies()
       await detail('configuration')
       await press('Notifications')
       await press('Add channel')

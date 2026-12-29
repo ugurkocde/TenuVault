@@ -501,10 +501,28 @@ function Assert-ServiceCopy($Entry, [string]$Path) {
         throw "Service file verification failed for $Path."
     }
 }
-function Save-ServiceData([string]$Root, [string]$Snapshot) {
-    [void](New-Item $Snapshot -ItemType Directory)
+function Get-ServiceDataFiles {
+    'deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','service.key','state.bin'
+}
+function Assert-SnapshotSpace([string]$Root) {
+    # Allow for sidecar growth and filesystem metadata while the worker stops.
+    $required = 64MB
+    foreach ($file in Get-ServiceDataFiles) {
+        $path = Join-Path $Root $file
+        if (Test-Path -LiteralPath $path) { $required += (Get-Item -LiteralPath $path -Force).Length }
+    }
+    if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root)).AvailableFreeSpace -lt $required) {
+        throw "Free at least $required bytes on the service data volume before continuing."
+    }
+}
+function Move-ServiceFile([string]$Source, [string]$Destination) {
+    # Both directories are children of the same protected service data root.
+    [IO.File]::Move($Source,$Destination)
+}
+function Save-ServiceData([string]$Root, [string]$Snapshot, [switch]$Move) {
+    [void](New-Item $Snapshot -ItemType Directory -ErrorAction Stop)
     $entries = @()
-    foreach ($file in @('deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','service.key','state.bin')) {
+    foreach ($file in Get-ServiceDataFiles) {
         $path = Join-Path $Root $file
         $saved = Join-Path $Snapshot $file
         try { $attributes = [IO.File]::GetAttributes($path) }
@@ -516,7 +534,8 @@ function Save-ServiceData([string]$Root, [string]$Snapshot) {
         $entry = @{ Path=$path; Saved=$saved; Length=(Get-Item -LiteralPath $path -Force).Length
             Hash=(Get-ServiceFileHash $path) }
         if (!$entry.Hash) { throw "Cannot hash $path." }
-        Invoke-ServiceFile { Copy-ServiceFile $path $saved }
+        if ($Move) { Invoke-ServiceFile { Move-ServiceFile $path $saved } }
+        else { Invoke-ServiceFile { Copy-ServiceFile $path $saved } }
         Assert-ServiceCopy $entry $saved
         $entries += $entry
     }
@@ -541,7 +560,8 @@ function Restore-ServiceData($Entries) {
         if ($changed) {
             $directory = Split-Path $database.Path -Parent
             $retained = Join-Path $directory ('failed-' + [Guid]::NewGuid())
-            $null = Save-ServiceData $directory $retained
+            try { $null = Save-ServiceData $directory $retained -Move }
+            catch { throw "Keep the failed worker files in $directory and $retained. $_" }
             Write-Warning "Kept the failed worker's state at $retained. Check for new queued copies before deleting it." -WarningAction Continue
         }
     }
@@ -549,11 +569,18 @@ function Restore-ServiceData($Entries) {
         if ($entry.Absent) {
             # A first start can create the only copy of a key or database.
             if (($entry.Path -match '[\\/](service\.key|state\.bin|managed\.sqlite)$' -or ($database.Absent -and $entry.Path -match 'managed\.sqlite-')) -and (Test-Path -LiteralPath $entry.Path)) {
-                Invoke-ServiceFile { [IO.File]::Move($entry.Path,$entry.Saved) }
+                $created = @{ Length=(Get-Item -LiteralPath $entry.Path -Force).Length; Hash=(Get-ServiceFileHash $entry.Path) }
+                Invoke-ServiceFile { Move-ServiceFile $entry.Path $entry.Saved }
+                Assert-ServiceCopy $created $entry.Saved
                 $entry.Retained = $true
             } else { Invoke-ServiceFile { [IO.File]::Delete($entry.Path) } }
         } else {
-            Invoke-ServiceFile { Copy-ServiceFile $entry.Saved $entry.Path -Force }
+            if (Test-Path -LiteralPath $entry.Path) {
+                if ((Get-ServiceFileHash $entry.Path) -ceq $entry.Hash) { continue }
+                Invoke-ServiceFile { [IO.File]::Replace($entry.Saved,$entry.Path,[System.Management.Automation.Language.NullString]::Value) }
+            } else {
+                Invoke-ServiceFile { Move-ServiceFile $entry.Saved $entry.Path }
+            }
             Assert-ServiceCopy $entry $entry.Path
         }
     }
@@ -579,6 +606,7 @@ function Set-RoleAccess([string]$Administrator) {
     $deployment = Join-Path $root 'deployment.json'
     $snapshot = Join-Path $root ('switch-' + [Guid]::NewGuid())
     $wasRunning = $existing.State -eq 'Running'
+    Assert-SnapshotSpace $root
     Stop-Service -Name $name
     $entries = $null
     try {
@@ -717,6 +745,7 @@ function Install-OrRemoveService {
     $snapshot = Join-Path $root ('install-' + [Guid]::NewGuid())
     $entries = $null
     try {
+        Assert-SnapshotSpace $root
         Copy-ServiceFiles $bin
         Wait-ServiceWorkers $bin
         $entries = Save-ServiceData $root $snapshot

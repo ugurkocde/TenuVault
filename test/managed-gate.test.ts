@@ -206,6 +206,8 @@ it("refuses unnamed, unmapped, mixed, malformed and extra target operations even
     { tenantId: tenant, paths: [path, "../" + type + "/one.json"] }, { tenantId: tenant, paths: [path], targetTenants: [{ tenantId: target }] }]) {
     expect((await gate.guard(request("restore-preview", body)))?.status).toBe(403)
   }
+  expect(requestWorkloads({ folder: "DeviceConfigurations", groupResolutions: [{ action: "skip" }] })).toEqual(["intune"])
+  for (const action of ["remap", "recreate"]) expect(requestWorkloads({ folder: "DeviceConfigurations", groupResolutions: [{ action }] })).toEqual(expect.arrayContaining([...WORKLOADS]))
   expect(requestWorkloads({ folder: type, items: [{ folder: other }] })).toEqual(WORKLOADS)
   await expect(gate.ipc("appSources:restore", [tenant, null, null, target])).rejects.toThrow()
   await expect(gate.ipc("unknown", [tenant])).rejects.toThrow()

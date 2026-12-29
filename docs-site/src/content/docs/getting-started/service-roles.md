@@ -41,7 +41,7 @@ Review the two **Sensitive permissions** separately.
 
 1. Record the 0.7.0 service’s operator group and members, storage destinations, schedule and last successful backup. Verify that you can retrieve the recovery key. Review [independent access](#limit-access-outside-tenuvault), including keys and history copied to desktops.
 2. Create a separate local group for service Administrators. Add the first Administrator. Have them sign out of Windows and back in. Check the group with `whoami /groups` in their session.
-3. Tell colleagues when the service will restart, which workload and role they will receive and who to contact if access is missing. Ask them to finish edits and leave personal schedules paused. Wait for backups and copies to finish.
+3. Tell colleagues when the service will restart, which workload and role they will receive and who to contact if access is missing. Ask them to finish edits and leave personal schedules paused. Wait for backups and copies to finish. Before removing Administrator access, check **Secondary copies** in the affected Windows profile. If copies still need the primary backup, retention stays paused. Restore Administrator access to that profile to retry or explicitly discard unfinished copies.
 4. [Update the all-users app and tenant service](/getting-started/multiple-admins/#upgrade-or-remove) to the same build with roles. Reload **Settings > Storage and recovery > Shared administration**. Check the running version. Updating alone leaves the service in operators mode.
 
 <figure class="docs-screenshot" data-focus="1.88 67.11 20.15 20.39">
@@ -104,7 +104,7 @@ You can combine two encrypted folders and one S3 prefix. For example, install wi
   -S3Bucket 'contoso-archive' -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
 ```
 
-To change destinations, remove the service and reinstall with all the destinations you want to keep. Use `-S3Format json` only if you intend to write readable JSON. After reinstalling, review each destination under **Configuration**. Save a separate recovery index for each one. Pending copies stay with their original destination. Restore that destination to finish delivery or confirm discard separately.
+To change destinations, remove the service and reinstall with all the destinations you want to keep. Use `-S3Format json` only if you intend to write readable JSON. After reinstalling, an Administrator must review the destinations under **Configuration**, select the ones to use and save shared settings. If a previously selected destination is missing, Backup Operators cannot edit the schedule until then. Save a separate recovery index for each one. Pending copies stay with their original destination. Restore that destination to finish delivery or confirm discard separately.
 
 If you reinstall with `-EnableRoles` over saved role assignments, the installer adds your named Administrator group, retains the other assignments and records an access reset. Check **Access** and **Activity** after installation.
 
@@ -219,6 +219,8 @@ In **Backup & Restore > History**, select a shared backup. Check **Backup Detail
 
 ### Check a Restore Operator’s workload
 
+Remapping or recreating a missing assignment group requires Restore Operator for Entra ID. With Intune access alone, the wizard keeps the original group ID. The assignment cannot reach a deleted group.
+
 Before restoring, check the **Restore** entry for the intended workload and your [Microsoft write permissions](/getting-started/requirements/#admins-who-use-tenuvault). Do not start a restore just to check your access.
 
 <figure class="docs-screenshot" data-focus="3.2 55.07 49.16 7.14">
@@ -309,7 +311,7 @@ The installer names a `switch-…`, `install-…` or `failed-…` folder under `
 
 - **Failed worker state** — A `failed-…` folder preserves changes made during a startup that was rolled back. Check for new queued copies before removing it. Keep this generation separate from the pre-change snapshot.
 - **Cleanup warning after success** — Check the service mode, access and backup history. Once the file lock clears, delete only the snapshot folder named in the warning. Leave the live files in place.
-- **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. For a complete pre-change snapshot, restore `deployment.json`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately. The snapshot does not contain them.
+- **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. If a move failed, files may be split between the parent directory and a retained folder. Preserve both locations and verify which files belong together before restarting. For a complete pre-change snapshot, restore `deployment.json`, `service.key`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately. The snapshot does not contain them.
 - **New data preserved or incomplete snapshot** — The folder may hold the only copy of a newly created key or database. Keep both sets of files and get help identifying the matching set before restarting. Never combine a key and database from different installations.
 
 After recovery, start the service and verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.

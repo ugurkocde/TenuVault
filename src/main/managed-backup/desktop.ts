@@ -21,6 +21,7 @@ interface Options {
   primary: () => string
   guard?: (path: string) => void
   authorize?: (tenant: string) => Promise<void>
+  afterDelivery?: (tenant: string) => void
   allowed: (tenant: string) => boolean
   busy?: (tenant: string) => boolean
   release?: (hold: StagingHold) => Promise<void>
@@ -261,7 +262,21 @@ export class DesktopCopies {
   }
 
   async deliver(tenant: string, retry = false, destinationId?: string): Promise<void> {
+    // A previous run may have staged every destination before access changed.
+    await this.releaseReadyHolds(tenant)
     await this.options.authorize?.(tenant)
+    try {
+      await this.deliverAuthorized(tenant, retry, destinationId)
+    } finally {
+      this.options.afterDelivery?.(tenant)
+    }
+  }
+
+  private async releaseReadyHolds(tenant: string) {
+    if (this.options.release) await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+  }
+
+  private async deliverAuthorized(tenant: string, retry: boolean, destinationId?: string) {
     const list = destinationId === undefined ? this.configs(tenant) : [this.config(tenant, destinationId)!]
     const results = await Promise.allSettled(list.map(async config => {
       const active = this.delivering.get(config.id)
@@ -274,7 +289,7 @@ export class DesktopCopies {
       this.delivering.set(config.id, task)
       return task
     }))
-    if (this.options.release) await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+    await this.releaseReadyHolds(tenant)
     for (const result of results) if (result.status === "rejected") throw result.reason
   }
 

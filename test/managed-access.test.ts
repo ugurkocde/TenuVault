@@ -586,6 +586,14 @@ it.each([false, true])("preserves access and approved copies across role switch,
       await worker.stop()
       worker = undefined
     }
+    writeFileSync(file, JSON.stringify({ destinations: destinations.slice(0, 1), access }))
+    worker = f.start()
+    const before = (await send({ action: "read" })).status
+    const visible = (await send({ action: "read" }, operator)).status
+    await expect(send({ action: "save", expected: visible.revision, policy: visible.policy! }, operator)).rejects.toThrow("An Administrator must review the copy destinations")
+    expect((await send({ action: "read" })).status.policy).toEqual(before.policy)
+    await worker.stop()
+    worker = undefined
     writeFileSync(file, JSON.stringify({ destinations }))
     expect(() => f.start("operators")).toThrow("Unsupported service database")
     writeFileSync(file, JSON.stringify({ secondary: destinations[0], access }))

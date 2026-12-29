@@ -291,6 +291,11 @@ function Set-AccessDeployment($Path) {
     if ($fault -eq 'disk') { throw [IO.IOException]::new('disk full') }
 }
 function Wait-ServiceWorkers {}
+if ($fault -eq 'space') { function Assert-SnapshotSpace { throw 'disk full' } }
+function Move-ServiceFile($Source,$Destination) {
+    if ($fault -eq 'restore' -and $Source -like '*switch-*') { throw 'restore failed' }
+    [IO.File]::Move($Source,$Destination)
+}
 function Copy-ServiceFile($LiteralPath,$Destination,[switch]$Force) {
     if (!$Force -and $LiteralPath -like '*state.bin') {
         if ($fault -eq 'skip') { return }
@@ -298,7 +303,7 @@ function Copy-ServiceFile($LiteralPath,$Destination,[switch]$Force) {
         if ($fault -eq 'short') { [IO.File]::WriteAllText($Destination,''); return }
         if ($fault -eq 'hash') { [IO.File]::WriteAllText($Destination,'BAD'); return }
     }
-    if ($Force -and $fault -eq 'restore') { throw 'restore failed' }
+    if ($state.Stops -gt 1) { throw 'disk full during rollback' }
     Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination -Force:$Force
 }
 Set-RoleAccess 'S-1-5-32-544'
@@ -317,7 +322,7 @@ foreach ($action in @('Install','Remove','Update','UpdateAll')) {
     Invoke-InstallerPromptTest $probe @{ root=$root; params=$params } 0
     if (Test-Path $root) { throw "$action WhatIf changed files" }
 }
-foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy','short','hash','disk','start','restore','missing','mode','acl','reset')) {
+foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip','copy','short','hash','disk','start','restore','missing','mode','acl','reset')) {
     [void][IO.Directory]::CreateDirectory("$root/Backups")
     try {
         $params = @{TenantId=$id; AdministratorGroup='Administrators'; EnableRoles=$true}
@@ -348,6 +353,7 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy',
             if (!$attempt -or [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite") -ne 'migrated' -or
                 [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite-wal") -ne 'created') { throw 'Lost failed worker queue' }
         }
+        if ($case -eq 'space' -and ($state.Stops -or $failure -notlike '*disk full*')) { throw 'Preflight stopped the service' }
         if ($unchanged -and $state.Stops) { throw "$case stopped service" }
         if ($case -in @('skip','copy','short','hash') -and $state.Changes) { throw "$case changed access before snapshot" }
         $saved = Get-ChildItem -LiteralPath $root -Directory -Filter 'switch-*'
@@ -358,7 +364,7 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','skip','copy',
         } elseif ($saved -or !$state.Running -or $state.Read -eq $success -or ($state.Image -ne $original) -ne $success) {
             throw "$case incorrect service state: $failure"
         }
-        if ([IO.File]::ReadAllText("$root/state.bin") -ne 'key') { throw "$case lost key" }
+        if ($case -ne 'restore' -and [IO.File]::ReadAllText("$root/state.bin") -ne 'key') { throw "$case lost key" }
         if (!$success -and !$retained) {
             foreach ($file in $files.Keys) {
                 if ([IO.File]::ReadAllText("$root/$file") -cne $files[$file]) { throw "$case changed $file" }
@@ -380,6 +386,46 @@ try {
     }
 } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 Write-Output 'PASS confirmation, dry run, snapshot integrity, failed switches, reset and recovery'
+
+# Fill the disk at each snapshot copy, failed-generation move and restore move.
+& {
+    $files = @(Get-ServiceDataFiles)
+    function Test-DiskWrite {
+        $counter.Step++
+        if ($counter.Step -eq $stopAt) { throw [IO.IOException]::new('disk full') }
+    }
+    function Copy-ServiceFile($Source,$Destination) {
+        Test-DiskWrite
+        if ($counter.Step -gt $files.Count) { throw 'Unexpected rollback copy' }
+        [IO.File]::Copy($Source,$Destination)
+    }
+    function Move-ServiceFile($Source,$Destination) {
+        Test-DiskWrite
+        [IO.File]::Move($Source,$Destination)
+    }
+    for ($stopAt = 1; $stopAt -le 3 * $files.Count; $stopAt++) {
+        $counter = @{ Step=0 }
+        [void][IO.Directory]::CreateDirectory($root)
+        try {
+            foreach ($file in $files) { [IO.File]::WriteAllText("$root/$file","old-$file") }
+            $started = $false
+            try {
+                $entries = Save-ServiceData $root "$root/switch-test"
+                foreach ($file in $files) { [IO.File]::WriteAllText("$root/$file","new-$file") }
+                $started = $true
+                Restore-ServiceData $entries 3>$null
+                throw "Missed disk error $stopAt"
+            } catch { if ($_.Exception.Message -notlike '*disk full*') { throw } }
+            $values = Get-ChildItem -LiteralPath $root -File -Recurse | ForEach-Object { [IO.File]::ReadAllText($_.FullName) }
+            foreach ($file in $files) {
+                if ($values -notcontains "old-$file" -or ($started -and $values -notcontains "new-$file")) {
+                    throw "Lost $file at disk error $stopAt"
+                }
+            }
+        } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+}
+Write-Output 'PASS full disk at every snapshot copy and rollback move'
 
 # Hold real exclusive handles. Release on the first retry or keep the handle
 # until the retry budget expires, without racing a background timer.
@@ -404,6 +450,9 @@ Write-Output 'PASS confirmation, dry run, snapshot integrity, failed switches, r
         $lock.Handle = [IO.File]::Open($database,'Open','ReadWrite','None')
         Restore-ServiceData $entries
         if ($lock.Retries -ne 1 -or [IO.File]::ReadAllText($database) -ne 'original') { throw 'Restore did not retry' }
+        $snapshot += '-restored'
+        $saved = Join-Path $snapshot 'managed.sqlite'
+        $entries = Save-ServiceData $root $snapshot
         $lock.Release = $false
         $lock.Handle = [IO.File]::Open($database,'Open','ReadWrite','None')
         foreach ($action in @('save','restore')) {

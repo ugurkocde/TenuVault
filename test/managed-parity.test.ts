@@ -1,5 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { fakeDeps, TENANT_A as tenantId } from "./feature-helpers"
+import { DesktopCopies } from "../src/main/managed-backup/desktop"
+import { BackupKeys } from "../src/main/backup/keys"
+import { memoryStore } from "./helpers"
 import { AccessGate } from "../src/main/managed-backup/gate"
 import { sharedHistory } from "../src/main/managed-backup/history"
 import { ApiHost } from "../src/main/api/host"
@@ -101,4 +104,18 @@ it.each(["azure", "local", "operators", "macOS", "lab"])("preserves direct %s ro
   files.set(older + "/.tenuvault-owner.json", JSON.stringify({ TenantId: tenantId, BackupFolder: older }))
   for (let i = 0; i < 2; i++) expect((await post("/api/list-backups", { summary: true })).status).toBe(200)
   expect(markerReads).toBe(1)
+})
+
+it.each(["standalone", "authorized", "refused"])("checks holds after failed delivery unless access was refused (%s)", async mode => {
+  const store = memoryStore()
+  const afterDelivery = vi.fn()
+  const copies = new DesktopCopies({
+    store, keys: new BackupKeys(store), path: ":memory:", primary: () => "/primary",
+    account: () => undefined, allowed: () => true, afterDelivery,
+    authorize: mode === "standalone" ? undefined : async () => { if (mode === "refused") throw new Error("Denied") },
+    source: () => { throw new Error("Unexpected read") },
+  })
+  vi.spyOn(copies, "configs").mockImplementation(() => { throw new Error("Delivery failed") })
+  await expect(copies.deliver(tenantId)).rejects.toThrow(mode === "refused" ? "Denied" : "Delivery failed")
+  expect(afterDelivery).toHaveBeenCalledTimes(mode === "refused" ? 0 : 1)
 })

@@ -323,7 +323,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
             // A schedule editor receives no destination IDs. Only the worker
             // can carry forward the approved set from this policy revision.
             if (selectedDestinations(request.policy).length) throw new ServiceError("denied")
-            request = { ...request, policy: { ...request.policy, ...destinationSelection(selectedDestinations(policy)) } }
+            const approved = selectedDestinations(policy)
+            if (approved.some(id => !destinations.has(id))) throw new Error("Destination unavailable. An Administrator must review the copy destinations before you can edit the schedule.")
+            request = { ...request, policy: { ...request.policy, ...destinationSelection(approved) } }
           }
           const next = operator.validate(tenant, request.policy, true)
           if (request.expected !== (operator.read(tenant)?.revision ?? 0)) throw new ServiceError("stalePolicy")
