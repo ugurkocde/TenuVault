@@ -303,13 +303,18 @@ Use the permission list shown in TenuVault when following the manual guide. The 
 
 ## Add a service, an area or restore access
 
-When your first restore needs more access, the restore page lists the missing permissions for your registration. You can also open **Settings > Services and permissions** to turn on a service or opt-in area, or choose **Backup and restore** under **Areas and access** where restore is available. These choices describe the permissions to request; they grant no access by themselves.
+The restore page lists any missing permissions for your registration. To review or change what TenuVault requests before a restore, follow these steps.
 
-Expand **Add the missing permissions**. You can use **Add in the app**, **Azure CLI commands**, **Registration in Entra**, or **Text for your administrator**. All routes name the exact missing permissions. The Entra portal's Grant admin consent action can also approve other pending permissions, so review them first.
+1. Open **Settings > Services and permissions** and choose the tenant.
+2. Turn on the service under **Backup services**. Expand **Areas and access** and turn on any **Optional areas** you need.
+3. Set **Access to request** to **Backup** or **Backup and restore**. These choices grant no permissions by themselves.
+4. Review the missing permissions for your registration. Select **Add in the app** to preview the changes, or expand **More options** for **Azure CLI commands**, **Registration in Entra** or **Text for your administrator**.
+
+The Entra portal's **Grant admin consent** action can also approve other pending permissions, so review them first.
 
 Microsoft Graph replaces permission lists and consent scopes as a whole and offers no documented conditional update for these resources. A change by someone else in the same second can be lost. The app reads the exact value again immediately before each write to make this unlikely. Avoid simultaneous edits in Entra or another application. See the [permission safety details](/security/permissions/).
 
-For **Add in the app**:
+### Add in the app
 
 1. Use the account connected to this tenant, with an active **Application Administrator**, **Cloud Application Administrator**, **Privileged Role Administrator** or **Global Administrator** role. Your tenant's consent policy may require a higher role. Read the setup-only access explanation, then select **Sign in to preview**. Microsoft Graph Command Line Tools requests `Application.ReadWrite.All` and `DelegatedPermissionGrant.ReadWrite.All`, as in quick setup. That privileged access is kept only for this flow.
 2. Review the registration name, tenant and client ID, **Permissions to declare**, and **Scopes to add to tenant-wide consent**. The flow uses only the exact registration your tenant is connected with. Select **Add approved permissions** to approve that difference. The preview expires after ten minutes.

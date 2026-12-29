@@ -137,25 +137,26 @@ Choose services during setup or use `-Services` with the [setup script](/getting
 
 Setup and permission packs leave out `Policy.ReadWrite.MobilityManagement`, including for existing registrations. To restore automatic enrollment, open **Entra admin center > App registrations > your registration > API permissions > Add a permission > Microsoft Graph > Delegated permissions**. Add `Policy.ReadWrite.MobilityManagement`, grant admin consent and sign in again with that registration. TenuVault must also be able to verify every selected group.
 
-Conditional Access has an independent switch under Entra ID. See its [backup and restore permissions](/backups/conditional-access/#permissions).
+Conditional Access has its own switch in the row below Entra ID. See its [backup and restore permissions](/backups/conditional-access/#permissions).
 
 The **Groups** and **Devices** areas are off by default. Group lifecycle policy backup adds `Directory.Read.All`. Group restore adds delegated write access for group properties and membership, and read access for identity and administrator safety checks. No group restore rights are requested when the Groups area is off.
 
 ## Check what the app registration allows
 
-**Settings > Services and permissions** shows Entra ID and Intune, with Conditional Access as a separately controlled area inside Entra ID. A tenant selector opens that tenant's report. The cards show requested access, current permissions and verification from prior runs. Expand **Areas and access** for the details of each area.
+Open **Settings > Services and permissions** and choose the tenant. Under **Backup services**, expand **Areas and access** for **Entra ID**, **Conditional Access** or **Intune**. Check **Access to request** and compare the **Backup** and **Restore** columns for each enabled area. Optional areas appear first.
 
-The connection check requests a fresh token without opening a sign-in window. **Permissions present** describes the token, not the admin's role, license or whether the service is onboarded. **Verified by the last backup** names the date and sign-in that read the selected types. After granting permissions, select **Check again**, then run a backup to verify access.
+**Permissions present** means the sign-in token includes the permissions. The admin's role, license and service setup can still affect access. **Verified by the last backup** gives the date and sign-in that read the selected types. After granting permissions, select **Check again** to request a fresh token without opening a sign-in window, then run a backup to verify access.
 
 Policy sets in **Apps and app protection** use `DeviceManagementConfiguration.Read.All` for backup and `DeviceManagementConfiguration.ReadWrite.All` for restore. The write permission also covers backup. The standard Intune setup already requests the appropriate Configuration permission for the selected access level. If your signed-in backup lacks the read permission, **Backup Details** marks policy sets **Not read** and names the required permission. If your sign-in lacks the write permission, the restore preview blocks the policy set and shows the missing scope. **Settings > Services and permissions** shows how to add it. [List policy sets](https://learn.microsoft.com/en-us/graph/api/intune-policyset-policyset-list?view=graph-rest-beta), [Update policy set contents and assignments](https://learn.microsoft.com/en-us/graph/api/intune-policyset-policyset-update?view=graph-rest-beta).
 
 When Intune is enabled, the app-only [Backup Reader](/backups/backup-reader/#permissions) requires the `DeviceManagementConfiguration.Read.All` application role. Without it, the scheduled backup fails its credential check before reading policies and reports “The Backup Reader is missing permissions or their admin consent” with the missing role.
 
-For missing permissions, expand **Add the missing permissions**. The four routes name exactly the missing manifest permissions for the selected access level:
+If permissions are missing, open **Areas and access** for the affected service. For the TenuVault app, select **Review TenuVault app permission packs** to open the tenant's sign-in settings.
 
-* **Add in the app** opens a Microsoft sign-in and an exact preview before you approve additions. It requires the same tenant and account you are connected with. See [adding access to an existing registration](/getting-started/app-registration/#add-a-service-an-area-or-restore-access).
+For your own registration, review the missing permissions for the selected access level. Select **Add in the app** and sign in with the same tenant and account to [preview and approve additions](/getting-started/app-registration/#add-a-service-an-area-or-restore-access). Expand **More options** to use one of the following methods.
+
 * **Azure CLI commands**, for Bash or zsh, resolve delegated permission IDs from Microsoft's Graph service principal, read the connected registration's declared Graph scopes and add only missing scope declarations. They stop after a failed or cancelled login, a tenant mismatch, or any failed lookup or add. They never create another registration.
-* **Registration in Entra** opens API permissions for that client ID and lists the exact names to add.
+* **Registration in Entra** includes a link to **API permissions** for that client ID. Add the permissions listed for the service.
 * **Text for your administrator** includes the tenant ID, client ID, permission names and next steps.
 
 Run the CLI route as an **Application Administrator**. The Azure CLI session needs delegated **DelegatedPermissionGrant.ReadWrite.All** access. The commands add only missing `(id, type: Scope)` declarations for Microsoft Graph, so rerunning them does not append duplicates. They then merge only the missing scopes with the existing tenant-wide Microsoft Graph scopes. They update an existing grant in place with `PATCH /oauth2PermissionGrants/{id}`. Only when no tenant-wide grant exists do they use `POST /oauth2PermissionGrants`, with the registration's service principal object ID as `clientId` and the Graph service principal object ID as `resourceId`. They never delete grants or consent other pending permissions.
@@ -164,7 +165,7 @@ These changes are not transactional: an earlier permission declaration can remai
 
 The Entra link includes both the connected tenant and client ID. The portal's **Grant admin consent** action consents the registration's full declared set, including other pending permissions. Review those separately before using that action. See Microsoft's [update grant API](https://learn.microsoft.com/en-us/graph/api/oauth2permissiongrant-update?view=graph-rest-1.0) and [create grant API](https://learn.microsoft.com/en-us/graph/api/oauth2permissiongrant-post?view=graph-rest-1.0) for the request bodies, permissions and supported admin roles.
 
-Backup and restore permission status are shown separately. If backup permissions are present but restore permissions are missing, the card says **Backup permissions are present. Restore needs: ...** and names the **Backup and restore** access level that asks for them. This does not prove a backup can read the selected types; run a backup to verify access. Choose **Backup** under **Areas and access** if you only want backup permissions requested.
+If the service shows **Restore permissions missing**, expand **Areas and access** to see which permissions **Backup and restore** requests. Set **Access to request** to **Backup** if you only want backup permissions.
 
 ![Backup permissions present with a restore-only gap](/images/services/restore-only-gap-light.png)
 
@@ -184,7 +185,7 @@ After each write, the app compares the read-back with the last pre-write value. 
 
 Declaration and consent are read back with at most four attempts per verification step. A failed or unanswered write is not automatically retried; it may have been applied, so the result explains the uncertainty and what the read-back verified. A partial result lists verified additions and permissions still missing or unverified, without promising rollback. Start a new preview to reconcile and retry. Finally the tenant token is refreshed and connection health is checked. If either fails, the result stays partial and offers Check again or another sign-in. The Backup Reader is not changed.
 
-![A missing permission with the commands, registration link and administrator request](/images/services/missing-permission-light.png)
+![A missing permission with Add in the app and More options](/images/services/missing-permission-light.png)
 
 For the TenuVault app, select **Check again** in the Azure storage permissions dialog after approval. TenuVault checks with the account already selected for this tenant. If the dialog asks you to sign in, select **Sign in** and use that same account.
 
