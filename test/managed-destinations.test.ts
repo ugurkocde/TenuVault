@@ -55,6 +55,37 @@ it("migrates pending jobs, independently retries staging, and cancels all remain
   } finally { db.close() }
 })
 
+it("reports the destination problem when the keyring cannot record the hold", () => {
+  const store = memoryStore(), keys = new BackupKeys(store), id = randomUUID()
+  store.set("copies." + tenant, JSON.stringify({ id, location: { kind: "folder", root: join(tmpdir(), "secondary") } }))
+  store.set("backup.recovery-exported", keys.fingerprint())
+  vi.spyOn(keys, "keyring").mockImplementation(() => { throw new Error("Key unavailable") })
+  const copies = new DesktopCopies({ store, keys, path: ":memory:", primary: () => "", allowed: () => true,
+    account: () => "exampleprimary", source: vi.fn() })
+  try {
+    expect(() => copies.prepare({ ...intent, sharedHold: true, storageAccountName: "exampleprimary" }, [id])).toThrow("Key unavailable")
+    expect(copies.status(tenant, id).problem).toContain("Could not stage " + backupId)
+  } finally { copies.close() }
+})
+
+it.each(["license", "settings", "recovery key", "primary"])("keeps a release request when desktop preparation stops at the %s check", async failure => {
+  const store = memoryStore(), keys = new BackupKeys(store), release = vi.fn()
+  const id = randomUUID()
+  const config = JSON.stringify({ id, location: { kind: "folder", root: join(tmpdir(), "secondary") } })
+  store.set("copies." + tenant, failure === "settings" ? "invalid" : config)
+  if (failure === "primary") store.set("backup.recovery-exported", keys.fingerprint())
+  const copies = new DesktopCopies({ store, keys, path: ":memory:", primary: () => "", release,
+    allowed: () => failure !== "license", account: () => "changed", source: vi.fn() })
+  try {
+    const prepare = () => copies.prepare({ ...intent, sharedHold: true, storageAccountName: "exampleprimary" }, [id])
+    if (failure === "license") prepare()
+    else expect(prepare).toThrow()
+    store.set("copies." + tenant, config)
+    await copies.deliver(tenant)
+    expect(release).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ jobId, folders: [backupId] }))
+  } finally { copies.close() }
+})
+
 it("limits offline IPC to explicit recovery sources and requires a valid source tenant", () => {
   const connected = vi.fn(() => { throw new Error("No Microsoft connection") })
   const source = { ...location, format: "encrypted" as const }

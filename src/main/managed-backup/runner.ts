@@ -124,6 +124,10 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
           unattendedTokens: () => reader,
           retentionDays: () => policy.retentionDays,
           holdRetention: (tenant, job) => queue.waiting(tenant, job),
+          recordCopyHold: ids.length ? run => {
+            staging = "failed"
+            queue.recordHold(run, host.key?.() ?? host.destination(tenant, ids[0]!).key)
+          } : undefined,
           prepareCopy: ids.length ? run => {
             staging = "failed"
             let failure: unknown

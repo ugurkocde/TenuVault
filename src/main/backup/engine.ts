@@ -25,7 +25,7 @@ import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type Retention
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
 import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
-import { stagingHold, writeStagingRecord } from "./copy-staging"
+import { activeCopyHolds, stagingHold, writeStagingRecord } from "./copy-staging"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
 import { GRAPH, REQUEST_TIMEOUT_MS, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
@@ -234,6 +234,8 @@ export interface BackupEngineDeps {
    * request that joined a running job, or was refused because of one, started nothing and is not announced.
    */
   onQueued?: (job: BackupJob, request: BackupRequest) => void
+  /** Persist the release request before writing either folder's hold to shared storage. */
+  recordCopyHold?: (intent: CopyIntent) => void
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
   copyConfigured?: (job: BackupJob) => boolean
@@ -661,6 +663,7 @@ export class BackupEngine {
         job.endTime = this.now().toISOString()
         if (this.running.get(tenantKey)?.job === job) this.running.delete(tenantKey)
         this.executions.delete(job.id)
+        activeCopyHolds.delete(job.id)
         this.pending--
         const outstanding = retry && !stopped.committed ? retry.items : failedItems
         if (job.status !== "Cancelled" && (tokens.mode === "delegated" || request.trigger !== "scheduled") && outstanding.size > 0) {
@@ -1683,8 +1686,11 @@ export class BackupEngine {
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
           companion: companion ? serializeManifest(companion) : undefined }
         if (!local) {
-          await writeStagingRecord(storage, stagingHold(intent), COPY_HOLD)
           intent.sharedHold = true
+          activeCopyHolds.add(job.id)
+          try { this.deps.recordCopyHold?.(intent) }
+          catch { /* Protect the source even if the local queue is unavailable. Preparation retries the record. */ }
+          await writeStagingRecord(storage, stagingHold(intent), COPY_HOLD)
         }
         this.deps.prepareCopy(intent)
       } catch {

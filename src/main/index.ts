@@ -927,6 +927,7 @@ async function bootstrap(): Promise<void> {
   const containerPolicies = new ContainerPolicies()
   const engine = new BackupEngine({
     copyConfigured: job => destinations.has(job.id) && allowsSecondaryCopies(license.plan(job.tenantId)),
+    recordCopyHold: run => copies.recordHold(run),
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
       if (expected) copies.prepare(run, expected)

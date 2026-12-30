@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { DatabaseSync } from "node:sqlite"
 import { containerProperties } from "./fixtures/container-properties"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine } from "../src/main/backup/engine"
 import { BlobWriter } from "../src/main/backup/blob-writer"
 import { writeStagingRecord } from "../src/main/backup/copy-staging"
+import { CopyQueue } from "../src/main/managed-backup/copies"
 import {
   MAX_FRESH_BINDING_LENGTH,
   MAX_FRESH_FILE_NAME_LENGTH,
@@ -188,6 +190,8 @@ it.each(["pending", "wrong run", "released"])("protects a different computer's A
   const writer = new BlobWriter(fetch, "contoso", async () => "token")
   folder(prefix, { ...OWNER, RunId: identity.jobId })
   await writeStagingRecord(writer, identity, COPY_HOLD)
+  await expect(writeStagingRecord(writer, { ...identity, jobId: randomUUID() }, COPY_READY)).rejects.toThrow("Invalid backup identity")
+  expect(has(prefix + COPY_READY)).toBe(false)
   seed(prefix + "metadata.json", { ...COMPLETE_MANIFEST, RunId: identity.jobId, BackupFolder: backup })
   if (state === "wrong run") seed(prefix + COPY_READY, { TenantId: TENANT, RunId: "other", BackupFolder: backup })
   if (state === "released") await writeStagingRecord(writer, identity, COPY_READY)
@@ -195,6 +199,46 @@ it.each(["pending", "wrong run", "released"])("protects a different computer's A
   expect(has(prefix + "metadata.json"), job.log.join("\n")).toBe(state !== "released")
   expect(has(prefix + "DeviceConfigurations/Old.json")).toBe(state !== "released")
   expect(has(prefix + COPY_HOLD)).toBe(state !== "released")
+})
+
+it.each(["out of space", "read-only queue", "queued"])("applies retention after restarting with secondary staging %s", async state => {
+  const { engine, fetch, has } = setupAzure({ count: 1, serverTime: () => new Date() })
+  const root = mkdtempSync(join(tmpdir(), "tv-ret-staging-"))
+  tempRoots.push(root)
+  const path = join(root, "outbox.sqlite")
+  let db = new DatabaseSync(path)
+  try {
+    const queue = new CopyQueue(db)
+    if (state === "read-only queue") db.exec("PRAGMA query_only=ON")
+    if (state === "out of space") {
+      vi.spyOn(queue as unknown as { reserve(bytes: number): void }, "reserve").mockImplementation(() => { throw new Error("Insufficient space") })
+    }
+    const prepareCopy = vi.fn((intent: Parameters<typeof queue.prepare>[1]) => queue.prepare(randomUUID(), intent, MASTER))
+    const source = new BackupEngine({
+      fetch, getToken: async () => "token",
+      recordCopyHold: state === "read-only queue" ? intent => queue.recordHold(intent, MASTER) : undefined,
+      prepareCopy,
+    })
+    vi.setSystemTime(new Date("2026-07-12T12:00:00Z"))
+    const job = await runBackup(source)
+    const prefix = job.backupFolder + "/"
+    expect(has(prefix + COPY_HOLD)).toBe(true)
+    expect(prepareCopy).toHaveBeenCalledOnce()
+    expect(queue.waiting(TENANT)).toBe(state === "queued")
+    db.close()
+    vi.setSystemTime(NOW)
+    await runBackup(engine)
+    expect(has(prefix + "metadata.json")).toBe(true)
+
+    const writer = new BlobWriter(fetch, "contoso", async () => "token")
+    db = new DatabaseSync(path)
+    const restarted = new CopyQueue(db)
+    await restarted.releaseHolds(TENANT, () => [MASTER], hold => writeStagingRecord(writer, hold, COPY_READY))
+    expect.soft(has(prefix + COPY_READY)).toBe(state === "out of space")
+    vi.setSystemTime(NOW.getTime() + 60_000)
+    await runBackup(engine)
+    expect(has(prefix + "metadata.json")).toBe(state !== "out of space")
+  } finally { if (db.isOpen) db.close() }
 })
 
 describe("retention progress validation", () => {
