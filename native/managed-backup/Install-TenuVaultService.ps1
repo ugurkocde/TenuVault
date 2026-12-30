@@ -54,23 +54,27 @@ function Assert-ProtectedPath([string]$Path, [switch]$ServiceData) {
     # Administrators, LocalSystem and TrustedInstaller. Ignore inherit-only creator rules.
     $trusted = @('S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
-        throw 'The installation must be owned by administrators or Windows.'
-    }
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
     if ($ServiceData) {
-        if (!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) {
-            throw 'Refusing to reuse an untrusted service data directory.'
-        }
+        $location = $Path -replace '[\x00-\x1f\x7f]', '?'
+        $repair = "Before reading pending recovery data, verify the snapshot and restore ownership by Administrators or SYSTEM. Disable inheritance and restrict write access to Administrators, SYSTEM and the tenant service, then retry."
+        if ($owner -notin @('S-1-5-32-544','S-1-5-18')) { throw "Unexpected owner $owner on $location. $repair" }
         # The service SID can retain Modify after removal. showsid also works without registration.
         $sid = (& sc.exe showsid $item.Name | Out-String) -match 'S-1-5-80-(?:[0-9]+-){4}[0-9]+'
-        if ($LASTEXITCODE -or !$sid) { throw 'Cannot verify the service data permissions.' }
+        if ($LASTEXITCODE -or !$sid) { throw "Cannot verify the service identity on $location (owner $owner). $repair" }
         $trusted = @('S-1-5-32-544','S-1-5-18',$Matches[0])
+    } elseif ($owner -notin $trusted) {
+        throw 'The installation must be owned by administrators or Windows.'
     }
     foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
             !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-            $rule.IdentityReference.Value -notin $trusted) { throw 'The installation must be administrator-controlled.' }
+            $rule.IdentityReference.Value -notin $trusted) {
+            if ($ServiceData) { throw "Unexpected write access for $($rule.IdentityReference.Value) on $location. $repair" }
+            throw 'The installation must be administrator-controlled.'
+        }
     }
+    if ($ServiceData -and !$acl.AreAccessRulesProtected) { throw "Inherited permissions on $location (owner $owner). $repair" }
 }
 function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdentifier]$Owner) {
     # Reset each child before descending. Existing files can have their own owner and explicit rules.
@@ -630,7 +634,13 @@ function Write-ServiceRecovery([string]$Snapshot, $Entries, $Registration, $Acl)
         $record.Image = $Registration.PathName
         $record.BackupsAcl = $Acl.Sddl
     }
-    [IO.File]::WriteAllText((Join-Path $Snapshot 'rollback.json'),($record | ConvertTo-Json -Depth 4))
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Depth 4))
+    $stream = [IO.File]::Open((Join-Path $Snapshot 'rollback.tmp'),'CreateNew','Write','None')
+    try {
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    Move-ServiceRecovery $Snapshot 'rollback.tmp' 'rollback.json'
 }
 function Move-ServiceRecovery([string]$Snapshot, [string]$From, [string]$To) {
     Invoke-ServiceFile { [IO.File]::Move((Join-Path $Snapshot $From),(Join-Path $Snapshot $To)) }
@@ -711,14 +721,14 @@ function Assert-ServiceRecovery([string]$Root, $Registration) {
     if (!(Test-Path -LiteralPath $Root -ErrorAction Stop)) { return }
     $directory = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
     if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected service directory $Root." }
-    Assert-ProtectedPath $Root -ServiceData
     foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory -Force -ErrorAction Stop) {
         if ($folder.Name -notmatch '^(switch|install)-') { continue }
         $snapshot = $folder.FullName
         if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the service snapshot directory.' }
         $manifest = Join-Path $snapshot 'rollback.json'
-        # Completed snapshots and snapshots from older installers have no pending manifest.
+        # Check only for presence until the root is trusted. Reinstalls can repair a loose ACL when no recovery is pending.
         if (!(Test-Path -LiteralPath $manifest -ErrorAction Stop)) { continue }
+        Assert-ProtectedPath $Root -ServiceData
         if ($folder.Name -notmatch '^(switch|install)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z') {
             throw 'Unexpected recovery folder name. Inspect the switch and install folders under the service data root before retrying.'
         }
@@ -743,7 +753,7 @@ function Assert-ServiceRecovery([string]$Root, $Registration) {
                     throw 'Invalid file entry.'
                 }
             }
-        } catch { throw "Damaged recovery manifest at $manifest. Preserve the current data. Keep a healthy service running or leave a stopped service disabled. Restore the manifest from a trusted copy before retrying. $_" }
+        } catch { throw "Damaged recovery manifest at $manifest. Preserve the current data. Keep a healthy service running or leave a stopped service disabled. Restore a trusted manifest or verify the entire live set against saved copies before moving the damaged manifest aside. $_" }
         try {
             foreach ($entry in $record.Files) {
                 if ($entry.Absent) {

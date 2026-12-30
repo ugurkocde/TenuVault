@@ -556,16 +556,19 @@ function Test-RoleProfiles {
                 $pending = Join-Path $folder ('install-' + [Guid]::NewGuid())
                 [void](New-Item $folder -ItemType Directory)
                 try {
+                    Assert-ServiceRecovery $folder $null
+                    [IO.File]::WriteAllText("$folder\managed.sqlite",'original')
+                    $files = Save-ServiceData $folder $pending
+                    Write-ServiceRecovery $pending $files $null $null
                     $refused = $false
-                    try { Assert-ServiceRecovery $folder $null } catch { $refused = $true }
-                    if (!$refused) { throw 'Accepted an inherited service data ACL' }
+                    try { Assert-ServiceRecovery $folder $null } catch {
+                        $refused = $_.Exception.Message.Contains($folder) -and $_.Exception.Message -like '*S-1-5-*Disable inheritance*'
+                    }
+                    if (!$refused) { throw 'Accepted an inherited service data ACL with pending recovery' }
                     & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
                     if ($LASTEXITCODE) { throw 'Cannot protect test data' }
                     & icacls.exe $folder /setowner '*S-1-5-32-544' | Out-Null
                     if ($LASTEXITCODE) { throw 'Cannot set test data owner' }
-                    [IO.File]::WriteAllText("$folder\managed.sqlite",'original')
-                    $files = Save-ServiceData $folder $pending
-                    Write-ServiceRecovery $pending $files $null $null
                     [IO.File]::Delete("$folder\managed.sqlite")
                     & $installer -TenantId $probe -Remove -Confirm:$false
                     $blocked = $false

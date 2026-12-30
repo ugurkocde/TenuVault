@@ -487,6 +487,32 @@ foreach ($point in ($pendingPoints + @('Start-ServiceGeneration $snapshot $start
     }
     try {
         [void][IO.Directory]::CreateDirectory($data)
+        # A loose data ACL is repairable until a manifest is published. A stopped
+        # writer can leave a temporary file, but no partially written rollback.json.
+        & {
+            function Assert-ProtectedPath($Path,[switch]$ServiceData) { if ($ServiceData) { throw 'Loose permissions' } }
+            $snapshot = Join-Path $data ('install-' + [Guid]::NewGuid())
+            $entries = Save-ServiceData $data $snapshot
+            & {
+                function Move-ServiceRecovery($Snapshot,$From,$To) {
+                    if ($From -ne 'rollback.tmp' -or $To -ne 'rollback.json') { throw 'Unexpected publication' }
+                    $saved = [IO.File]::ReadAllText((Join-Path $Snapshot $From)) | ConvertFrom-Json
+                    if ($saved.Files.Count -ne 7) { throw 'Incomplete temporary manifest' }
+                    throw 'Interrupted before rename'
+                }
+                try { Write-ServiceRecovery $snapshot $entries $null $null; throw 'Published without rename' }
+                catch { if ($_.Exception.Message -ne 'Interrupted before rename') { throw } }
+            }
+            if (Test-Path "$snapshot/rollback.json") { throw 'Published an interrupted manifest' }
+            [IO.File]::WriteAllText("$snapshot/rollback.tmp",'{')
+            Assert-RecoveryActions $false
+            Move-ServiceRecovery $snapshot 'rollback.tmp' 'rollback.json'
+            foreach ($operation in @({ Install-OrRemoveService },{ Invoke-TenantUpdate $id })) {
+                try { & $operation; throw 'Read pending recovery with loose permissions' }
+                catch { if ($_.Exception.Message -ne 'Loose permissions') { throw } }
+            }
+            Remove-Item -LiteralPath $snapshot -Recurse -Force
+        }
         foreach ($type in @('switch','install')) {
             $test = @{ Removed=$false }
             $snapshot = Join-Path $data ("$type-" + [Guid]::NewGuid())
