@@ -3405,7 +3405,10 @@
       "saveTenantReport": "Kiracı raporunu kaydet",
       "wordDocument": "Word belgesi",
       "chooseASecondaryDestination": "İkincil bir hedef seçin.",
-      "copyServiceHistoryIsUnavailable": "Rol modunda hizmet geçmişi kopyalanamaz. Paylaşılan yedekleri Geçmiş bölümünde açın."
+      "copyServiceHistoryIsUnavailable": "Rol modunda hizmet geçmişi kopyalanamaz. Paylaşılan yedekleri Geçmiş bölümünde açın.",
+      "anotherProfileManagesTheSchedule": "Bu kiracının Azure zamanlamasını başka bir profil yönetiyor.",
+      "anotherProfileManagesThisSchedule": "Bu zamanlamayı başka bir profil yönetiyor. Depolama ve kurtarma bölümünde Azure ayarları eşitlemesini inceleyin.",
+      "backupChoicesChangedCloseThis": "Yedekleme seçimleri değişti. Bu düzenleyiciyi kapatıp yeniden açın ve geçerli kapsamı gözden geçirin."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -9481,7 +9484,8 @@
       "turnsOffItsSettingsAre": "Şunu kapatır: {{1}}. İlgili ayarlar bu kiracı için artık yedeklenmez.",
       "typesInTheFileAre": "Dosyadaki {{1}} tür bu sürüm tarafından bilinmiyor ve dışarıda bırakılıyor.",
       "updatesOnThisComputerAre": "Bu bilgisayardaki güncelleştirmeler kuruluşunuz tarafından yönetiliyor.",
-      "whatIsBackedUp": "{{1}}: yedeklenenler"
+      "whatIsBackedUp": "{{1}}: yedeklenenler",
+      "chooseAnAzureSettingsAction": "Azure ayarları için bir işlem seçin."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Geçersiz kurulum tanılama olayı.",
@@ -14881,5 +14885,25 @@
     "channelsUpdated": "Bildirim kanalları kaydedildi.",
     "desktopReceipt": "Windows hesabı {{sid}} üzerinden masaüstü gönderimi, alınma zamanı {{time}}",
     "policyUnreadable": "Hizmet kayıtlı ilkeyi okuyamıyor. Bir yöneticiden yeniden kaydetmesini isteyin."
+  },
+  "azureSync": {
+    "accept": "Azure ayarlarını kullan",
+    "access": "Kendi hesabınızla oturum açın. Pro veya Enterprise planınızı ve Azure depolama hesabına erişiminizi kontrol edin.",
+    "busy": "Geçerli işlemin bitmesini bekleyin ve yeniden deneyin.",
+    "changed": "Profil veya paylaşılan ayarlar değişti. Yeniden karşılaştırın. Yönetici değiştirdiyseniz bu profilin bağlantısını kesip yeniden katılın.",
+    "compare": "Azure ile karşılaştır",
+    "consent": "Değişiklikler otomatik olarak eşitlenir. Devam etmeden önce dahil edilen türleri inceleyin. Yazma erişimini yalnızca güvenilir yöneticilere verin. Yinelenen zamanlamalar için Windows hizmetlerini ve Azure Automation’ı ayrıca kontrol edin.",
+    "description": "Hizmetleri ve yedekleme kapsamını Azure depolama hesabınız üzerinden diğer yöneticilerle paylaşın. Her yönetici ayrı oturum açar. Kimlik bilgileri ve izinler yerel kalır.",
+    "disconnect": "Bu profil ayarlarını korur ve kendi saklama süresini yeniden kullanır. Devam etmeden önce süreyi kontrol edin. Azure’daki dosya ve diğer profiller değişmez.",
+    "invalid": "Paylaşılan ayarlar geçersiz veya uyumsuz. Dosyayı kontrol edin ve uygulamayı güncelleyin.",
+    "member": "Masaüstü zamanlamasını ve Azure saklama süresini yayımlayan profil yönetir. Bu profil kişisel zamanlama çalıştırmaz veya eski yedekleri silmez.",
+    "owner": "Masaüstü zamanlamasını ve Azure saklama süresini bu profil yönetir.",
+    "publish": "Yayımla ve eşitlemeyi başlat",
+    "replace": "Paylaşılan kapsamı kendi kapsamımla değiştir",
+    "review": "Yedekleme seçenekleri farklı. İki sürümü karşılaştırıp hangisini tutacağınızı seçin.",
+    "schedule": "Katılmadan önce bu profilin kişisel zamanlamasını duraklatın.",
+    "title": "Azure ayarlarını eşitleme",
+    "damaged": "Bu profilin eşitleme kaydı bozuk. Masaüstü zamanlaması ve Azure temizliği engellendi. Yerel saklama süresini kontrol edin, bağlantıyı kesin ve yedek almadan önce yeniden katılın.",
+    "authority": "Bunlar yayımlayan profilin kişisel masaüstü ayarlarıdır. Windows hizmetinin kendi zamanlaması ve saklama süresi vardır. Yayımlayan bilgisayar çevrimdışıysa kimse otomatik olarak devralmaz. Bağımsız çalışmak için önce eski zamanlamayı devre dışı bırakın, yerel saklama süresini kontrol edin ve bu profilin bağlantısını kesin. Sahip değişmez."
   }
 }

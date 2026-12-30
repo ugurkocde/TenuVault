@@ -3405,7 +3405,10 @@
       "saveTenantReport": "Enregistrer le rapport du locataire",
       "wordDocument": "Document Word",
       "chooseASecondaryDestination": "Choisissez une destination secondaire.",
-      "copyServiceHistoryIsUnavailable": "La copie de l’historique du service est indisponible en mode rôles. Ouvrez les sauvegardes partagées dans l’historique."
+      "copyServiceHistoryIsUnavailable": "La copie de l’historique du service est indisponible en mode rôles. Ouvrez les sauvegardes partagées dans l’historique.",
+      "anotherProfileManagesTheSchedule": "Un autre profil gère la planification de ce locataire dans Azure.",
+      "anotherProfileManagesThisSchedule": "Un autre profil gère cette planification. Vérifiez la synchronisation des paramètres Azure dans Stockage et récupération.",
+      "backupChoicesChangedCloseThis": "Les choix de sauvegarde ont changé. Fermez cet éditeur, rouvrez-le et vérifiez le périmètre actuel."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Une affectation d'appareil inclut ce PC.",
@@ -9481,7 +9484,8 @@
       "turnsOffItsSettingsAre": "Désactive {{1}} : les paramètres associés ne sont plus sauvegardés pour ce locataire.",
       "typesInTheFileAre": "{{1}} types du fichier sont inconnus de cette version et sont exclus.",
       "updatesOnThisComputerAre": "Les mises à jour sur cet ordinateur sont gérées par votre organisation.",
-      "whatIsBackedUp": "{{1}} : éléments sauvegardés"
+      "whatIsBackedUp": "{{1}} : éléments sauvegardés",
+      "chooseAnAzureSettingsAction": "Choisissez une action pour les paramètres Azure."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Événement de diagnostic de configuration initiale non valide.",
@@ -14881,5 +14885,25 @@
     "channelsUpdated": "Canaux de notification enregistrés.",
     "desktopReceipt": "Envoi du bureau depuis le compte Windows {{sid}}, reçu le {{time}}",
     "policyUnreadable": "Le service ne peut pas lire la stratégie enregistrée. Demandez à un administrateur de la réenregistrer."
+  },
+  "azureSync": {
+    "accept": "Utiliser les paramètres Azure",
+    "access": "Connectez-vous personnellement et vérifiez votre offre Pro ou Enterprise et votre accès au compte de stockage Azure.",
+    "busy": "Attendez la fin de l’opération et réessayez.",
+    "changed": "Le profil ou les paramètres partagés ont changé. Comparez à nouveau. Si vous avez changé d’administrateur, déconnectez ce profil et rejoignez à nouveau le partage.",
+    "compare": "Comparer avec Azure",
+    "consent": "Les modifications se synchronisent automatiquement. Vérifiez les types inclus. Réservez les droits d’écriture aux administrateurs de confiance. Vérifiez séparément les services Windows et Azure Automation pour éviter les doublons.",
+    "description": "Partagez les services et le périmètre des sauvegardes via votre compte de stockage Azure. Chaque administrateur se connecte séparément. Les identifiants et autorisations restent locaux.",
+    "disconnect": "Ce profil conserve ses paramètres et reprend sa propre durée de conservation. Vérifiez-la avant de continuer. Le fichier Azure et les autres profils restent inchangés.",
+    "invalid": "Les paramètres partagés sont incorrects ou incompatibles. Vérifiez le fichier et mettez à jour l’application.",
+    "member": "Le profil de publication gère la planification du bureau et la conservation dans Azure. Ce profil ne lance aucune tâche personnelle et ne supprime pas les anciennes sauvegardes.",
+    "owner": "Ce profil gère la planification du bureau et la conservation dans Azure.",
+    "publish": "Publier et synchroniser",
+    "replace": "Remplacer le périmètre partagé par le mien",
+    "review": "Les choix de sauvegarde diffèrent. Comparez les versions et choisissez celle à conserver.",
+    "schedule": "Suspendez la planification personnelle de ce profil avant de rejoindre le partage.",
+    "title": "Synchronisation des paramètres Azure",
+    "damaged": "L’enregistrement de synchronisation de ce profil est endommagé. La planification du bureau et le nettoyage Azure sont bloqués. Vérifiez la rétention locale, déconnectez ce profil et rejoignez à nouveau la synchronisation avant toute sauvegarde.",
+    "authority": "Ces paramètres personnels concernent le bureau du profil qui les a publiés. Le service Windows a sa propre planification et sa propre rétention. Si l’ordinateur de publication est hors ligne, personne ne prend automatiquement le relais. Pour fonctionner séparément, désactivez d’abord l’ancienne planification, vérifiez la rétention locale et déconnectez ce profil. Le propriétaire reste le même."
   }
 }

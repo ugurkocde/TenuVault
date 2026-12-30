@@ -79,6 +79,17 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const denied = useTenantAccess(tenantId).reason("backup.run")
   const cloud = useCloudBackup(tenant, tenantId)
   const [scopeVersion, setScopeVersion] = useState(0)
+  const [joinedProfile, setJoinedProfile] = useState(false)
+  const account = tenant?.resources?.storageAccountName
+  useEffect(() => {
+    let current = true
+    setJoinedProfile(false)
+    if (!account || account.startsWith(LOCAL_STORAGE_PREFIX)) return
+    void bridge.settingsTransfer?.azure?.(tenantId, { action: "status" }).then(status => {
+      if (current && status.account === account) setJoinedProfile(status.enabled && !status.owner)
+    }).catch(() => undefined)
+    return () => { current = false }
+  }, [tenantId, account])
   const [runnerChoice, setRunnerChoice] = useState<"computer" | "azure" | null>(null)
   const runnerKind = runnerChoice ?? (openCloudSetup || cloud.config?.linked ? "azure" : "computer")
   const { schedules, error: schedulesError, loading: schedulesLoading, reload: reloadSchedules } = useSchedules()
@@ -94,8 +105,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   // Show the weekly fallback without rewriting the saved Pro recurrence on pause or resume.
   const displayed = useMemo(() => community && current?.fallbackWeekday !== undefined
     ? { tenantId, enabled: current.enabled, ...effectiveSchedule(current) } : current, [community, current, tenantId])
-  const draft = useMemo(() => edited ?? displayed ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
-    [edited, displayed, tenantId, planKnown, community])
+  const draft = useMemo(() => {
+    const saved = edited ?? displayed ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly")
+    // Joining from Settings can leave an older, unsaved draft in memory.
+    return joinedProfile && !current?.enabled ? { ...saved, enabled: false } : saved
+  }, [edited, displayed, tenantId, planKnown, community, joinedProfile, current?.enabled])
   const { enabled } = draft
   const checked = useMemo(() => validateScheduleDraft(draft), [draft])
   const [saving, setSaving] = useState(false)
@@ -247,6 +261,8 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
+        {joinedProfile && <NoticeCard summary={ui("azureSync.member")}
+          action={<Link to={settingsHref("storage") + "&tenant=" + encodeURIComponent(tenantId) + "#azure-settings-sync"} className={noticeActionClass}>{ui("azureSync.title")}</Link>} />}
         {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")}
           action={<Button variant="outline" size="sm" disabled={saving || schedulesLoading || !!schedulesError}
             onClick={() => void saveSchedule({ ...normalizeSchedule(current), enabled: false })}>{ui("settings.keepOff")}</Button>} />}
@@ -290,7 +306,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           action={<Button variant="outline" size="sm" onClick={reloadSchedules}>{ui("common.tryAgain")}</Button>} />}
 
         <label className="flex items-center gap-3 text-sm text-gray-800">
-          <input type="checkbox" className="h-4 w-4" checked={enabled} title={denied} disabled={!!denied || saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
+          <input type="checkbox" className="h-4 w-4" checked={enabled} title={denied} disabled={!!denied || saving || (joinedProfile && !enabled)} onChange={event => updateDraft({ enabled: event.target.checked })} />
           {ui("settings.backUpTenantNameAutomatically", { tenantName })}
         </label>
 
@@ -302,7 +318,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         <div className="space-y-2 border-t border-gray-100 pt-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!!denied || !dirty || showUpgradeNote || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
+            <Button disabled={!!denied || !dirty || (joinedProfile && enabled) || showUpgradeNote || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {ui("common.save")}
             </Button>
@@ -521,6 +537,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
   const [isSaved, setIsSaved] = useState(false)
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
   const [readerCoverage, setReaderCoverage] = useState<ScopeContext["readerCoverage"]>()
+  const [scopeVersion, setScopeVersion] = useState<string>()
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -532,6 +549,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
     bridge.backups.scope(tenantId).then((setting) => {
       setSelection(setting.selection ?? DEFAULT_SELECTION)
       setReaderCoverage(setting.readerCoverage)
+      setScopeVersion(setting.scopeVersion)
       setSaved(setting.scope)
       setScope(setting.scope)
       setIsSaved(setting.saved)
@@ -557,7 +575,8 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
   const save = async () => {
     setSaving(true)
     try {
-      const setting = await bridge.backups.setScope(tenantId, scope)
+      const setting = await bridge.backups.setScope(tenantId, scope, scopeVersion)
+      setScopeVersion(setting.scopeVersion)
       setSaved(setting.scope)
       setScope(setting.scope)
       setIsSaved(true)
@@ -606,7 +625,7 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {ui("common.save")}
             </Button>
-            <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setScope(saved); setEditingScope(false) }}>{ui("common.done")}</Button>
+            <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setScope(saved); setEditingScope(false); load() }}>{ui("common.done")}</Button>
             {empty && <span className="text-sm text-red-600">{ui("common.chooseAtLeastOneType")}</span>}
           </div>
         </div>

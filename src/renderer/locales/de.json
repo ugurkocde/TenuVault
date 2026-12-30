@@ -3405,7 +3405,10 @@
       "saveTenantReport": "Mandantenbericht speichern",
       "wordDocument": "Word-Dokument",
       "chooseASecondaryDestination": "Wählen Sie ein sekundäres Ziel.",
-      "copyServiceHistoryIsUnavailable": "Das Kopieren des Dienstverlaufs ist im Rollenmodus nicht verfügbar. Öffnen Sie gemeinsame Sicherungen im Verlauf."
+      "copyServiceHistoryIsUnavailable": "Das Kopieren des Dienstverlaufs ist im Rollenmodus nicht verfügbar. Öffnen Sie gemeinsame Sicherungen im Verlauf.",
+      "anotherProfileManagesTheSchedule": "Ein anderes Profil verwaltet den Zeitplan für diesen Mandanten in Azure.",
+      "anotherProfileManagesThisSchedule": "Ein anderes Profil verwaltet diesen Zeitplan. Prüfen Sie die Synchronisierung der Azure-Einstellungen unter „Speicher und Wiederherstellung“.",
+      "backupChoicesChangedCloseThis": "Die Sicherungsauswahl hat sich geändert. Schließen Sie diesen Editor, öffnen Sie ihn erneut und prüfen Sie den aktuellen Umfang."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -9481,7 +9484,8 @@
       "turnsOffItsSettingsAre": "Deaktiviert {{1}}: Die zugehörigen Einstellungen werden für diesen Mandanten nicht mehr gesichert.",
       "typesInTheFileAre": "{{1}} Typen in der Datei sind dieser Version nicht bekannt und werden ausgelassen.",
       "updatesOnThisComputerAre": "Updates auf diesem Computer werden von Ihrer Organisation verwaltet.",
-      "whatIsBackedUp": "{{1}}: was gesichert wird"
+      "whatIsBackedUp": "{{1}}: was gesichert wird",
+      "chooseAnAzureSettingsAction": "Wählen Sie eine Aktion für die Azure-Einstellungen."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Ungültiges Ereignis der Einrichtungsdiagnose.",
@@ -14881,5 +14885,25 @@
     "channelsUpdated": "Benachrichtigungskanäle gespeichert.",
     "desktopReceipt": "Desktop-Meldung von Windows-Konto {{sid}}, empfangen am {{time}}",
     "policyUnreadable": "Der Dienst kann die gespeicherte Richtlinie nicht lesen. Bitten Sie einen Administrator, sie erneut zu speichern."
+  },
+  "azureSync": {
+    "accept": "Azure-Einstellungen übernehmen",
+    "access": "Melden Sie sich persönlich an und prüfen Sie Ihren Pro- oder Enterprise-Tarif sowie den Zugriff auf das Azure-Speicherkonto.",
+    "busy": "Warten Sie, bis der aktuelle Vorgang beendet ist, und versuchen Sie es erneut.",
+    "changed": "Profil oder gemeinsame Einstellungen wurden geändert. Vergleichen Sie erneut. Bei einem Administratorwechsel trennen Sie dieses Profil und treten erneut bei.",
+    "compare": "Mit Azure vergleichen",
+    "consent": "Änderungen werden automatisch synchronisiert. Prüfen Sie die enthaltenen Typen. Geben Sie nur vertrauenswürdigen Administratoren Schreibzugriff. Prüfen Sie Windows-Dienste und Azure Automation separat auf doppelte Zeitpläne.",
+    "description": "Teilen Sie Dienste und Sicherungsumfang über Ihr Azure-Speicherkonto mit anderen Administratoren. Jeder meldet sich separat an. Anmeldedaten und Berechtigungen bleiben lokal.",
+    "disconnect": "Dieses Profil behält seine Einstellungen und nutzt wieder seine eigene Aufbewahrungsfrist. Prüfen Sie diese vorher. Die Datei in Azure und andere Profile bleiben unverändert.",
+    "invalid": "Die gemeinsamen Einstellungen sind ungültig oder inkompatibel. Prüfen Sie die Datei und aktualisieren Sie die App.",
+    "member": "Das veröffentlichende Profil verwaltet den Desktopzeitplan und die Azure-Aufbewahrung. Dieses Profil führt keinen eigenen Zeitplan aus und löscht keine alten Sicherungen.",
+    "owner": "Dieses Profil verwaltet den Desktopzeitplan und die Azure-Aufbewahrung.",
+    "publish": "Veröffentlichen und synchronisieren",
+    "replace": "Gemeinsamen Umfang durch meinen ersetzen",
+    "review": "Die Sicherungsauswahl weicht ab. Vergleichen Sie beide Versionen und wählen Sie eine aus.",
+    "schedule": "Pausieren Sie den persönlichen Zeitplan dieses Profils vor dem Beitritt.",
+    "title": "Azure-Einstellungen synchronisieren",
+    "damaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Desktopzeitplan und Azure-Bereinigung sind gesperrt. Prüfen Sie die lokale Aufbewahrung, trennen Sie die Verbindung und treten Sie vor der nächsten Sicherung erneut bei.",
+    "authority": "Dies sind die persönlichen Desktopeinstellungen des veröffentlichenden Profils. Der Windows-Dienst hat einen eigenen Zeitplan und eigene Aufbewahrungsregeln. Ist der veröffentlichende Computer offline, übernimmt niemand automatisch. Für den unabhängigen Betrieb deaktivieren Sie zuerst den alten Zeitplan, prüfen die lokale Aufbewahrung und trennen dieses Profil. Der Besitzer bleibt unverändert."
   }
 }

@@ -3405,7 +3405,10 @@
       "saveTenantReport": "Tenantrapport opslaan",
       "wordDocument": "Word-document",
       "chooseASecondaryDestination": "Kies een secundaire bestemming.",
-      "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis."
+      "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis.",
+      "anotherProfileManagesTheSchedule": "Een ander profiel beheert het schema voor deze tenant in Azure.",
+      "anotherProfileManagesThisSchedule": "Een ander profiel beheert dit schema. Controleer de synchronisatie van Azure-instellingen onder Opslag en herstel.",
+      "backupChoicesChangedCloseThis": "De back-upkeuzes zijn gewijzigd. Sluit deze editor, open deze opnieuw en controleer het huidige bereik."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -9481,7 +9484,8 @@
       "turnsOffItsSettingsAre": "Schakelt {{1}} uit: van de bijbehorende instellingen wordt voor deze tenant geen back-up meer gemaakt.",
       "typesInTheFileAre": "{{1}} typen in het bestand zijn niet bekend bij deze versie en worden weggelaten.",
       "updatesOnThisComputerAre": "Updates op deze computer worden beheerd door uw organisatie.",
-      "whatIsBackedUp": "{{1}}: waarvan een back-up wordt gemaakt"
+      "whatIsBackedUp": "{{1}}: waarvan een back-up wordt gemaakt",
+      "chooseAnAzureSettingsAction": "Kies een actie voor de Azure-instellingen."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Ongeldige gebeurtenis voor configuratiediagnose.",
@@ -14881,5 +14885,25 @@
     "channelsUpdated": "Meldingskanalen opgeslagen.",
     "desktopReceipt": "Desktopmelding van Windows-account {{sid}}, ontvangen op {{time}}",
     "policyUnreadable": "De service kan het opgeslagen beleid niet lezen. Vraag een beheerder het opnieuw op te slaan."
+  },
+  "azureSync": {
+    "accept": "Azure-instellingen gebruiken",
+    "access": "Meld u persoonlijk aan en controleer uw Pro- of Enterprise-abonnement en de toegang tot het Azure-opslagaccount.",
+    "busy": "Wacht tot de bewerking is voltooid en probeer het opnieuw.",
+    "changed": "Het profiel of de gedeelde instellingen zijn gewijzigd. Vergelijk opnieuw. Als u van beheerder bent gewisseld, koppelt u dit profiel los en neemt u opnieuw deel.",
+    "compare": "Vergelijken met Azure",
+    "consent": "Wijzigingen worden automatisch gesynchroniseerd. Controleer de opgenomen typen. Geef alleen vertrouwde beheerders schrijftoegang. Controleer Windows-services en Azure Automation apart op dubbele schema’s.",
+    "description": "Deel services en het back-upbereik met andere beheerders via uw Azure-opslagaccount. Elke beheerder meldt zich apart aan. Aanmeldgegevens en machtigingen blijven lokaal.",
+    "disconnect": "Dit profiel behoudt zijn instellingen en gebruikt weer zijn eigen bewaartermijn. Controleer deze voordat u doorgaat. Het bestand in Azure en andere profielen blijven ongewijzigd.",
+    "invalid": "De gedeelde instellingen zijn ongeldig of niet compatibel. Controleer het bestand en werk de app bij.",
+    "member": "Het publicerende profiel beheert het desktopschema en de bewaartermijn in Azure. Dit profiel voert geen persoonlijk schema uit en verwijdert geen oude back-ups.",
+    "owner": "Dit profiel beheert het desktopschema en de bewaartermijn in Azure.",
+    "publish": "Publiceren en synchroniseren",
+    "replace": "Gedeeld bereik vervangen door mijn bereik",
+    "review": "De back-upkeuzes verschillen. Vergelijk beide versies en kies welke u wilt behouden.",
+    "schedule": "Pauzeer het persoonlijke schema van dit profiel voordat u deelneemt.",
+    "title": "Azure-instellingen synchroniseren",
+    "damaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Desktopplanning en opschoning in Azure zijn geblokkeerd. Controleer de lokale bewaartermijn, verbreek de verbinding en sluit opnieuw aan voordat u back-ups maakt.",
+    "authority": "Dit zijn de persoonlijke desktopinstellingen van het publicerende profiel. De Windows-service heeft een eigen planning en bewaartermijn. Als de publicerende computer offline is, neemt niemand het automatisch over. Schakel voor zelfstandig gebruik eerst de oude planning uit, controleer de lokale bewaartermijn en koppel dit profiel los. De eigenaar blijft dezelfde."
   }
 }
