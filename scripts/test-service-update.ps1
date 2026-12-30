@@ -397,10 +397,32 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip'
 }
 $guide = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../docs-site/src/content/docs/getting-started/service-roles.md'))
 if (!$guide.Replace("`r","").Contains((Get-ServiceRecoveryCommands).Replace("`r",""))) { throw 'Recovery commands differ from the guide' }
+if (!$guide.Contains((Get-HealthyServiceCommand))) { throw 'Healthy service instructions differ from the guide' }
 $null = [scriptblock]::Create((Get-ServiceRecoveryCommands))
 
+# A failed final rename is cleanup only. Exercise the switch and its rollback with a real worker restart stub.
+foreach ($fault in @('yes','start')) {
+    [void][IO.Directory]::CreateDirectory("$root/Backups")
+    try {
+        $state = @{ Image=$line; Mode='delayed-auto'; Modes=@(); Read=$true; Running=$true; Stops=0; Changes=0 }
+        foreach ($file in $files.Keys) { [IO.File]::WriteAllText("$root/$file",$files[$file]) }
+        $vars = @{ params=@{TenantId=$id; AdministratorGroup='Administrators'; EnableRoles=$true}; original=$line; state=$state; fault=$fault; root=$root; preference='High' }
+        $failedCleanup = $command.Replace('try { Move-ServiceRecovery $Snapshot ''rollback.started.json'' ''rollback.complete.json'' }', "try { throw 'Access denied' }")
+        $failedCleanup = $failedCleanup.Replace('Write-Warning "$Outcome succeeded.', '$state.Warning = "$Outcome succeeded."; Write-Warning "$Outcome succeeded.')
+        $errorText = $null
+        try { Invoke-InstallerPromptTest $failedCleanup $vars 1 } catch { $errorText = $_.Exception.Message }
+        if ($fault -eq 'yes' -and ($errorText -or $state.Warning -ne 'Service change succeeded.')) { throw "Failed to report successful switch: $errorText" }
+        if ($fault -eq 'start' -and ($errorText -notlike '*start failed*' -or $errorText -like '*Rollback failed*' -or $state.Warning -ne 'Rollback succeeded.')) { throw "Failed to report successful rollback: $errorText" }
+        if (!$state.Running -or $state.Mode -ne 'delayed-auto' -or !(Test-Path "$root/switch-*/rollback.started.json")) { throw 'Cleanup failure prevented startup' }
+        [IO.File]::WriteAllText("$root/managed.sqlite",'healthy')
+        Assert-ServiceRecovery $root $null
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
 # Exit the switch at each mutation without entering its rollback handler.
-foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)','Set-ServiceImage $image')) {
+$pendingPoints = @('Write-ServiceRecovery $snapshot $saved $existing $oldAcl','Set-Acl -LiteralPath $history -AclObject $acl',
+    'Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)','Set-ServiceImage $image')
+foreach ($point in ($pendingPoints + @('Start-ServiceGeneration $snapshot $startMode','Start-CheckedService','Assert-RoleAccess $image $history $registration.Operator'))) {
     [void][IO.Directory]::CreateDirectory("$root/Backups")
     try {
         $state = @{ Image=$line; Mode='delayed-auto'; Modes=@(); Read=$true; Running=$true; Stops=0; Changes=0 }
@@ -408,7 +430,13 @@ foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-Access
         $vars = @{ params=@{TenantId=$id; AdministratorGroup='Administrators'; EnableRoles=$true}; original=$line; state=$state; fault='crash'; root=$root; preference='High' }
         Invoke-InstallerPromptTest ($command.Replace("        $point","        $point; return")) $vars 1
         $saved = Get-ChildItem $root -Directory -Filter 'switch-*'
-        if ($state.Mode -ne 'disabled' -or $state.Running -or !(Test-Path "$($saved.FullName)/rollback.json")) { throw "Unsafe crash at $point" }
+        if ($point -in $pendingPoints) {
+            if ($state.Mode -ne 'disabled' -or $state.Running -or !(Test-Path "$($saved.FullName)/rollback.json")) { throw "Unsafe crash at $point" }
+        } else {
+            if ($state.Mode -ne 'delayed-auto' -or !(Test-Path "$($saved.FullName)/rollback.started.json")) { throw "Stale guard at $point" }
+            [IO.File]::WriteAllText("$root/managed.sqlite",'healthy')
+            Assert-ServiceRecovery $root $null
+        }
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
 
@@ -424,6 +452,35 @@ foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-Access
     function Get-TenantServices {}
     function Get-ScheduledTask {}
     function Write-UpdateResult {}
+    function Assert-RecoveryActions([bool]$Blocked) {
+        # Stop just past the real guard in each caller, before signing checks or setup.
+        function Get-UpdateSignature { throw 'Passed guard' }
+        function Resolve-OperatorGroupSid { throw 'Passed guard' }
+        $EnableRoles = $true
+        $Remove = $ResetAccess = $false
+        foreach ($action in @('automatic','manual','switch','reinstall')) {
+            $registration = if ($action -ne 'reinstall') { @{ State='Running'; StartMode='Auto'; PathName=$line } }
+            $UpdateAll = $action -eq 'automatic'
+            try {
+                if ($action -in @('automatic','manual')) { Invoke-TenantUpdate $id } else { Install-OrRemoveService }
+                throw 'Expected a guard result'
+            } catch {
+                if ($Blocked) {
+                    if ($_.Exception.Message -notlike '*Unfinished service recovery*') { throw }
+                } elseif ($_.Exception.Message -ne 'Passed guard') { throw }
+            }
+        }
+    }
+    function Set-ServiceStartMode($Mode) { $test.Mode = $Mode }
+    function Stop-Service { $test.Stopped = $true }
+    function Wait-ServiceWorkers {}
+    function Start-CheckedService {
+        if ($test.Mode -ne 'auto') { throw 'Unexpected start mode' }
+        $test.Started = $true
+        [IO.File]::WriteAllText("$data/service.key",'only key')
+        [IO.File]::WriteAllText("$data/managed.sqlite",'healthy database')
+    }
+    function Register-UpdateTask { throw 'Should have interrupted before registration' }
     function Assert-RefusedRecovery($Operation,$Expected) {
         try { & $Operation; throw 'Recovery guard did not refuse' }
         catch { if (!$_.Exception.Message.Contains($snapshot) -or $_.Exception.Message -notlike $Expected) { throw } }
@@ -432,7 +489,7 @@ foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-Access
         [void][IO.Directory]::CreateDirectory($data)
         foreach ($type in @('switch','install')) {
             $test = @{ Removed=$false }
-            $snapshot = Join-Path $data "$type-test"
+            $snapshot = Join-Path $data ("$type-" + [Guid]::NewGuid())
             $database = Join-Path $data 'managed.sqlite'
             [IO.File]::WriteAllText($database,'original')
             $entries = Save-ServiceData $data $snapshot
@@ -460,7 +517,88 @@ foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-Access
             [IO.File]::WriteAllText($database,'later')
             Assert-ServiceRecovery $data $null
         }
-        $snapshot = Join-Path $data 'switch-old'
+        # Simulate both sides of each atomic move. Files may change as soon as startup is enabled.
+        foreach ($type in @('install','switch')) {
+            $test = @{ Mode='disabled' }
+            $EnableRoles = $false
+            $snapshot = Join-Path $data ("$type-" + [Guid]::NewGuid())
+            $registration = if ($type -eq 'switch') { @{ State='Running'; StartMode='Auto'; PathName=$line } }
+            $entries = Save-ServiceData $data $snapshot
+            Write-ServiceRecovery $snapshot $entries $registration @{Sddl='original'}
+            [IO.File]::WriteAllText("$data/deployment.json",'changed')
+            Assert-RecoveryActions $true
+            if ($type -eq 'install') {
+                $start = $text.IndexOf('        Start-ServiceGeneration $snapshot auto')
+                $end = $text.IndexOf('        Register-UpdateTask',$start)
+                # Execute the actual installation tail up to task registration, without catch.
+                & ([scriptblock]::Create($text.Substring($start,$end-$start)))
+                if (!$test.Started) { throw 'Skipped installation startup' }
+            } else {
+                Start-ServiceGeneration $snapshot auto
+                [IO.File]::WriteAllText("$data/managed.sqlite",'rebooted')
+                Assert-RecoveryActions $false
+                Start-CheckedService
+            }
+            Assert-RecoveryActions $false
+            if ([IO.File]::ReadAllText("$data/service.key") -ne 'only key') { throw 'Changed the current key' }
+            & {
+                function Move-ServiceRecovery { throw 'Rename blocked' }
+                try { Protect-ServiceRollback $snapshot; throw 'Missing rename failure' }
+                catch { if ($_.Exception.Message -ne 'Rename blocked') { throw } }
+            }
+            if ((Get-ServiceRecoverySteps $snapshot) -like '*Rename-Item*') { throw 'Suggested retiring a nonexistent pending manifest' }
+            Assert-RecoveryActions $false
+            Protect-ServiceRollback $snapshot
+            if (!$test.Stopped -or $test.Mode -ne 'disabled') { throw 'Rearmed without stopping' }
+            Assert-RecoveryActions $true
+            Restore-ServiceData $entries 3>$null
+            & {
+                function Move-ServiceRecovery { throw 'Rename blocked' }
+                try { Start-ServiceGeneration $snapshot auto; throw 'Ignored blocked startup' }
+                catch { if ($_.Exception.Message -ne 'Rename blocked') { throw } }
+            }
+            if ($test.Mode -ne 'disabled' -or !(Test-Path "$snapshot/rollback.json")) { throw 'Enabled before safely retiring guard' }
+            Start-ServiceGeneration $snapshot auto
+            [IO.File]::WriteAllText("$data/managed.sqlite",'updated after rollback')
+            Assert-RecoveryActions $false
+            Start-CheckedService
+            Assert-RecoveryActions $false
+            $warning = & {
+                function Move-ServiceRecovery { throw 'Access denied' }
+                Complete-ServiceRecovery $snapshot 'Rollback'
+            } 3>&1
+            if ($warning -notlike '*Rollback succeeded*rollback.started.json*') { throw 'Missing completion warning' }
+            Assert-RecoveryActions $false
+            Complete-ServiceRecovery $snapshot 'Rollback'
+            Assert-RecoveryActions $false
+        }
+        $registration = @{ State='Running'; StartMode='Auto'; PathName=$line }
+        # A stale manifest from an older installer can be retired without touching live data.
+        $snapshot = Join-Path $data ('install-' + [Guid]::NewGuid())
+        Write-ServiceRecovery $snapshot (Save-ServiceData $data $snapshot) $null $null
+        [IO.File]::WriteAllText("$data/service.key",'newer key')
+        & ([scriptblock]::Create((Get-HealthyServiceCommand)))
+        Assert-RecoveryActions $false
+        if ([IO.File]::ReadAllText("$data/service.key") -ne 'newer key') { throw 'Lost the healthy service key' }
+
+        # Invalid names must never be embedded in administrator commands, even as quoted strings.
+        $odd = 'switch-' + [char]0x2019 + ';sample;' + [char]0x2018
+        $invalid = Join-Path $data $odd
+        [void][IO.Directory]::CreateDirectory($invalid)
+        [IO.File]::WriteAllText("$invalid/rollback.json",'{}')
+        & {
+            function Assert-ProtectedPath($Path,[switch]$ServiceData) { if ($ServiceData) { throw 'Untrusted root' } }
+            foreach ($operation in @({ Install-OrRemoveService },{ Invoke-TenantUpdate $id })) {
+                try { & $operation; throw 'Read an untrusted root' }
+                catch { if ($_.Exception.Message -ne 'Untrusted root') { throw } }
+            }
+        }
+        try { Assert-ServiceRecovery $data $null; throw 'Accepted invalid folder name' }
+        catch {
+            if ($_.Exception.Message -notlike 'Unexpected recovery folder name*' -or $_.Exception.Message.Contains($odd)) { throw }
+        }
+        Remove-Item -LiteralPath $invalid -Recurse -Force
+        $snapshot = Join-Path $data ('switch-' + [Guid]::NewGuid())
         $null = Save-ServiceData $data $snapshot
         Assert-ServiceRecovery $data $null
         foreach ($broken in @('{','{}','{"Files":[],"WasRunning":false}')) {
@@ -477,7 +615,7 @@ Write-Output 'PASS switch crash points, recovery after removal, update guards, c
 # A failed first install has no previous key or database to restore.
 try {
     [void][IO.Directory]::CreateDirectory($root)
-    $snapshot = Join-Path $root 'install-test'
+    $snapshot = Join-Path $root ('install-' + [Guid]::NewGuid())
     $entries = Save-ServiceData $root $snapshot
     foreach ($file in @('service.key','state.bin','managed.sqlite','managed.sqlite-wal','deployment.json')) { [IO.File]::WriteAllText("$root/$file",$file) }
     Restore-ServiceData $entries
@@ -511,7 +649,7 @@ Write-Output 'PASS confirmation, dry run, snapshot integrity, failed switches, r
             foreach ($file in $files) { [IO.File]::WriteAllText("$root/$file","old-$file") }
             $started = $false
             try {
-                $entries = Save-ServiceData $root "$root/switch-test"
+                $entries = Save-ServiceData $root (Join-Path $root ('switch-' + [Guid]::NewGuid()))
                 foreach ($file in $files) { [IO.File]::WriteAllText("$root/$file","new-$file") }
                 $started = $true
                 Restore-ServiceData $entries 3>$null
@@ -533,7 +671,7 @@ Write-Output 'PASS full disk at every snapshot copy and rollback move'
 & {
     [void][IO.Directory]::CreateDirectory($root)
     $database = Join-Path $root 'managed.sqlite'
-    $snapshot = Join-Path $root 'switch-locked'
+    $snapshot = Join-Path $root ('switch-' + [Guid]::NewGuid())
     $saved = Join-Path $snapshot 'managed.sqlite'
     $lock = @{ Retries=0; Release=$true }
     function Start-Sleep([int]$Milliseconds) {

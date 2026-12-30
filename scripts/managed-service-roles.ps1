@@ -542,7 +542,11 @@ function Test-RoleProfiles {
                 if ($worker['managed.sqlite'] -and (Get-ServiceFileHash "$root\managed.sqlite") -ceq $worker['managed.sqlite']) {
                     throw 'Restored the failed database'
                 }
+                if (!(Test-Path "$root\switch-*\rollback.started.json") -or (Test-Path "$root\switch-*\rollback.json")) {
+                    throw 'Startup with a pending rollback manifest'
+                }
                 Start-Service -Name $name
+                Assert-ServiceRecovery $root (Get-CimInstance Win32_Service -Filter "Name='$name'")
                 if ((Get-HelperMode) -eq 'roles') { throw 'Injected health failure' }
             }
             # Exercise removal and reinstall against an isolated, unregistered installation snapshot.
@@ -552,6 +556,13 @@ function Test-RoleProfiles {
                 $pending = Join-Path $folder ('install-' + [Guid]::NewGuid())
                 [void](New-Item $folder -ItemType Directory)
                 try {
+                    $refused = $false
+                    try { Assert-ServiceRecovery $folder $null } catch { $refused = $true }
+                    if (!$refused) { throw 'Accepted an inherited service data ACL' }
+                    & icacls.exe $folder /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+                    if ($LASTEXITCODE) { throw 'Cannot protect test data' }
+                    & icacls.exe $folder /setowner '*S-1-5-32-544' | Out-Null
+                    if ($LASTEXITCODE) { throw 'Cannot set test data owner' }
                     [IO.File]::WriteAllText("$folder\managed.sqlite",'original')
                     $files = Save-ServiceData $folder $pending
                     Write-ServiceRecovery $pending $files $null $null
@@ -561,6 +572,18 @@ function Test-RoleProfiles {
                     try { & $installer -TenantId $probe -OperatorGroup Administrators -Confirm:$false }
                     catch { $blocked = $_.Exception.Message -like '*Unfinished service recovery*' -and $_.Exception.Message.Contains($pending) }
                     if (!$blocked -or !(Test-Path "$pending\rollback.json")) { throw 'Reinstallation bypassed pending recovery' }
+                    Move-ServiceRecovery $pending 'rollback.json' 'rollback.started.json'
+                    [IO.File]::WriteAllText("$folder\managed.sqlite",'newer')
+                    [IO.File]::WriteAllText("$folder\service.key",'only key')
+                    Assert-ServiceRecovery $folder $null
+                    Move-ServiceRecovery $pending 'rollback.started.json' 'rollback.json'
+                    $blocked = $false
+                    try { Assert-ServiceRecovery $folder $null } catch { $blocked = $_.Exception.Message -like '*Unfinished service recovery*' }
+                    if (!$blocked) { throw 'Rearmed snapshot did not block' }
+                    $snapshot = $pending
+                    & ([scriptblock]::Create((Get-HealthyServiceCommand)))
+                    Assert-ServiceRecovery $folder $null
+                    if ([IO.File]::ReadAllText("$folder\service.key") -ne 'only key') { throw 'Lost newer key' }
                 } finally { Remove-Item -LiteralPath $folder -Recurse -Force }
             }
             $mode = Get-ServiceStartMode $existing
