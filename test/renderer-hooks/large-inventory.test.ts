@@ -79,6 +79,33 @@ it.each([true, false])("preserves review during an outage and closes it on denia
   await act(async () => root!.render(comparison()))
   expect(button("Preview directory changes")).toBeUndefined()
 })
+it("keeps Cancel available after losing access until the active group restore settles", async () => {
+  let finish!: (response: Response) => void
+  const actions: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    const { action } = JSON.parse(init.body)
+    if (!action) return Response.json({ changes: [{ id: "team", change: "modified" }], examined: 1, unchanged: 0 })
+    actions.push(action)
+    if (action === "restore") return new Promise<Response>(resolve => { finish = resolve })
+    if (action === "cancel") return Response.json({ cancelled: true })
+    return Response.json({ runId: "run", fingerprint: "bound", rows: [{ key: "member", review: {
+      principal: { id: "p", name: "Member", type: "user" }, resource: { id: "team", name: "Team", type: "group" },
+      privilege: "member", scope: "tenant/group/team", approvals: [], notices: [], changes: [{ property: "present", before: false, after: true }],
+    } }] })
+  }))
+  const comparison = () => createElement(LargeComparison, { credentials, plan: "pro", backupId: "new", baseline: "old", folders: ["Groups"] })
+  await render(comparison())
+  await act(async () => button("Review this group")!.click())
+  await act(async () => button("Preview directory changes")!.click())
+  await act(async () => button("Execute approved changes or resume page")!.click())
+  reason.mockReturnValue("Entra restore required")
+  await act(async () => root!.render(comparison()))
+  await act(async () => button("Cancel directory restore")!.click())
+  expect(actions).toEqual(["preview", "restore", "cancel"])
+  await act(async () => finish(Response.json({ cancelled: true })))
+  expect(button("Cancel directory restore")).toBeUndefined()
+  expect(button("Review this group")!.disabled).toBe(true)
+})
 it("reads members on request and reviews the same group from its own category baseline", async () => {
   const calls: any[] = []
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {

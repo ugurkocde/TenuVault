@@ -164,13 +164,14 @@ interface MemberChanges { added: string[]; removed: string[]; addedCount: number
 function GroupReview({ tenant, baseline, id, plan, denied, unavailable, onBusyChange }: { denied?: string; unavailable: boolean; tenant: BackupTenant; baseline: string; id: string; plan: Plan | null; onBusyChange: (busy: boolean) => void }) {
   const ui = useUiText()
   const [opened, setOpened] = useState(false)
-  useEffect(() => { if (denied && !unavailable) setOpened(false) }, [denied, unavailable])
   const description = useId()
   const [busy, setBusy] = useState(false)
+  const close = !!denied && !unavailable && !busy
+  useEffect(() => { if (close) setOpened(false) }, [close])
   const reportBusy = useCallback((value: boolean) => { setBusy(value); onBusyChange(value) }, [onBusyChange])
   return <>
     {denied && <p id={description} className="ml-11 text-sm text-muted-foreground">{denied}</p>}
-    {opened && (!denied || unavailable)
+    {opened && !close
       ? <fieldset disabled={unavailable && !busy} className="min-w-0">
         <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen onBusyChange={reportBusy} />
       </fieldset>
