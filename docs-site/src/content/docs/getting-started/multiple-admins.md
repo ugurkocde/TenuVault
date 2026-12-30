@@ -55,6 +55,10 @@ The displayed schedule and cleanup settings belong to the publisher’s desktop 
   <figcaption>Select Azure settings sync to review the publisher’s settings.</figcaption>
 </figure>
 
+### Closed-app backups
+
+Before a closed-app run, TenuVault checks the publisher in Azure for due schedules. The checks share a five-second limit. A different publisher blocks the old profile’s scheduled backup. If the file is missing, the check times out or the admin’s sign-in cannot read it, the saved publisher can still run its backup, but automatic Azure cleanup is skipped for that run. Other profiles stay blocked. A Backup Reader alone cannot check the settings file or delete backups. To resume cleanup, open TenuVault, sign in personally, verify the publisher and run a complete backup with the admin’s sign-in.
+
 ### If the publisher is unavailable
 
 An offline publisher keeps ownership. Run manual backups or bring the original profile back online. To run independently, first retire the old schedule, check local retention and disconnect the replacement profile. It can then enable a personal schedule. Disconnecting alone leaves ownership unchanged.
@@ -66,7 +70,22 @@ An offline publisher keeps ownership. Run manual backups or bring the original p
 3. Have a storage administrator save a copy of the old settings file and remove only `tenant-metadata/<tenant-id>/backup-settings.json` if it still exists. Do not remove the container. On the replacement computer, compare and choose **Publish and start sync**. Confirm that this profile manages the schedule, then enable it.
 4. Refresh each remaining desktop and review the new publisher’s choices. A valid document with a different owner pauses personal scheduling and cleanup on previously joined profiles. Pause any saved personal schedule, compare and select **Use Azure settings**. Keep the old computer offline until its schedule has been disabled or its profile retired. Verify the next run in History.
 
-If a desktop cannot recognize a service, area or excluded type, sync pauses without rewriting the file. Update the app on all computers. The publisher’s existing schedule continues and followers stay protected. If an identifier has been retired, agree on the replacement coverage before republishing.
+### Recover from a changed or missing file
+
+A different publisher ID triggers a warning. A container writer can change that ID. If you did not expect this, check who changed the file before accepting anything. Stop scheduled runs, review storage access and verify the intended publisher and coverage with the other admins. Ask a storage administrator to restore a trusted copy if necessary. Even after restoring the original file, each profile that detected a different publisher must choose **Compare with Azure**, verify both lists and select **Use Azure settings**. Pause any saved personal schedule before joining another publisher.
+
+If the file is missing, comparing cannot recreate it while the profile is joined. Ask the storage administrator to restore the file or follow the replacement steps above. If a restored older revision is refused, check local retention and pause schedules before disconnecting, comparing and rejoining. A missing file leaves the original publisher’s schedule active.
+
+### Recover from a retired type
+
+If a desktop cannot recognize a service, area or excluded type, sync pauses without rewriting the file. The publisher’s existing schedule continues and followers stay protected. Update all computers first. If only the local copy contains an obsolete identifier, choose **Compare with Azure**, check the current lists and select **Use Azure settings**.
+
+If the shared file still contains a retired identifier, use this procedure.
+
+1. Pause schedules and backup runs. Agree on the current coverage, including any renamed replacement type, and check retention on the publisher.
+2. On the publisher, disconnect sync. In **Services and permissions** and **What to back up**, save the intended services, areas and exclusions using the current app.
+3. Have the storage administrator archive and remove only `tenant-metadata/<tenant-id>/backup-settings.json`. On the same publisher, choose **Compare with Azure**, verify the included types and select **Publish and start sync**.
+4. Refresh every other profile, verify the new publisher and select **Compare with Azure** and **Use Azure settings**. Resume only the chosen publisher’s schedule.
 
 If TenuVault reports a damaged local sync record, it blocks scheduled runs and automatic Azure cleanup. Check retention, disconnect, then compare and rejoin before running backups. A missing record looks like a profile that never joined. After a reset or reinstall, check sync before scheduling backups or starting cleanup.
 
