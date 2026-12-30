@@ -82,10 +82,10 @@ it.skipIf(!command)("syncs two desktop profiles in a disposable Azure container"
   expect((await request(control, "HEAD")).status).toBe(404)
   await a.review()
   expect(a.events.at(-1)?.code).toBe("ContainerNotFound")
-  const creation = await request(control, "PUT", { "x-ms-meta-tvsrun": run })
-  expect(creation.status).toBe(201)
-  created = true
   try {
+    const creation = await request(control, "PUT", { "x-ms-meta-tvsrun": run })
+    expect(creation.status).toBe(201)
+    created = true
     await b.review()
     expect(b.events.at(-1)?.code).toBe("BlobNotFound")
     // Start the competing publisher while the first publisher has a pending create.
@@ -136,9 +136,41 @@ it.skipIf(!command)("syncs two desktop profiles in a disposable Azure container"
     expect((await request(path, "HEAD")).headers.get("etag")).toBe(write.headers.get("etag"))
   } finally {
     const check = await request(control, "HEAD")
-    expect(check.headers.get("x-ms-meta-tvsrun")).toBe(run)
-    const etag = check.headers.get("etag")
-    expect(etag).toBeTruthy()
-    expect((await request(control, "DELETE", { "If-Match": etag! })).status).toBe(202)
+    if (created || check.status !== 404) {
+      expect(check.status).toBe(200)
+      expect(check.headers.get("x-ms-meta-tvsrun")).toBe(run)
+      const modified = check.headers.get("last-modified")
+      expect(modified).toBeTruthy()
+      expect((await request(control, "DELETE", { "If-Unmodified-Since": modified! })).status).toBe(202)
+    }
   }
 }, 300_000)
+
+const deniedAccount = process.env.TV_SYNC_DENIED_ACCOUNT ?? ""
+it.skipIf(!command || !deniedAccount)("refuses a real unauthorized read without attempting any writes", async () => {
+  if (!isGuid(tenant) || !/^[a-z0-9]{3,24}$/.test(deniedAccount) || deniedAccount === account) {
+    throw new Error("Choose a separate lab storage account without blob read access")
+  }
+  const store = memoryStore()
+  const clientId = randomUUID()
+  const requests: string[] = []
+  let refusal = 0
+  const sync = new AzureSettings({
+    store, scopes: new BackupScopes(store), modules: new ModuleSettings(store), token,
+    connection: () => ({ account: deniedAccount, clientId, homeAccountId: clientId }),
+    policy: () => ({ schedule: null, retentionDays: 30, retentionMonths: 0, retentionYears: 0 }),
+    busy: () => false, changed: () => {}, authorize: async () => {}, audit: (_, change) => change(),
+    fetch: async (url, init) => {
+      requests.push(init?.method ?? "GET")
+      if (init?.method !== "GET" || String(url) !== `https://${deniedAccount}.blob.core.windows.net/tenant-metadata/${tenant}/backup-settings.json`) {
+        throw new Error("Unexpected request")
+      }
+      const result = await fetch(url, init)
+      refusal = result.status
+      return result
+    },
+  })
+  expect(await sync.run(tenant, { action: "review" })).toMatchObject({ problem: "access", enabled: false })
+  expect(requests).toEqual(["GET"])
+  expect(refusal).toBe(403)
+})
