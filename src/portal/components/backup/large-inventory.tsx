@@ -165,15 +165,20 @@ function GroupReview({ tenant, baseline, id, plan, denied, unavailable, onBusyCh
   const ui = useUiText()
   const [opened, setOpened] = useState(false)
   const description = useId()
-  const [busy, setBusy] = useState(false)
-  const close = !!denied && !unavailable && !busy
+  const [activity, setActivity] = useState<"idle" | "busy" | "restore">("idle")
+  const [keepResult, setKeepResult] = useState(false)
+  const busy = activity !== "idle"
+  const lostAccess = !!denied && !unavailable
+  useLayoutEffect(() => { if (lostAccess && activity === "restore") setKeepResult(true) }, [lostAccess, activity])
+  const close = lostAccess && !busy && !keepResult
   useEffect(() => { if (close) setOpened(false) }, [close])
-  const reportBusy = useCallback((value: boolean) => { setBusy(value); onBusyChange(value) }, [onBusyChange])
+  const reportBusy = useCallback((value: boolean, restoring: boolean) => { setActivity(restoring ? "restore" : value ? "busy" : "idle"); onBusyChange(value) }, [onBusyChange])
   return <>
     {denied && <p id={description} className="ml-11 text-sm text-muted-foreground">{denied}</p>}
     {opened && !close
-      ? <fieldset disabled={unavailable && !busy} className="min-w-0">
-        <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen onBusyChange={reportBusy} />
+      ? <fieldset disabled={unavailable && !busy && !keepResult} className="min-w-0">
+        <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen active={!keepResult} resultOnly={keepResult && !busy} onBusyChange={reportBusy} />
+        {keepResult && !busy && <Button className="ml-11" size="sm" variant="outline" onClick={() => { setKeepResult(false); setOpened(false) }}>{ui("common.close")}</Button>}
       </fieldset>
       : <GatedButton disabled={!!denied} aria-describedby={denied ? description : undefined} className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>}
   </>

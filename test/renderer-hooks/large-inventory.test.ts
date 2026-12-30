@@ -79,15 +79,19 @@ it.each([true, false])("preserves review during an outage and closes it on denia
   await act(async () => root!.render(comparison()))
   expect(button("Preview directory changes")).toBeUndefined()
 })
-it("keeps Cancel available after losing access until the active group restore settles", async () => {
+it.each([
+  [{ cancelled: true }, "Directory restore cancelled"],
+  [{ status: "partial", outcomes: [{ key: "member", state: "applied", targetId: "member-id" }] }, "member-id"],
+] as const)("keeps Cancel and then a read-only result after losing group restore access (%j)", async (result, expected) => {
   let finish!: (response: Response) => void
+  let acknowledge!: (response: Response) => void
   const actions: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
     const { action } = JSON.parse(init.body)
     if (!action) return Response.json({ changes: [{ id: "team", change: "modified" }], examined: 1, unchanged: 0 })
     actions.push(action)
     if (action === "restore") return new Promise<Response>(resolve => { finish = resolve })
-    if (action === "cancel") return Response.json({ cancelled: true })
+    if (action === "cancel") return new Promise<Response>(resolve => { acknowledge = resolve })
     return Response.json({ runId: "run", fingerprint: "bound", rows: [{ key: "member", review: {
       principal: { id: "p", name: "Member", type: "user" }, resource: { id: "team", name: "Team", type: "group" },
       privilege: "member", scope: "tenant/group/team", approvals: [], notices: [], changes: [{ property: "present", before: false, after: true }],
@@ -102,8 +106,15 @@ it("keeps Cancel available after losing access until the active group restore se
   await act(async () => root!.render(comparison()))
   await act(async () => button("Cancel directory restore")!.click())
   expect(actions).toEqual(["preview", "restore", "cancel"])
-  await act(async () => finish(Response.json({ cancelled: true })))
+  await act(async () => finish(Response.json(result)))
+  await act(async () => acknowledge(Response.json({ cancelled: true })))
   expect(button("Cancel directory restore")).toBeUndefined()
+  expect(container.textContent).toContain(expected)
+  expect(button("Preview directory changes")).toBeUndefined()
+  expect(button("Execute approved changes or resume page")).toBeUndefined()
+  expect(button("Review this group")).toBeUndefined()
+  await act(async () => button("Close")!.click())
+  expect(container.textContent).not.toContain(expected)
   expect(button("Review this group")!.disabled).toBe(true)
 })
 it("reads members on request and reviews the same group from its own category baseline", async () => {
