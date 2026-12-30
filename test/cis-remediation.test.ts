@@ -196,6 +196,33 @@ describe("CIS remediation deploy", () => {
     } finally { saveWorkspace(old) }
   })
 
+  it("allows rollback when a new exception blocks retry of an interrupted write", async () => {
+    const context = setup()
+    const { deps, tenant } = context
+    const old = loadWorkspace(TENANT_A, "cis-benchmarks")
+    const policy = tenant.addPolicy({ name: "One", settings: [setting(DEF_A, "off")] })
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: String(policy.id), policyName: "One", value: null }] })]
+    const pack = policies.map(p => ({ ...p, provenance: { benchmark: "synthetic", version: "1.0", level: "Level 1" } }))
+    const deployment = await planCisRemediation(deps, TENANT_A, { title: "Test", reference: "synthetic 1.0", policies: pack, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+    const { approved } = await approveFlow(context, deployment.id)
+    const post = (action: string) => call(cisRoutes(deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action, contentHash: approved.contentHash, confirm: true })
+    // Restore the journal as it stood when the PUT was sent, before its response was recorded.
+    let interrupted = approved
+    tenant.failWrite = () => { interrupted = getChangeSet(deps, TENANT_A, approved.id); return "lost" }
+    expect((await post("apply")).body.changeSet.status).toBe("uncertain")
+    deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, approved.id, () => interrupted, { actor: null, reason: "Interrupted during PUT" })
+    expect(interrupted).toMatchObject({ status: "applying", preChange: expect.anything(), results: { "op-1": { status: "writing" } } })
+    try {
+      saveWorkspace({ ...old, exceptions: [{ id: "exc-1", benchmark: "synthetic", version: "1.0", level: 1, policyName: "Fakebook Alpha", settingId: DEF_A, owner: "Owner", reason: "Accepted", expiresOn: "2099-01-01", createdAt: "2026-01-01T00:00:00.000Z" }] })
+      const blocked = { status: 409, body: { error: expect.stringContaining("active CIS exception") } }
+      expect(await post("retry")).toMatchObject(blocked)
+      expect(getChangeSet(deps, TENANT_A, approved.id)).toMatchObject({ status: "uncertain", attempts: 1, preChange: interrupted.preChange, results: interrupted.results, review: approved.review })
+      expect(await post("retry")).toMatchObject(blocked)
+      expect(await post("rollback-create")).toMatchObject({ status: 200, body: { changeSet: { status: "in-review", rollbackOf: approved.id } } })
+      expect(tenant.writeCount()).toBe(1)
+    } finally { saveWorkspace(old) }
+  })
+
   it("checks a legacy plan against its saved assessment and refuses an unverifiable source", async () => {
     const { deps, tenant } = setup()
     const old = loadWorkspace(TENANT_A, "cis-benchmarks")
