@@ -3411,7 +3411,7 @@
       "backupChoicesChangedCloseThis": "Backup choices changed. Close this editor, reopen it and review the current scope.",
       "thisProfilesSyncRecordIsDamaged": "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery.",
       "theAzureSettingsFileNames": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file.",
-      "couldNotConfirmAzureSettings": "Could not confirm Azure settings ownership"
+      "couldNotConfirmAzureSettings": "Could not confirm Azure settings ownership. Skipping Azure cleanup for affected scheduled backups."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -4166,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Older backups were kept because this backup is incomplete.",
       "olderBackupsWereKeptThe": "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.",
       "olderBackupsWereKeptWhile": "Older backups were kept while secondary copies await staging.",
+      "olderBackupsPublisherUnconfirmed": "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.",
+      "olderBackupsFollower": "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.",
       "onlyAVerifiedCompleteMixed": "Only a verified complete mixed run can be exported",
       "onlyCompleteBackupsWithItem": "Only complete backups with item metadata can be imported",
       "onlyCompleteLargeBackupsCan": "Only complete large backups can be exported or imported",
@@ -14911,6 +14913,7 @@
     "replaced": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file. Pause your schedule, compare the choices and select Use Azure settings after verification.",
     "update": "Update the app to recognize these backup choices. If a type was retired, ask the publisher to remove it from the shared file. Local choices are unchanged.",
     "republish": "The previous Azure file is missing. Publishing makes this profile responsible for scheduling and cleanup. First retire the previous publisher and check retention.",
+    "rollback": "The Azure settings file is older or its contents changed without a new revision. Verify the file, pause schedules and check retention. Disconnect sync, compare and select Use Azure settings to rejoin.",
     "missing": "The Azure settings file is missing. Ask the publisher to restore the file or coordinate a new publication. Check retention before disconnecting to republish."
   }
 }

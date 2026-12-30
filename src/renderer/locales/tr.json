@@ -3411,7 +3411,7 @@
       "backupChoicesChangedCloseThis": "Yedekleme seçimleri değişti. Bu düzenleyiciyi kapatıp yeniden açın ve geçerli kapsamı gözden geçirin.",
       "thisProfilesSyncRecordIsDamaged": "Bu profilin eşitleme kaydı bozuk. Depolama ve kurtarma bölümünde Azure ayarları eşitlemesini kontrol edin.",
       "theAzureSettingsFileNames": "Azure ayarları dosyasında farklı bir yayımlayan profil belirtiliyor. Bunu beklemiyorsanız dosyayı kimin değiştirdiğini kontrol edin.",
-      "couldNotConfirmAzureSettings": "Azure ayarlarının sahibi doğrulanamadı"
+      "couldNotConfirmAzureSettings": "Azure ayarlarını yayımlayan profil doğrulanamadı. Etkilenen zamanlanmış yedeklemelerde Azure temizliği atlanacak."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -4166,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Bu yedekleme eksik olduğu için eski yedekler tutuldu.",
       "olderBackupsWereKeptThe": "Eski yedekler tutuldu: Backup Reader, Azure Storage'dan yedek silemez. Bir yöneticinin oturumuyla yapılan bir sonraki yedekleme, süresi dolan yedekleri kaldırır.",
       "olderBackupsWereKeptWhile": "İkincil kopyalar hazırlanmayı beklerken eski yedekler tutuldu.",
+      "olderBackupsPublisherUnconfirmed": "Azure ayarlarını yayımlayan profil doğrulanamadığı için eski yedekler tutuldu. TenuVault’u açın ve Azure ayarları eşitlemesini kontrol edin.",
+      "olderBackupsFollower": "Bu profil Azure temizliğini yönetmediği için eski yedekler tutuldu. Azure ayarları eşitlemesini kontrol edin.",
       "onlyAVerifiedCompleteMixed": "Yalnızca doğrulanmış, eksiksiz bir karma çalıştırma dışarı aktarılabilir",
       "onlyCompleteBackupsWithItem": "Yalnızca öğe meta verileri içeren tam yedekler içeri aktarılabilir",
       "onlyCompleteLargeBackupsCan": "Yalnızca eksiksiz büyük yedekler dışarı veya içeri aktarılabilir",
@@ -14911,6 +14913,7 @@
     "replaced": "Azure ayarları dosyasında farklı bir yayımlayan profil belirtiliyor. Bunu beklemiyorsanız dosyayı kimin değiştirdiğini kontrol edin. Zamanlamanızı duraklatın, seçenekleri karşılaştırın ve doğruladıktan sonra Azure ayarlarını kullanın.",
     "update": "Bu yedekleme seçeneklerini tanımak için uygulamayı güncelleyin. Bir tür kullanımdan kaldırıldıysa yayımlayan kişiden bu türü paylaşılan dosyadan kaldırmasını isteyin. Yerel seçimleriniz korundu.",
     "republish": "Önceki Azure dosyası eksik. Yayımlarsanız zamanlamayı ve temizliği bu profil yönetir. Önce eski profili devre dışı bırakın ve saklama süresini kontrol edin.",
+    "rollback": "Azure ayarları dosyası daha eski veya içeriği yeni bir revizyon olmadan değişmiş. Dosyayı doğrulayın, zamanlamaları duraklatın ve saklama süresini kontrol edin. Eşitleme bağlantısını kesin, ayarları karşılaştırın ve “Azure ayarlarını kullan” ile yeniden katılın.",
     "missing": "Azure ayarları dosyası eksik. Yayımlayan kişiden dosyayı geri yüklemesini isteyin veya yeniden yayımlamayı birlikte planlayın. Yeniden yayımlamak için bağlantıyı kesmeden önce saklama süresini kontrol edin."
   }
 }

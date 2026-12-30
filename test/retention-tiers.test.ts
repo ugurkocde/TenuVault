@@ -7,7 +7,7 @@ import { desktopRetention } from "./helpers/azure-retention"
 import { AzureSettings } from "../src/main/settings-transfer/azure"
 import { BackupScopes } from "../src/main/backup/scopes"
 import { ModuleSettings } from "../src/main/services/settings"
-import { BackupEngine } from "../src/main/backup/engine"
+import { BackupEngine, type BackupEngineDeps } from "../src/main/backup/engine"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { retentionBackupTime, savedRetentionPolicy, selectRetentionTiers } from "../src/shared/backup-retention"
 import type { RetentionLimits } from "../src/main/backup/retention-budget"
@@ -39,7 +39,8 @@ function azure(options: {
   prepareCopy?: (intent: { jobId: string }) => void
   onQueued?: (job: { id: string; tenantId: string; storageAccountName: string }) => void
   retentionRevoked?: (jobId: string) => boolean
-  holdRetention?: (tenant: string, jobId: string) => boolean
+  holdRetention?: BackupEngineDeps["holdRetention"]
+  reader?: boolean
   governedRetention?: (id: string, account: string) => Promise<number | undefined>
   sharedRetention?: (days: number) => Promise<number>
   override?: (method: string, name: string, url: URL) => Response | undefined
@@ -92,6 +93,7 @@ function azure(options: {
     getToken: async () => { registerStorageToken("token", TENANT); return jwt({ scp: "Policy.Read.All" }) },
     services: () => ({ services: ["intune", "entra"] }),
     retentionDays: () => settings.days,
+    unattendedTokens: () => options.reader ? { mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }), storage: async () => "token" } : null,
     governedRetention: options.governedRetention,
     retentionRevoked: options.retentionRevoked,
     prepareCopy: options.prepareCopy, onQueued: options.onQueued, holdRetention: options.holdRetention,
@@ -122,7 +124,7 @@ function azure(options: {
     undo = registerTestTypes(types.includes(FOLDERS[1]!) ? [largeType] : [])
     vi.setSystemTime(new Date(time))
     registerStorageToken("token", TENANT)
-    const job = engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso", scope: { excluded: INTUNE_TYPES.filter(type => !types.includes(type.folder)).map(type => type.folder) } })
+    const job = engine.start({ trigger: options.reader ? "scheduled" : "manual", tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso", scope: { excluded: INTUNE_TYPES.filter(type => !types.includes(type.folder)).map(type => type.folder) } })
     await engine.waitForJob(job)
     expect(job.status, job.log.join("\n")).toBe("Completed")
     return job
@@ -715,4 +717,18 @@ it("keeps the manifest when the publisher changes after the first payload deleti
   await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
   expect(f.calls.filter(call => call.startsWith("DELETE "))).toHaveLength(1)
   expect(f.saved.has(f.key(older.ordinary + "/metadata.json"))).toBe(true)
+})
+
+it.each([
+  ["unconfirmed", false, "publisher could not be confirmed"],
+  ["follower", false, "this profile does not manage Azure cleanup"],
+  ["unconfirmed", true, "Backup Reader cannot delete"],
+  [true, false, "secondary copies await staging"],
+] as const)("explains cleanup holds in the log and history (%s, reader %s)", async (hold, reader, message) => {
+  const f = azure({ holdRetention: () => hold, reader })
+  const job = await f.run("2026-11-20T12:00:00Z", ["DeviceCategories"])
+  expect(logOf(job)).toContain(message)
+  expect(job.results?.notices).toContainEqual({ level: "info", message: expect.stringContaining(message) })
+  if (hold !== true) expect(logOf(job)).not.toContain("secondary copies await staging")
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
 })

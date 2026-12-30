@@ -190,7 +190,7 @@ it("blocks cross-tenant, unexpected, oversized, rolled back, missing and unreada
   remote.replace("x".repeat(65537))
   expect(await user.refresh()).toMatchObject({ problem: "invalid" })
   remote.replace(JSON.stringify(doc))
-  expect(await user.refresh()).toMatchObject({ problem: "changed" })
+  expect(await user.refresh()).toMatchObject({ problem: undefined })
   remote.replace("")
   expect(await user.refresh()).toMatchObject({ problem: "missing" })
   remote.offline()
@@ -377,6 +377,7 @@ it("requires review of a repaired remote document when only the saved baseline i
   await a.choose("publish")
   await b.choose("accept")
   const name = "azureBackupChoices." + tenant + ".teststore"
+  remote.replace(JSON.stringify({ ...remote.read(), revision: 2 }))
   for (const user of [a, b]) {
     const saved = JSON.parse(user.store.get(name)!)
     saved.document.coverage.scope.excluded.push("RetiredType")
@@ -388,7 +389,7 @@ it("requires review of a repaired remote document when only the saved baseline i
     expect(user.store.get(name)).not.toContain("RetiredType")
     expect((await user.refresh()).problem).toBeUndefined()
   }
-  expect(remote.read().revision).toBe(1)
+  expect(remote.read().revision).toBe(2)
 })
 
 it("warns once on publisher change, reports the current error and requires review even after restoration", async () => {
@@ -413,7 +414,7 @@ it("warns once on publisher change, reports the current error and requires revie
 
 it("bounds all closed-app ownership reads and ignores a late token", async () => {
   const remote = blob(), user = profile(remote, "A")
-  await user.sync.refreshDue([tenant])
+  expect(await user.sync.refreshDue([tenant])).toEqual([])
   expect(user.token).not.toHaveBeenCalled()
   await user.choose("publish")
   remote.fetch.mockClear()
@@ -427,6 +428,7 @@ it("bounds all closed-app ownership reads and ignores a late token", async () =>
     expect(done).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     await wait
+    expect(done).toHaveBeenCalledWith([tenant])
     expect(user.sync.holdClosedAppCleanup(tenant, "teststore")).toBe(true)
     release("delegated")
     await vi.advanceTimersByTimeAsync(1)
@@ -464,11 +466,61 @@ it.each(["replaced", "offline", "reader", "lost profile", "confirmed"])("checks 
   scheduler.set({ tenantId: tenant, enabled: true, frequency: "daily", time: "02:00" })
   now = new Date(2026, 9, 10, 3)
   const tick = source.slice(source.indexOf("tick: async () => {", source.indexOf("await runHeadless({")), source.indexOf("drain: async () => {", source.indexOf("await runHeadless({")))
+  const logScheduledRun = vi.fn()
   await runInNewContext("({" + tick + "}).tick()", {
-    scheduler, azureSettings: user.sync, preferences: { get: () => ({ closedAppBackups: true }) }, initialReconciliation: Promise.resolve(),
+    logScheduledRun, scheduler, azureSettings: user.sync, preferences: { get: () => ({ closedAppBackups: true }) }, initialReconciliation: Promise.resolve(),
   })
+  if (scenario === "offline" || scenario === "reader") {
+    expect(logScheduledRun).toHaveBeenCalledWith(expect.stringContaining("Skipping Azure cleanup"))
+    expect(hooks.holdRetention(tenant, "job")).toBe("unconfirmed")
+  } else expect(logScheduledRun).not.toHaveBeenCalled()
+  if (scenario === "lost profile") expect(notifyFailure.mock.calls[0]?.[2]).toContain("damaged")
   expect(start).toHaveBeenCalledTimes(blocked ? 0 : 1)
   expect(remove).toHaveBeenCalledTimes(scenario === "confirmed" ? 1 : 0)
   expect(notifyFailure).toHaveBeenCalledTimes(blocked ? 1 : 0)
   expect(scheduler.stored()[0]?.lastStatus).toBe(blocked ? "Failed" : "Completed")
+})
+
+it("updates only the ETag after an identical restore and refuses conflicting or older revisions", async () => {
+  const remote = blob(), owner = profile(remote, "A"), follower = profile(remote, "B")
+  await owner.choose("publish")
+  const first = remote.read()
+  owner.policy.retentionDays++
+  await owner.refresh()
+  await follower.choose("accept")
+  const current = remote.read()
+  const name = "azureBackupChoices." + tenant + ".teststore"
+  remote.fetch.mockClear()
+  remote.replace(JSON.stringify(current))
+  for (const user of [owner, follower]) {
+    expect(await user.refresh()).toMatchObject({ owner: user === owner, problem: undefined })
+    expect(JSON.parse(user.store.get(name)!).etag).toBe('"3"')
+  }
+  owner.policy.retentionDays++
+  remote.replace(JSON.stringify(current))
+  expect(await owner.sync.refreshDue([tenant])).toEqual([])
+  expect(JSON.parse(owner.store.get(name)!)).toMatchObject({ etag: '"4"', document: current })
+  for (const doc of [{ ...current, policy: first.policy }, first]) {
+    remote.replace(JSON.stringify(doc))
+    expect(await owner.sync.refreshDue([tenant])).toEqual([tenant])
+    for (const user of [owner, follower]) expect(await user.refresh()).toMatchObject({ problem: "rollback" })
+  }
+  expect(remote.fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true)
+})
+
+it("detects publisher ID damage and still reads legacy enrolments without the marker", async () => {
+  const remote = blob(), user = profile(remote, "A")
+  await user.choose("publish")
+  const name = "azureBackupChoices." + tenant + ".teststore"
+  const legacy = JSON.parse(user.store.get(name)!)
+  const id = user.store.get(name + ".profile")!
+  expect(legacy.publisher).toBe(true)
+  expect(remote.read()).not.toHaveProperty("publisher")
+  user.store.set(name + ".profile", clientId)
+  expect(user.sync.localStatus(tenant)).toMatchObject({ enabled: true, owner: false, problem: "damaged" })
+  expect(user.sync.follower(tenant, "teststore")).toBe(true)
+  delete legacy.publisher
+  user.store.set(name, JSON.stringify(legacy))
+  user.store.set(name + ".profile", id)
+  expect(user.sync.localStatus(tenant)).toMatchObject({ enabled: true, owner: true, problem: undefined })
 })

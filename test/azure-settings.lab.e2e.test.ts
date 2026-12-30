@@ -117,9 +117,9 @@ it.skipIf(!command)("syncs two desktop profiles in a disposable Azure container"
     const { hooks } = desktopRetention(follower.sync, () => {})
     const job = { tenantId: tenant, storageAccountName: account, id: randomUUID() }
     hooks.onQueued(job)
-    expect(hooks.holdRetention(tenant, job.id)).toBe(true)
+    expect(hooks.holdRetention(tenant, job.id)).toBe("follower")
     expect(await follower.sync.run(tenant, { action: "disconnect" })).toMatchObject({ enabled: false })
-    expect(hooks.holdRetention(tenant, job.id)).toBe(true)
+    expect(hooks.holdRetention(tenant, job.id)).toBe("follower")
     expect(await follower.choose("accept")).toMatchObject({ owner: false, enabled: true })
     follower.state.denied = true
     expect(await follower.refresh()).toMatchObject({ problem: "access" })

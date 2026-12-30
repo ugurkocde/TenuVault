@@ -3411,7 +3411,7 @@
       "backupChoicesChangedCloseThis": "Die Sicherungsauswahl hat sich geändert. Schließen Sie diesen Editor, öffnen Sie ihn erneut und prüfen Sie den aktuellen Umfang.",
       "thisProfilesSyncRecordIsDamaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Prüfen Sie die Azure-Einstellungssynchronisierung unter Speicher und Wiederherstellung.",
       "theAzureSettingsFileNames": "Die Azure-Einstellungsdatei nennt ein anderes Herausgeberprofil. Falls Sie das nicht erwartet haben, prüfen Sie, wer die Datei geändert hat.",
-      "couldNotConfirmAzureSettings": "Das Herausgeberprofil der Azure-Einstellungen konnte nicht bestätigt werden"
+      "couldNotConfirmAzureSettings": "Die Zuständigkeit für die Azure-Einstellungen konnte nicht bestätigt werden. Die Azure-Bereinigung wird für die betroffenen geplanten Sicherungen übersprungen."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -4166,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Ältere Sicherungen wurden beibehalten, da diese Sicherung unvollständig ist.",
       "olderBackupsWereKeptThe": "Ältere Sicherungen wurden beibehalten: Der Backup Reader kann in Azure Storage nichts löschen. Die nächste Sicherung, die mit der Anmeldung eines Administrators erstellt wird, entfernt abgelaufene Sicherungen.",
       "olderBackupsWereKeptWhile": "Ältere Sicherungen wurden beibehalten, solange sekundäre Kopien auf das Staging warten.",
+      "olderBackupsPublisherUnconfirmed": "Ältere Sicherungen wurden beibehalten, weil das Profil, das die Azure-Einstellungen veröffentlicht hat, nicht bestätigt werden konnte. Öffnen Sie TenuVault und prüfen Sie die Synchronisierung der Azure-Einstellungen.",
+      "olderBackupsFollower": "Ältere Sicherungen wurden beibehalten, weil dieses Profil die Azure-Bereinigung nicht verwaltet. Prüfen Sie die Synchronisierung der Azure-Einstellungen.",
       "onlyAVerifiedCompleteMixed": "Nur ein überprüfter, vollständiger gemischter Lauf kann exportiert werden",
       "onlyCompleteBackupsWithItem": "Nur vollständige Sicherungen mit Elementmetadaten können importiert werden",
       "onlyCompleteLargeBackupsCan": "Nur vollständige große Sicherungen können exportiert oder importiert werden",
@@ -14911,6 +14913,7 @@
     "replaced": "Die Azure-Einstellungsdatei nennt ein anderes Herausgeberprofil. Falls Sie das nicht erwartet haben, prüfen Sie, wer die Datei geändert hat. Pausieren Sie Ihren Zeitplan, vergleichen Sie die Auswahl und übernehmen Sie nach der Prüfung die Azure-Einstellungen.",
     "update": "Aktualisieren Sie die App für diese Sicherungsoptionen. Falls ein Typ eingestellt wurde, bitten Sie den Herausgeber, ihn aus der gemeinsamen Datei zu entfernen. Ihre lokale Auswahl bleibt erhalten.",
     "republish": "Die bisherige Azure-Datei fehlt. Durch die Veröffentlichung übernimmt dieses Profil Zeitplan und Bereinigung. Deaktivieren Sie zuerst das bisherige Profil und prüfen Sie die Aufbewahrung.",
+    "rollback": "Die Azure-Einstellungsdatei ist älter oder ihr Inhalt wurde ohne neue Revision geändert. Prüfen Sie die Datei, pausieren Sie die Zeitpläne und prüfen Sie die Aufbewahrung. Trennen Sie die Synchronisierung, vergleichen Sie die Einstellungen und treten Sie über „Azure-Einstellungen übernehmen“ erneut bei.",
     "missing": "Die Azure-Einstellungsdatei fehlt. Bitten Sie den Herausgeber um Wiederherstellung oder stimmen Sie eine neue Veröffentlichung ab. Prüfen Sie die Aufbewahrung, bevor Sie die Verbindung dafür trennen."
   }
 }

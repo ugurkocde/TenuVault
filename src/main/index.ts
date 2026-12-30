@@ -969,15 +969,15 @@ async function bootstrap(): Promise<void> {
   }
   const containerPolicies = new ContainerPolicies()
   // Disconnecting during a backup must not grant that run permission to delete.
-  const followerRuns = new Set<string>()
+  const cleanupHolds = new Map<string, "follower" | "unconfirmed">()
   const engine = new BackupEngine({
     copyConfigured: async job => destinations.has(job.id) && allowsSecondaryCopies(license.plan(job.tenantId)) && await gate.canEditConfig(job.tenantId),
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
       if (expected) copies.prepare(run, expected)
     },
-    holdRetention: (tenant, job) => followerRuns.has(job) || copies.waiting(tenant, job),
-    retentionRevoked: job => followerRuns.has(job),
+    holdRetention: (tenant, job) => cleanupHolds.get(job) ?? copies.waiting(tenant, job),
+    retentionRevoked: job => cleanupHolds.has(job),
     sharedRetention: async (tenant, account, days) => {
       const shared = await sharedRetentionDays(tenant, account, days)
       return shared.paused ? 0 : shared.days
@@ -1050,8 +1050,10 @@ async function bootstrap(): Promise<void> {
     // Whose sign-in the run reads with is noted as it starts, so its outcomes are credited to that sign-in.
     // Noted as the job is queued, with the tokens it captured, so a reader renewed during the wait is not credited.
     onQueued: (job, request) => {
-      if (azureSettings.follower(job.tenantId, job.storageAccountName) ||
-        (headless && request?.trigger === "scheduled" && azureSettings.holdClosedAppCleanup(job.tenantId, job.storageAccountName))) followerRuns.add(job.id)
+      if (azureSettings.follower(job.tenantId, job.storageAccountName)) cleanupHolds.set(job.id, "follower")
+      else if (headless && request?.trigger === "scheduled" && azureSettings.holdClosedAppCleanup(job.tenantId, job.storageAccountName)) {
+        cleanupHolds.set(job.id, "unconfirmed")
+      }
       if (!job.retryOf) {
         health.runStarted(job, request)
         try {
@@ -1069,7 +1071,7 @@ async function bootstrap(): Promise<void> {
     onOutcomes: (outcomes, request) => health.recordRun(outcomes, request),
     onToken: (runId, granted) => health.runToken(runId, granted),
     onFinished: (job, request, tokens) => {
-      followerRuns.delete(job.id)
+      cleanupHolds.delete(job.id)
       if (destinations.delete(job.id)) {
         if (!job.commitUnconfirmed && job.status !== "Completed") {
           try { copies.cancelIntent(job.id) } catch { console.warn("[secondary] Check pending copies.") }
@@ -2248,7 +2250,7 @@ async function bootstrap(): Promise<void> {
     store: appStore, modules: moduleSettings, scopes, fetch: bridgedFetch,
     canRefresh: tenant => gate.canEditConfig(tenant, false),
     replaced: tenant => {
-      for (const id of engine.liveRuns(tenant)) followerRuns.add(id)
+      for (const id of engine.liveRuns(tenant)) cleanupHolds.set(id, "follower")
       notifyAndOpen(tenantProfile(tenant)?.name ?? say("This tenant"),
         say("The Azure settings file names a different publisher. If you did not expect this, check who changed the file."))
     },
@@ -4054,7 +4056,8 @@ async function bootstrap(): Promise<void> {
         await initialReconciliation
         if (preferences.get().closedAppBackups && scheduler.hasEnabled()) {
           const due = scheduler.stored().filter(schedule => scheduler.isDue(schedule)).map(schedule => schedule.tenantId)
-          await azureSettings.refreshDue(due).catch(() => logScheduledRun?.("Could not confirm Azure settings ownership"))
+          const unconfirmed = await azureSettings.refreshDue(due).catch(() => due)
+          if (unconfirmed.length) logScheduledRun?.("Could not confirm Azure settings ownership. Skipping Azure cleanup for affected scheduled backups.")
           await scheduler.tick()
         } else logScheduledRun?.("No enabled closed-app schedules")
       },

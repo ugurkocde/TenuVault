@@ -14,6 +14,7 @@ import { retentionTierSummary } from "../lib/retention-text"
 import { describeRecurrence } from "../lib/schedules"
 
 const problems = {
+  rollback: uiSource("azureSync.rollback"),
   missing: uiSource("azureSync.missing"),
   replaced: uiSource("azureSync.replaced"), update: uiSource("azureSync.update"),
   damaged: uiSource("azureSync.damaged"),

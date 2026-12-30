@@ -241,7 +241,7 @@ export interface BackupEngineDeps {
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
   copyConfigured?: (job: BackupJob) => boolean | Promise<boolean>
-  holdRetention?: (tenant: string, jobId: string) => boolean
+  holdRetention?: (tenant: string, jobId: string) => boolean | "follower" | "unconfirmed"
   /** A desktop that loses cleanup ownership must stop even a partially deleted folder. */
   retentionRevoked?: (jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
@@ -1805,8 +1805,8 @@ export class BackupEngine {
     // retention to every backup of the tenant, Backup Reader backups included, with the same protections.
     const deletesAllowed = local || tokens.mode === "delegated"
     const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
-    let held = false
-    try { held = !!this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = true }
+    let held: boolean | "follower" | "unconfirmed" | "unknown" | undefined
+    try { held = this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = "unknown" }
     // Taken before anything waits: a change of the settings from here on stops the cleanup.
     const retentionRule = () => JSON.stringify([this.deps.retentionDays?.(job.tenantId) ?? 0, this.deps.retentionTiers?.(job.tenantId)])
     const plannedRule = retentionRule()
@@ -1823,10 +1823,13 @@ export class BackupEngine {
       } catch { days = 0 }
       if (!days) this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
     }
-    if (held && complete && days > 0) {
-      this.write(job, "Older backups were kept while secondary copies await staging.", "info")
-    } else if (!deletesAllowed && complete && days > 0) {
+    if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
+    } else if (held && complete && days > 0) {
+      if (held === "unconfirmed") this.write(job, "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.", "info")
+      else if (held === "follower") this.write(job, "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.", "info")
+      else if (held === "unknown") this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
+      else this.write(job, "Older backups were kept while secondary copies await staging.", "info")
     } else if (deletesAllowed && complete && days > 0) {
       const retentionNetwork = new NetworkCircuit(3 * concurrency, signal, deadline)
       const limits = local ? undefined : this.deps.retentionLimits ?? RETENTION_LIMITS

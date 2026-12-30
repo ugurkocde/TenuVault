@@ -42,7 +42,7 @@ interface Document {
   policy: AzureDesktopPolicy
 }
 interface Snapshot { document: Document; etag: string }
-interface Enrollment extends Snapshot { identity: string; replaced?: boolean }
+interface Enrollment extends Snapshot { identity: string; replaced?: boolean; publisher?: true }
 type Problem = NonNullable<AzureSettingsStatus["problem"]>
 class SyncError extends Error {
   constructor(readonly problem: Problem) { super(problem) }
@@ -130,10 +130,11 @@ export class AzureSettings {
     try {
       const text = this.options.store.get(key(tenant, account))
       if (text === null) return undefined
-      const { identity, etag, document, replaced } = JSON.parse(text) as Enrollment
+      const { identity, etag, document, replaced, publisher } = JSON.parse(text) as Enrollment
+      if (publisher !== undefined && (publisher !== true || replaced || !this.own(tenant, account, document))) throw new SyncError("damaged")
       if (replaced !== undefined && replaced !== true) throw new SyncError("damaged")
       if (typeof identity === "string" && /^[a-f0-9]{64}$/.test(identity) && validTag(etag)) {
-        return { identity, etag, document: checkedDocument(document, tenant, account), replaced }
+        return { identity, etag, document: checkedDocument(document, tenant, account), replaced, publisher }
       }
     } catch { /* Only an absent entry means opted out. */ }
     throw new SyncError("damaged")
@@ -194,7 +195,7 @@ export class AzureSettings {
   async refreshDue(tenants: string[]) {
     this.confirmed.clear()
     const due = tenants.filter(id => this.localStatus(id).owner)
-    if (!due.length) return
+    if (!due.length) return []
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -208,6 +209,10 @@ export class AzureSettings {
         }),
       ])
     } finally { clearTimeout(timer) }
+    return due.filter(id => {
+      const status = this.localStatus(id)
+      return status.owner && !this.confirmed.has(key(id.toLowerCase(), status.account))
+    })
   }
 
   holdClosedAppCleanup(id: string, account: string) {
@@ -264,7 +269,7 @@ export class AzureSettings {
     if (request.action === "refresh" && !saved) return this.status(tenant, account)
     if (!isGuid(clientId) || !homeAccountId) throw new SyncError("access")
     if (saved && identity !== saved.identity) throw new SyncError("changed")
-    const original = store.get(name)
+    let original = store.get(name)
     const check = () => {
       deadline?.throwIfAborted()
       if (store.get(name) !== original || !isDeepStrictEqual(connection, this.options.connection(tenant))) throw new SyncError("changed")
@@ -303,17 +308,20 @@ export class AzureSettings {
         throw new SyncError("replaced")
       }
       if (!coverage) throw new SyncError("update")
-      return { etag, document: { ...document, coverage } }
+      if (saved && !saved.replaced && (document.revision < saved.document.revision ||
+        (document.revision === saved.document.revision && !isDeepStrictEqual(document, saved.document)))) throw new SyncError("rollback")
+      return { etag, document }
     }
     const remote = await read()
     check()
     if (saved && !remote) throw new SyncError("missing")
     if (saved?.replaced && request.action !== "review" && request.action !== "accept") throw new SyncError("replaced")
-    if (saved && remote && !saved.replaced) {
-      const revision = remote.document.revision
-      if (revision < saved.document.revision || (revision === saved.document.revision && remote.etag !== saved.etag)) {
-        throw new SyncError("changed")
-      }
+    if (saved && remote && !saved.replaced && remote.document.revision === saved.document.revision && remote.etag !== saved.etag) {
+      // Restoring the same blob changes its ETag. Keep the local baseline in step
+      // without changing coverage or publishing anything during a closed-app run.
+      saved.etag = remote.etag
+      original = JSON.stringify(saved)
+      store.set(name, original)
     }
     const owner = !remote || this.own(tenant, account, remote.document)
     if (deadline) {
@@ -390,7 +398,7 @@ export class AzureSettings {
           ...modules.selectionEntries(tenant, next.document.coverage.selection),
           ...scopes.scopeEntries(tenant, next.document.coverage.scope),
         } : {}),
-        [name]: JSON.stringify({ ...next, identity }),
+        [name]: JSON.stringify({ ...next, identity, publisher: owner || undefined }),
       })
       this.problems.delete(tenant)
       if (accept && !same) this.options.changed(tenant)

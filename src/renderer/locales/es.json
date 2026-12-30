@@ -3411,7 +3411,7 @@
       "backupChoicesChangedCloseThis": "Las opciones de copia de seguridad han cambiado. Cierre este editor, vuelva a abrirlo y revise el alcance actual.",
       "thisProfilesSyncRecordIsDamaged": "El registro de sincronización de este perfil está dañado. Revise la sincronización de ajustes de Azure en Almacenamiento y recuperación.",
       "theAzureSettingsFileNames": "El archivo de ajustes de Azure indica otro perfil de publicación. Si no esperaba este cambio, compruebe quién modificó el archivo.",
-      "couldNotConfirmAzureSettings": "No se pudo confirmar la propiedad de los ajustes de Azure"
+      "couldNotConfirmAzureSettings": "No se pudo confirmar quién publicó los ajustes de Azure. Se omitirá la limpieza de Azure en las copias programadas afectadas."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Una asignación de dispositivos incluye este PC.",
@@ -4166,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Se conservaron las copias de seguridad anteriores porque esta copia de seguridad está incompleta.",
       "olderBackupsWereKeptThe": "Se conservaron las copias de seguridad anteriores: Backup Reader no puede eliminar datos de Azure Storage. La próxima copia de seguridad que se haga con el inicio de sesión de un administrador eliminará las expiradas.",
       "olderBackupsWereKeptWhile": "Se conservaron las copias de seguridad anteriores mientras las copias secundarias esperan el almacenamiento provisional.",
+      "olderBackupsPublisherUnconfirmed": "Se conservaron las copias anteriores porque no se pudo confirmar quién publicó los ajustes de Azure. Abra TenuVault y compruebe la sincronización de ajustes en Azure.",
+      "olderBackupsFollower": "Se conservaron las copias anteriores porque este perfil no administra la limpieza de Azure. Compruebe la sincronización de ajustes en Azure.",
       "onlyAVerifiedCompleteMixed": "Solo se puede exportar una ejecución mixta completa y verificada",
       "onlyCompleteBackupsWithItem": "Solo se pueden importar copias de seguridad completas con metadatos de los elementos",
       "onlyCompleteLargeBackupsCan": "Solo se pueden exportar o importar copias de seguridad grandes completas",
@@ -14911,6 +14913,7 @@
     "replaced": "El archivo de ajustes de Azure indica otro perfil de publicación. Si no esperaba este cambio, compruebe quién modificó el archivo. Pause su programación, compare las opciones y, tras verificarlas, seleccione Usar los ajustes de Azure.",
     "update": "Actualice la aplicación para reconocer estas opciones de copia. Si se retiró un tipo, pida a quien publicó el archivo compartido que lo quite. Se conservan las opciones locales.",
     "republish": "Falta el archivo anterior de Azure. Al publicar, este perfil asume la programación y la limpieza. Desactive primero el perfil anterior y revise la retención.",
+    "rollback": "El archivo de ajustes de Azure es anterior o su contenido cambió sin una nueva revisión. Verifique el archivo, pause las programaciones y revise la retención. Desconecte la sincronización, compare y vuelva a unirse con «Usar los ajustes de Azure».",
     "missing": "Falta el archivo de ajustes de Azure. Pida a quien lo publicó que lo restaure o coordine una nueva publicación. Revise la retención antes de desconectar el perfil para volver a publicar."
   }
 }

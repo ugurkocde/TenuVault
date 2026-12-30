@@ -9,12 +9,12 @@ export function desktopRetention(azureSettings: AzureSettings, runStarted: () =>
   const hold = main.match(/holdRetention: (.*),/)![1]
   const destinations = new Map<string, string[]>()
   const hooks = runInNewContext(`({ onQueued: ${queued}, holdRetention: ${hold} })`, {
-    followerRuns: new Set(), azureSettings, destinations,
+    cleanupHolds: new Map(), azureSettings, destinations,
     copies: { waiting: () => false, configs: () => ids.map(id => ({ id })) }, headless: true,
     health: { runStarted },
   }) as {
     onQueued(job: { id: string; tenantId: string; storageAccountName: string }, request?: { trigger: "scheduled" }): void
-    holdRetention(tenant: string, jobId: string): boolean
+    holdRetention(tenant: string, jobId: string): boolean | "follower" | "unconfirmed"
   }
   return { hooks, destinations }
 }
