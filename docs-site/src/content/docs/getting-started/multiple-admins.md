@@ -23,15 +23,59 @@ In [roles mode](#give-each-admin-a-role), only a Windows service Administrator w
 2. Choose the profile that will manage the personal desktop schedule and automatic Azure cleanup. Check its time zone and retention. In **Settings** > **Storage and recovery** > **Azure settings sync**, select the tenant and **Compare with Azure**. Expand **Included** and review the types. If no file exists, choose **Publish and start sync**.
 3. On the other computer, [pause the personal schedule](/backups/schedules/) for this tenant. Open **Azure settings sync**, choose **Compare with Azure**, review both lists and select **Use Azure settings**. Check **Settings** > **Services and permissions** for any missing access.
 
+<figure class="docs-screenshot" data-focus="5 49 90 12">
+  <a href="/images/screenshots/azure-sync-compare.webp" aria-label="Open full-size screenshot of the local and Azure backup choices for Contoso with both Included lists open">
+    <img src="/images/screenshots/azure-sync-compare.webp" alt="The local and Azure backup choices for Contoso with both Included lists open" width="1666" height="1750" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand both lists before joining. In this example Azure includes Conditional Access and four more types.</figcaption>
+</figure>
+
 The profile that first publishes the file owns the desktop schedule and automatic cleanup. Other profiles display its saved schedule and retention and can run manual backups. They never take over automatically, even if the publisher goes offline.
+
+<figure class="docs-screenshot" data-focus="4 57 92 27">
+  <a href="/images/screenshots/azure-sync-publisher.webp" aria-label="Open full-size screenshot of the publishing desktop profile with its schedule and retention">
+    <img src="/images/screenshots/azure-sync-publisher.webp" alt="The publishing desktop profile with its schedule and retention" width="1666" height="962" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the publishing profile’s personal schedule and cleanup period.</figcaption>
+</figure>
 
 The displayed schedule and cleanup settings belong to the publisher’s desktop profile. The Windows service has its own schedule and retention. Check **Shared administration** and Azure Automation separately. Those jobs and any independent desktop can still run or remove expired backups.
 
+<figure class="docs-screenshot" data-focus="4 55 92 30">
+  <a href="/images/screenshots/azure-sync-follower.webp" aria-label="Open full-size screenshot of the joined profile showing the publisher’s desktop schedule and retention">
+    <img src="/images/screenshots/azure-sync-follower.webp" alt="The joined profile showing the publisher’s desktop schedule and retention" width="1666" height="1002" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check which profile manages cleanup before starting a manual backup.</figcaption>
+</figure>
+
+<figure class="docs-screenshot" data-focus="4 24 92 16">
+  <a href="/images/screenshots/azure-sync-schedule.webp" aria-label="Open full-size screenshot of the Schedule page with automatic desktop backups disabled for a follower">
+    <img src="/images/screenshots/azure-sync-schedule.webp" alt="The Schedule page with automatic desktop backups disabled for a follower" width="1484" height="1584" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select Azure settings sync to review the publisher’s settings.</figcaption>
+</figure>
+
 ### If the publisher is unavailable
 
-There is no ownership transfer. If the computer is off, use manual backups or bring the original profile back online. To switch to an independent desktop, first retire the old schedule or prevent that computer from accessing storage again. Check the replacement profile’s retention before you disconnect it from sync. Then enable its personal schedule and confirm the next backup in History. The Azure file still names the original publisher. Rejoining as a follower requires pausing the replacement schedule first.
+An offline publisher keeps ownership. Run manual backups or bring the original profile back online. To run independently, first retire the old schedule, check local retention and disconnect the replacement profile. It can then enable a personal schedule. Disconnecting alone leaves ownership unchanged.
+
+**To replace a lost publisher**, coordinate with everyone who writes to the storage account. There is no automatic failover or transfer button.
+
+1. Pause the old schedule and stop any running backups. If that computer is lost, revoke its storage access and verify that it cannot run again. A missing file alone does not stop the old publisher.
+2. Pause other desktop runs. On the replacement computer, verify coverage, time zone and retention. Disconnect that profile from sync. It can now delete expired backups, so wait before running a backup.
+3. Have a storage administrator save a copy of the old settings file and remove only `tenant-metadata/<tenant-id>/backup-settings.json` if it still exists. Do not remove the container. On the replacement computer, compare and choose **Publish and start sync**. Confirm that this profile manages the schedule, then enable it.
+4. Refresh each remaining desktop and review the new publisher’s choices. A valid document with a different owner pauses personal scheduling and cleanup on previously joined profiles. Pause any saved personal schedule, compare and select **Use Azure settings**. Keep the old computer offline until its schedule has been disabled or its profile retired. Verify the next run in History.
+
+If a desktop cannot recognize a service, area or excluded type, sync pauses without rewriting the file. Update the app on all computers. The publisher’s existing schedule continues and followers stay protected. If an identifier has been retired, agree on the replacement coverage before republishing.
 
 If TenuVault reports a damaged local sync record, it blocks scheduled runs and automatic Azure cleanup. Check retention, disconnect, then compare and rejoin before running backups. A missing record looks like a profile that never joined. After a reset or reinstall, check sync before scheduling backups or starting cleanup.
+
+<figure class="docs-screenshot" data-focus="4 46 92 16">
+  <a href="/images/screenshots/azure-sync-damaged.webp" aria-label="Open full-size screenshot of the damaged sync record warning and Disconnect button">
+    <img src="/images/screenshots/azure-sync-damaged.webp" alt="The damaged sync record warning and Disconnect button" width="1666" height="794" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check local retention before disconnecting. Rejoin before running another backup.</figcaption>
+</figure>
 
 ### Verify with a Windows PC and a Mac
 

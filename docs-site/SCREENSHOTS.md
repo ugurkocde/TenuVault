@@ -46,10 +46,11 @@ node scripts/marketing-shots.mjs out/docs-windows
 
 For a layout preview only on macOS, use `DOCS_WINDOWS_PREVIEW=1 DOCS_SHOTS=1 DOCS_SHOTS_ONLY=windows node scripts/marketing-shots.mjs out/docs-windows`. This exposes the Windows controls in the Mac renderer. Replace preview images with Windows captures before publishing.
 
-On macOS, run the setup sequence.
+On macOS, run the setup and Azure settings sync sequences. The latter uses a fictional Contoso storage account, local IPC responses and a disposable profile with network access blocked by a loopback proxy.
 
 ```sh
 node scripts/mac-setup-shots.mjs out/docs-mac
+DOCS_SHOTS=1 DOCS_SHOTS_ONLY=azure-sync MARKETING_SCALE=2 node scripts/marketing-shots.mjs out/docs-azure-sync
 ```
 
 On Linux, use the following commands with Xvfb. The window sizes and scale factors match the crops in [the publishing script](../scripts/docs-shots-publish.mjs). The OIB sequence requires access to the public catalog.

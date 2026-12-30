@@ -55,6 +55,11 @@ const TENANTS = [
   { id: 6, name: "Adatum Corporation", domain: "adatum.onmicrosoft.com", guid: "1d5a9e3c-8b7f-4c6a-9d2e-7f4b0c8a5e93", admin: "Joni Sherman", storage: "local", schedule: null, users: 690, devices: 812 },
 ]
 
+if (process.env.DOCS_SHOTS_ONLY === "azure-sync") {
+  TENANTS[0].storage = "stcontosobackups"
+  TENANTS[0].schedule = null
+}
+
 const pad = (n) => String(n).padStart(2, "0")
 const backupName = (ms) => {
   const d = new Date(ms)
@@ -610,7 +615,7 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-marketing-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [desktopDir, `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.env.DOCS_SHOTS_ONLY === "windows") {
+if (["windows", "azure-sync"].includes(process.env.DOCS_SHOTS_ONLY)) {
   args.push("--proxy-server=http://127.0.0.1:1", "--lang=en-US")
   if (process.platform === "darwin") args.push("--use-mock-keychain")
 }
