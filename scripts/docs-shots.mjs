@@ -117,6 +117,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   const context = { main, send, evaluate, go, click, assertText, scrollAll, screenshot, sleep }
   switch (process.env.DOCS_SHOTS_ONLY) {
     case 'drill': return captureDrill()
+    case 'azure-sync': return (await import('./docs-azure-sync-shots.mjs')).captureAzureSync(context)
     case 'backups': return (await import('./docs-backup-shots.mjs')).captureBackups(context)
     case 'restore': return (await import('./docs-restore-shots.mjs')).captureRestore(context)
     case 'oib': return (await import('./docs-restore-shots.mjs')).captureOib(context)

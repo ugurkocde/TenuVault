@@ -106,6 +106,8 @@ import { prepareGeneratedFile, prepareSaveFile, type PreparedFile } from "./save
 import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPolicy, validateBranding } from "./pdf-branding"
 import { APPEARANCE_STORAGE_KEY, type AppearanceSetting } from "../shared/settings-transfer"
 import { SettingsTransfer } from "./settings-transfer/service"
+import { AzureSettings } from "./settings-transfer/azure"
+import type { AzureSettingsAction } from "../shared/azure-settings"
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
@@ -954,6 +956,7 @@ async function bootstrap(): Promise<void> {
   /** The daily window with the Windows service's policy for the same Azure account. Zero keeps everything. */
   const sharedRetentionDays = async (tenant: string, account: string, days: number): Promise<{ days: number; paused?: boolean }> => {
     const id = tenant.toLowerCase()
+    if (azureSettings.follower(id, account)) return { days: 0, paused: true }
     if (process.platform !== "win32" || __TV_LAB_BUILD__) return { days }
     const governed = await gate.status(id)
     if (governed) return governed.account === account && !isLocalAccount(account)
@@ -965,13 +968,16 @@ async function bootstrap(): Promise<void> {
     return { days: status.policy.retentionDays ? Math.max(days, status.policy.retentionDays) : 0, paused }
   }
   const containerPolicies = new ContainerPolicies()
+  // Disconnecting during a backup must not grant that run permission to delete.
+  const cleanupHolds = new Map<string, "follower" | "unconfirmed">()
   const engine = new BackupEngine({
     copyConfigured: async job => destinations.has(job.id) && allowsSecondaryCopies(license.plan(job.tenantId)) && await gate.canEditConfig(job.tenantId),
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
       if (expected) copies.prepare(run, expected)
     },
-    holdRetention: (tenant, job) => copies.waiting(tenant, job),
+    holdRetention: (tenant, job) => cleanupHolds.get(job) ?? copies.waiting(tenant, job),
+    retentionRevoked: job => cleanupHolds.has(job),
     sharedRetention: async (tenant, account, days) => {
       const shared = await sharedRetentionDays(tenant, account, days)
       return shared.paused ? 0 : shared.days
@@ -992,6 +998,7 @@ async function bootstrap(): Promise<void> {
     fetch: createBridgedFetch(bridgeOptions),
     authorizeRun: process.platform === "win32" && !__TV_LAB_BUILD__ ? (id, selection) => gate.authorizeRun(id, selection) : undefined,
     governedRetention: process.platform === "win32" && !__TV_LAB_BUILD__ ? async (id, account) => {
+      if (azureSettings.follower(id, account)) return 0
       const service = await gate.status(id, true)
       if (!service) return
       if (inRecovery(id) || safetyWorkloads(id)) return 0
@@ -1029,7 +1036,8 @@ async function bootstrap(): Promise<void> {
         },
       }
     },
-    retentionDays: backupAccess.retentionDays,
+    retentionDays: tenant => azureSettings.follower(tenant, tenantProfile(tenant)?.storageAccountName)
+      ? 0 : backupAccess.retentionDays(tenant),
     retentionTiers: () => savedRetentionPolicy(preferences.get()),
     recoveryKeyFingerprint: () => legacyRecoveryFingerprint(backupKeys.existingKeyring()),
     retentionProgress: {
@@ -1042,6 +1050,10 @@ async function bootstrap(): Promise<void> {
     // Whose sign-in the run reads with is noted as it starts, so its outcomes are credited to that sign-in.
     // Noted as the job is queued, with the tokens it captured, so a reader renewed during the wait is not credited.
     onQueued: (job, request) => {
+      if (azureSettings.follower(job.tenantId, job.storageAccountName)) cleanupHolds.set(job.id, "follower")
+      else if (headless && request?.trigger === "scheduled" && azureSettings.holdClosedAppCleanup(job.tenantId, job.storageAccountName)) {
+        cleanupHolds.set(job.id, "unconfirmed")
+      }
       if (!job.retryOf) {
         health.runStarted(job, request)
         try {
@@ -1059,6 +1071,7 @@ async function bootstrap(): Promise<void> {
     onOutcomes: (outcomes, request) => health.recordRun(outcomes, request),
     onToken: (runId, granted) => health.runToken(runId, granted),
     onFinished: (job, request, tokens) => {
+      cleanupHolds.delete(job.id)
       if (destinations.delete(job.id)) {
         if (!job.commitUnconfirmed && job.status !== "Completed") {
           try { copies.cancelIntent(job.id) } catch { console.warn("[secondary] Check pending copies.") }
@@ -1751,6 +1764,18 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message })
       return { status: "Failed" as const, message }
     }
+    const follows = () => trigger === "scheduled" && azureSettings.follower(tenantId, profile.storageAccountName)
+    const blockedSchedule = () => {
+      const problem = azureSettings.localStatus(tenantId).problem
+      const message = problem === "damaged" ? "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery."
+        : problem === "replaced" ? "The Azure settings file names a different publisher. If you did not expect this, check who changed the file."
+          : "Another profile manages the schedule for this tenant in Azure."
+      if (failedAttempts.record({ tenantId, trigger, slot, message, accessRefused: true })) {
+        notifyFailure(tenantId, profile.name, message, trigger)
+      }
+      return { status: "Failed" as const, message }
+    }
+    if (follows()) return blockedSchedule()
     if (connections.needsSignInMethod(tenantId) || !profile.clientId) {
       const message = `${START_NOW_REMOVED_REASON} Choose a sign-in method.`
       failedAttempts.record({ tenantId, trigger, slot, message })
@@ -1774,6 +1799,8 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
+    // A paused schedule may have joined sync while the entitlement check was pending.
+    if (follows()) return blockedSchedule()
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
     if (trigger === "scheduled" && slot && !afterFailure && Date.now() - Date.parse(slot) > LATE_SLOT_MS) {
@@ -1789,7 +1816,7 @@ async function bootstrap(): Promise<void> {
       origin = unattendedBackupTriggers.get(started) ?? { trigger, notified: false }
       unattendedBackupTriggers.set(started, origin)
       return waitForJob(started)
-    })
+    }, () => !follows())
     const result = scheduledResult(job)
     // A repeated failure to reach Microsoft or storage in the same slot was already reported.
     if (job.repeatedRefusal || !reportsResult(afterFailure, result)) return result
@@ -1948,7 +1975,13 @@ async function bootstrap(): Promise<void> {
   const oneTenant = (id: string) => [id]
   // Install once on shared service instances before exposing them to IPC or imports.
   preferences.set = auditedSetter(preferences.set.bind(preferences), "Change retention", retentionChanges)
-  scheduler.set = auditedSetter(scheduler.set.bind(scheduler), "Change schedule", input => [input.tenantId])
+  const setPersonalSchedule = scheduler.set.bind(scheduler)
+  scheduler.set = auditedSetter((input: ScheduleInput) => {
+    if (input.enabled && azureSettings.follower(input.tenantId, tenantProfile(input.tenantId)?.storageAccountName)) {
+      throw new Error("Another profile manages this schedule. Review Azure settings sync in Storage and recovery.")
+    }
+    return setPersonalSchedule(input)
+  }, "Change schedule", input => [input.tenantId])
   scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule",
     id => scheduler.stored().some(item => item.tenantId.toLowerCase() === id.toLowerCase()) ? [id] : [])
   appSignIn.enable = auditedSetter(appSignIn.enable.bind(appSignIn), "Change app sign-in", oneTenant)
@@ -2213,6 +2246,43 @@ async function bootstrap(): Promise<void> {
     pdfBranding.clear()
     return { branding: null, available: pdfBranding.available() }
   })
+  const azureSettings: AzureSettings = new AzureSettings({
+    store: appStore, modules: moduleSettings, scopes, fetch: bridgedFetch,
+    canRefresh: tenant => gate.canEditConfig(tenant, false),
+    replaced: tenant => {
+      for (const id of engine.liveRuns(tenant)) cleanupHolds.set(id, "follower")
+      notifyAndOpen(tenantProfile(tenant)?.name ?? say("This tenant"),
+        say("The Azure settings file names a different publisher. If you did not expect this, check who changed the file."))
+    },
+    authorize: tenant => gate.check(tenant, "config.edit", undefined, true),
+    connection: tenant => {
+      const profile = tenantProfile(tenant)
+      const signedIn = accounts.get(tenant)
+      if (!profile || isLocalAccount(profile.storageAccountName)) return null
+      return { account: profile.storageAccountName, clientId: profile.clientId,
+        homeAccountId: signedIn?.clientId.toLowerCase() === profile.clientId.toLowerCase() ? signedIn.homeAccountId : "" }
+    },
+    policy: tenant => {
+      const { retentionDays, retentionMonths, retentionYears } = preferences.get()
+      const schedule = scheduler.stored().find(row => row.tenantId.toLowerCase() === tenant)
+      return { schedule: schedule ? { ...schedule, tenantId: tenant } : null, retentionDays, retentionMonths: retentionMonths ?? 0, retentionYears: retentionYears ?? 0 }
+    },
+    token: async (tenant, clientId) => {
+      if (!allows(await license.requireEntitlement(tenant), "azureStorage")) throw new PlanRequired("azureStorage")
+      // Background refresh bypasses IPC, so recheck the Windows role before requesting a storage token.
+      if (!await gate.canEditConfig(tenant)) throw new Error(ACCESS_ERRORS.denied)
+      // Scheduled Backup Readers cannot write settings. Silent failures never open a prompt in the background.
+      return (await auth.getAccessToken(tenant, clientId, RESOURCE_SCOPES.storage)).accessToken
+    },
+    busy: tenant => !!engine.liveRuns(tenant).length || quitting,
+    changed: tenant => mainWindow?.webContents.send("health:changed", tenant),
+    audit: async (tenant, change) => {
+      await gate.check(tenant, "config.edit", undefined, true)
+      return auditChange([tenant], "Sync Azure backup settings", change)
+    },
+  })
+  handleTrusted("settings:azureStatus", (_event, tenant: string) => azureSettings.localStatus(tenant))
+  handleTrusted("settings:azure", (_event, tenant: string, request: AzureSettingsAction) => azureSettings.run(tenant, request))
   // Settings files are built, read and applied here; the renderer only chooses which items to apply.
   const settingsTransfer = new SettingsTransfer({
     authorizeImport: (id, item) => gate.check(id, item === "connection" ? "status" : item === "schedule" ? "backup.run" : "config.edit", undefined, true),
@@ -2960,7 +3030,7 @@ async function bootstrap(): Promise<void> {
     const reader = readerScheduled(tenantId) ? backupReader.status(tenantId) : null
     const readerCoverage = reader?.state === "verified" && Date.parse(reader.notAfter) > Date.now()
       ? { excludedTypes: reader.excludedTypes, manual: readsWithApp(tenantId) } : undefined
-    return { ...scopes.get(tenantId), selection: moduleSettings.selection(tenantId), readerCoverage }
+    return { ...scopes.get(tenantId), selection: moduleSettings.selection(tenantId), readerCoverage, scopeVersion: azureSettings.scopeVersion(tenantId) }
   })
   const servicesFor = (tenantId: unknown, clientId: unknown, refresh: boolean) => {
     if (typeof tenantId !== "string" || typeof clientId !== "string") throw new Error("Choose a tenant.")
@@ -3305,11 +3375,14 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:liveRuns", (_event, tenantId: unknown) => (
     typeof tenantId === "string" ? engine.liveRuns(tenantId).filter(runId => !engine.get(runId)?.retryOf) : []
   ))
-  handleTrusted("backups:setScope", (_event, tenantId: unknown, scope: unknown) => {
+  handleTrusted("backups:setScope", (_event, tenantId: unknown, scope: unknown, scopeVersion: unknown) => {
     if (typeof tenantId !== "string" || !scope || typeof scope !== "object") throw new Error("Choose what to back up.")
+    if (azureSettings.scopeVersion(tenantId) !== scopeVersion) {
+      throw new Error(say("Backup choices changed. Close this editor, reopen it and review the current scope."))
+    }
     const normalized = normalizeScope(scope as BackupScope)
     if (includedTypes(normalized, moduleSettings.selection(tenantId)).length === 0) throw new Error("Choose at least one type to back up.")
-    return scopes.set(tenantId, normalized)
+    return { ...scopes.set(tenantId, normalized), scopeVersion: azureSettings.scopeVersion(tenantId) }
   })
   // Every local storage request resolves the folder when it is made, so a change while a backup,
   // restore, download or import uses it would split that work across two folders.
@@ -3938,6 +4011,12 @@ async function bootstrap(): Promise<void> {
     syncReports()
     powerMonitor.on("resume", syncReports)
     setInterval(syncReports, 15 * 60_000).unref()
+    const syncAzureSettings = () => {
+      if (!quitting) void azureSettings.tick(connectedTenantIds()).catch(() => console.warn("[azure-settings] Check Storage and recovery."))
+    }
+    syncAzureSettings()
+    powerMonitor.on("resume", syncAzureSettings)
+    setInterval(syncAzureSettings, 60_000).unref()
     app.on("before-quit", startFeatures(featureDeps))
     setInterval(checkTrialNotifications, 60_000)
     setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
@@ -3975,8 +4054,12 @@ async function bootstrap(): Promise<void> {
       schedulesReady,
       tick: async () => {
         await initialReconciliation
-        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()
-        else logScheduledRun?.("No enabled closed-app schedules")
+        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) {
+          const due = scheduler.stored().filter(schedule => scheduler.isDue(schedule)).map(schedule => schedule.tenantId)
+          const unconfirmed = await azureSettings.refreshDue(due).catch(() => due)
+          if (unconfirmed.length) logScheduledRun?.("Could not confirm Azure settings ownership. Skipping Azure cleanup for affected scheduled backups.")
+          await scheduler.tick()
+        } else logScheduledRun?.("No enabled closed-app schedules")
       },
       drain: async () => {
         await scheduler.drain()

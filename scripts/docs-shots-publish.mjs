@@ -34,6 +34,11 @@ function focus(key, { width, height }) {
 // source pixels (left, top, width, height) at the sizes documented in SCREENSHOTS.md.
 const groups = ['mac', 'windows', 'backups', 'restore', 'drill', 'oib', 'setup', 'mcp', 'workflows']
 const frames = {
+  'azure-sync-compare': ['azure-sync/azure-sync-compare', 1136, 596, 1666, 1750],
+  'azure-sync-publisher': ['azure-sync/azure-sync-publisher', 1136, 990, 1666, 962],
+  'azure-sync-follower': ['azure-sync/azure-sync-follower', 1136, 970, 1666, 1002],
+  'azure-sync-damaged': ['azure-sync/azure-sync-damaged', 1136, 1074, 1666, 794],
+  'azure-sync-schedule': ['azure-sync/azure-sync-schedule', 608, 1136, 1484, 1584],
   'setup-first-backup': ['onboarding/18-backup-complete-light'],
   'missing-permission': ['services/missing-permission-light', 1160, 1014, 1620, 1328],
   'restore-access': ['services/restore-only-gap-light', 1160, 1014, 1640, 1038],

@@ -302,6 +302,8 @@ export interface BackupSettings {
 
 /** What a tenant backs up. `saved` is false while the tenant uses the default. */
 export interface BackupScopeSetting {
+  /** Prevent a form from overwriting a background update on a profile using Azure settings sync. */
+  scopeVersion?: string
   /** Current service choices, returned with the scope but never persisted in it. */
   selection?: ServiceSelection
   /** Last verified limits of this computer's reader. Never persist these as scope exclusions. */
@@ -815,7 +817,7 @@ export interface TenuVaultBridge {
     verifyAzureStorage: (tenantId: string, clientId: string, storageAccountName: string, wizardId?: string) => Promise<void>
     /** What the tenant backs up on schedule and by default. */
     scope: (tenantId: string) => Promise<BackupScopeSetting>
-    setScope: (tenantId: string, scope: BackupScope) => Promise<BackupScopeSetting>
+    setScope: (tenantId: string, scope: BackupScope, scopeVersion?: string) => Promise<BackupScopeSetting>
     /** The tenant's failed backup attempts, newest first. */
     failedAttempts: (tenantId: string) => Promise<FailedBackupAttempt[]>
     /** Run ids of the tenant's backups still running in this app, manual, scheduled or from the tray. */
@@ -940,6 +942,8 @@ export interface TenuVaultBridge {
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
   settingsTransfer: {
+    azureStatus: (tenant: string) => Promise<import("./azure-settings").AzureLocalStatus>
+    azure: (tenant: string, request: import("./azure-settings").AzureSettingsAction) => Promise<import("./azure-settings").AzureSettingsStatus>
     joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */
     export: (options: SettingsExportOptions) => Promise<{ saved: boolean; path?: string }>

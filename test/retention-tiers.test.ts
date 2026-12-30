@@ -1,7 +1,13 @@
+import { readFileSync } from "node:fs"
+import { runInNewContext } from "node:vm"
 import { createHash } from "node:crypto"
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { BackupEngine } from "../src/main/backup/engine"
+import { desktopRetention } from "./helpers/azure-retention"
+import { AzureSettings } from "../src/main/settings-transfer/azure"
+import { BackupScopes } from "../src/main/backup/scopes"
+import { ModuleSettings } from "../src/main/services/settings"
+import { BackupEngine, type BackupEngineDeps } from "../src/main/backup/engine"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { retentionBackupTime, savedRetentionPolicy, selectRetentionTiers } from "../src/shared/backup-retention"
 import type { RetentionLimits } from "../src/main/backup/retention-budget"
@@ -28,8 +34,15 @@ let undo: () => void
 /** Both backup containers of an Azure account in memory, and engines that back up two small types to it. */
 function azure(options: {
   days?: number
+  retentionDays?: BackupEngineDeps["retentionDays"]
   tiers?: RetentionPolicy
   limits?: RetentionLimits
+  prepareCopy?: (intent: { jobId: string }) => void
+  onQueued?: (job: { id: string; tenantId: string; storageAccountName: string }) => void
+  retentionRevoked?: (jobId: string) => boolean
+  holdRetention?: BackupEngineDeps["holdRetention"]
+  reader?: boolean
+  governedRetention?: (id: string, account: string) => Promise<number | undefined>
   sharedRetention?: (days: number) => Promise<number>
   override?: (method: string, name: string, url: URL) => Response | undefined
 } = {}) {
@@ -80,7 +93,11 @@ function azure(options: {
     fetch,
     getToken: async () => { registerStorageToken("token", TENANT); return jwt({ scp: "Policy.Read.All" }) },
     services: () => ({ services: ["intune", "entra"] }),
-    retentionDays: () => settings.days,
+    retentionDays: options.retentionDays ?? (() => settings.days),
+    unattendedTokens: () => options.reader ? { mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }), storage: async () => "token" } : null,
+    governedRetention: options.governedRetention,
+    retentionRevoked: options.retentionRevoked,
+    prepareCopy: options.prepareCopy, onQueued: options.onQueued, holdRetention: options.holdRetention,
     retentionTiers: () => settings.tiers ?? {},
     ...(options.sharedRetention && { sharedRetention: async (_tenant, _account, days) => options.sharedRetention!(days) }),
     retentionLimits: options.limits,
@@ -108,7 +125,7 @@ function azure(options: {
     undo = registerTestTypes(types.includes(FOLDERS[1]!) ? [largeType] : [])
     vi.setSystemTime(new Date(time))
     registerStorageToken("token", TENANT)
-    const job = engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso", scope: { excluded: INTUNE_TYPES.filter(type => !types.includes(type.folder)).map(type => type.folder) } })
+    const job = engine.start({ trigger: options.reader ? "scheduled" : "manual", tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso", scope: { excluded: INTUNE_TYPES.filter(type => !types.includes(type.folder)).map(type => type.folder) } })
     await engine.waitForJob(job)
     expect(job.status, job.log.join("\n")).toBe("Completed")
     return job
@@ -615,4 +632,117 @@ describe("monthly and yearly copies", () => {
     expect(f.files(kept.ordinary)).toBe(2)
     expect(f.progress.get(key) ?? "").not.toContain("deletions")
   })
+})
+
+it.each([true, false])("respects desktop follower status before governed cleanup (follower %s)", async follower => {
+  const main = readFileSync("src/main/index.ts", "utf8")
+  const start = main.indexOf("async (id, account) =>", main.indexOf("governedRetention:"))
+  const governedRetention = runInNewContext(main.slice(start, main.indexOf(" : undefined,", start)), {
+    azureSettings: { follower: (id: string, account: string) => follower && id === TENANT && account === "contoso" },
+    gate: { status: async () => ({ account: "contoso", stagingPending: false, retentionDays: 30 }), check: async () => {} },
+    inRecovery: () => false, safetyWorkloads: () => undefined, isLocalAccount: () => false,
+  })
+  const f = azure({ days: 0, governedRetention })
+  const older = f.seed("2026-09-10T02:00:00Z")
+  f.seed("2026-09-25T02:00:00Z")
+  await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+  expect(f.calls.filter(call => call.startsWith("DELETE ") && call.includes(older.ordinary)).length).toBe(follower ? 0 : 2)
+  expect(f.files(older.ordinary)).toBe(follower ? 2 : 0)
+})
+
+it.each(["joined", "disconnect", "damaged"])("protects queued follower backups with three copy destinations (%s)", async scenario => {
+  const store = memoryStore()
+  const modules = new ModuleSettings(store), scopes = new BackupScopes(store)
+  const policy = { schedule: null, retentionDays: 30, retentionMonths: 0, retentionYears: 0 }
+  const azureSettings = new AzureSettings({
+    store, modules, scopes,
+    authorize: async () => {}, connection: () => ({ account: "contoso", clientId: CLIENT, homeAccountId: "admin" }),
+    policy: () => policy, token: async () => "fixture",
+    fetch: async () => Response.json({
+      version: 1, tenant: TENANT, account: "contoso", revision: 1, updated: new Date().toISOString(), owner: OTHER,
+      coverage: { scope: scopes.get(TENANT).scope, selection: modules.selection(TENANT) }, policy,
+    }, { headers: { etag: '"first"' } }),
+    changed: () => {}, audit: (_, change) => change(), busy: () => false,
+  })
+  const name = "azureBackupChoices." + TENANT.toLowerCase() + ".contoso"
+  const preview = await azureSettings.run(TENANT, { action: "review" })
+  expect(await azureSettings.run(TENANT, { action: "accept", review: preview.preview!.id })).toMatchObject({ enabled: true, owner: false })
+  if (scenario === "damaged") store.set(name, "null")
+  const ids = ["first", "second", "third"]
+  const { hooks, destinations } = desktopRetention(azureSettings, () => {
+    if (scenario === "disconnect") void azureSettings.run(TENANT, { action: "disconnect" })
+  }, ids)
+  const governedRetention = vi.fn(async () => 30)
+  const staged = vi.fn()
+  const main = readFileSync("src/main/index.ts", "utf8")
+  const retentionDays = runInNewContext(main.match(/retentionDays: (tenant => azureSettings\.follower[\s\S]*?),\n    retentionTiers:/)![1]!, {
+    azureSettings, tenantProfile: () => ({ storageAccountName: "contoso" }), backupAccess: { retentionDays: () => 30 },
+  })
+  const f = azure({ retentionDays, tiers: { retentionMonths: 1 }, governedRetention, ...hooks,
+    prepareCopy: intent => staged(destinations.get(intent.jobId)),
+  })
+  const older = f.seed("2026-09-10T02:00:00Z", "mixed")
+  f.seed("2026-09-25T02:00:00Z", "mixed")
+  const job = await f.run("2026-11-20T12:00:00Z")
+  expect(destinations.get(job.id)).toEqual(ids)
+  expect(staged).toHaveBeenCalledExactlyOnceWith(ids)
+  expect(azureSettings.follower(TENANT, "contoso")).toBe(scenario !== "disconnect")
+  expect(retentionDays(TENANT)).toBe(scenario === "disconnect" ? 30 : 0)
+  const reason = "this profile does not manage Azure cleanup"
+  expect(job.log.filter(line => line.includes(reason))).toHaveLength(1)
+  expect(job.results?.notices.filter(notice => notice.message.includes(reason))).toHaveLength(1)
+  expect(governedRetention).not.toHaveBeenCalled()
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
+  expect(f.files(older.ordinary)).toBe(2)
+  expect(f.files(older.large)).toBe(3)
+})
+
+it("stops cleanup if a different publisher is discovered after the retention review starts", async () => {
+  let held = false
+  const f = azure({
+    retentionRevoked: () => held,
+    governedRetention: async () => 30,
+    override: (method, name) => {
+      if (method === "GET" && name.startsWith("list backup-")) held = true
+      return undefined
+    },
+  })
+  const older = f.seed("2026-09-10T02:00:00Z")
+  f.seed("2026-09-25T02:00:00Z")
+  await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+  expect(held).toBe(true)
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
+  expect(f.files(older.ordinary)).toBe(2)
+})
+
+it("keeps the manifest when the publisher changes after the first payload deletion", async () => {
+  let revoked = false
+  const f = azure({
+    retentionRevoked: () => revoked,
+    override: method => { if (method === "DELETE") revoked = true; return undefined },
+  })
+  const older = f.seed("2026-09-10T02:00:00Z")
+  f.seed("2026-09-25T02:00:00Z")
+  await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toHaveLength(1)
+  expect(f.saved.has(f.key(older.ordinary + "/metadata.json"))).toBe(true)
+})
+
+it.each([
+  ["unconfirmed", false, "publisher could not be confirmed"],
+  ["follower", false, "this profile does not manage Azure cleanup"],
+  ["unconfirmed", true, "Backup Reader cannot delete"],
+  [true, false, "secondary copies await staging"],
+] as const)("explains cleanup holds in the log and history (%s, reader %s)", async (hold, reader, message) => {
+  const f = azure({ holdRetention: () => hold, reader })
+  const job = await f.run("2026-11-20T12:00:00Z", ["DeviceCategories"])
+  expect(logOf(job)).toContain(message)
+  expect(job.results?.notices).toContainEqual({ level: "info", message: expect.stringContaining(message) })
+  if (hold !== true) expect(logOf(job)).not.toContain("secondary copies await staging")
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
+})
+
+it("does not label a profile that keeps every backup as a follower", async () => {
+  const job = await azure({ days: 0 }).run("2026-11-20T12:00:00Z", ["DeviceCategories"])
+  expect(logOf(job)).not.toContain("this profile does not manage Azure cleanup")
 })

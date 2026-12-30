@@ -79,6 +79,7 @@ const actionLabels: Record<string, UiKey> = {
   "Export scheduled documentation": uiSource("audit.scheduledDocumentationExport"), // i18n-ignore: stored action
   "Clean up audit trail": uiSource("audit.cleanupAction"), // i18n-ignore: stored action
   "Remove Backup Reader": uiSource("audit.readerRemoved"), // i18n-ignore: stored action
+  "Sync Azure backup settings": uiSource("azureSync.title"), // i18n-ignore: stored action
   "Change service access": uiSource("audit.serviceAccess"), // i18n-ignore: stored action
   "Change MCP settings": uiSource("audit.mcpSettings"), // i18n-ignore: stored action
   "Start tenant trial": uiSource("audit.trialStart"), // i18n-ignore: stored action

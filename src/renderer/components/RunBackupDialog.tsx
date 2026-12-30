@@ -34,6 +34,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
   const ui = useUiText()
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
   const [readerCoverage, setReaderCoverage] = useState<BackupScopeSetting["readerCoverage"]>()
+  const [scopeVersion, setScopeVersion] = useState<string>()
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [remember, setRemember] = useState(false)
@@ -57,6 +58,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
       if (!current) return
       setSelection(setting.selection ?? DEFAULT_SELECTION)
       setReaderCoverage(setting.readerCoverage)
+      setScopeVersion(setting.scopeVersion)
       setScope(setting.scope)
       setSaved(setting.scope)
     }, (failure: unknown) => {
@@ -72,7 +74,10 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     setStarting(true)
     setError("")
     try {
-      if (remember && !reason("config.edit")) await bridge.backups.setScope(tenant.credentials.tenantId, scope)
+      if (remember && !reason("config.edit")) {
+        const setting = await bridge.backups.setScope(tenant.credentials.tenantId, scope, scopeVersion)
+        setScopeVersion(setting.scopeVersion)
+      }
       const response = await fetch("/api/backup/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

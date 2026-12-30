@@ -3405,7 +3405,13 @@
       "saveTenantReport": "Save tenant report",
       "wordDocument": "Word document",
       "chooseASecondaryDestination": "Choose a secondary destination.",
-      "copyServiceHistoryIsUnavailable": "Copy service history is unavailable in roles mode. Open shared backups in History."
+      "copyServiceHistoryIsUnavailable": "Copy service history is unavailable in roles mode. Open shared backups in History.",
+      "anotherProfileManagesTheSchedule": "Another profile manages the schedule for this tenant in Azure.",
+      "anotherProfileManagesThisSchedule": "Another profile manages this schedule. Review Azure settings sync in Storage and recovery.",
+      "backupChoicesChangedCloseThis": "Backup choices changed. Close this editor, reopen it and review the current scope.",
+      "thisProfilesSyncRecordIsDamaged": "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery.",
+      "theAzureSettingsFileNames": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file.",
+      "couldNotConfirmAzureSettings": "Could not confirm Azure settings ownership. Skipping Azure cleanup for affected scheduled backups."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -4160,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Older backups were kept because this backup is incomplete.",
       "olderBackupsWereKeptThe": "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.",
       "olderBackupsWereKeptWhile": "Older backups were kept while secondary copies await staging.",
+      "olderBackupsPublisherUnconfirmed": "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.",
+      "olderBackupsFollower": "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.",
       "onlyAVerifiedCompleteMixed": "Only a verified complete mixed run can be exported",
       "onlyCompleteBackupsWithItem": "Only complete backups with item metadata can be imported",
       "onlyCompleteLargeBackupsCan": "Only complete large backups can be exported or imported",
@@ -9481,7 +9489,8 @@
       "turnsOffItsSettingsAre": "Turns off {{1}}: its settings are no longer backed up for this tenant.",
       "typesInTheFileAre": "{{1}} types in the file are not known to this version and are left out.",
       "updatesOnThisComputerAre": "Updates on this computer are managed by your organization.",
-      "whatIsBackedUp": "{{1}}: what is backed up"
+      "whatIsBackedUp": "{{1}}: what is backed up",
+      "chooseAnAzureSettingsAction": "Choose an Azure settings action."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Invalid setup diagnostics event.",
@@ -14881,5 +14890,30 @@
     "channelsUpdated": "Notification channels saved.",
     "desktopReceipt": "Desktop submission from Windows account {{sid}}, received {{time}}",
     "policyUnreadable": "The service cannot read the saved policy. Ask an Administrator to save it again."
+  },
+  "azureSync": {
+    "accept": "Use Azure settings",
+    "access": "Sign in personally and check your Pro or Enterprise plan and access to the Azure storage account.",
+    "busy": "Wait for the current operation to finish and try again.",
+    "changed": "The profile or shared settings changed. Compare again. If you switched admins, disconnect this profile and join again.",
+    "compare": "Compare with Azure",
+    "consent": "Changes sync automatically. Review the included types before continuing. Only trusted administrators should have write access. Check Windows services and Azure Automation separately for duplicate schedules.",
+    "description": "Share services and backup scope with other admins through your Azure storage account. Each admin signs in separately. Credentials and permissions stay local.",
+    "disconnect": "This profile will keep its settings and resume using its own retention period. Check it before continuing. The file in Azure and other profiles stay unchanged.",
+    "invalid": "The shared settings are invalid or incompatible with this version. Check the file and update the app.",
+    "member": "The publishing profile manages the desktop schedule and Azure retention. This profile will not run a personal schedule or delete old backups.",
+    "owner": "This profile manages the desktop schedule and Azure retention.",
+    "publish": "Publish and start sync",
+    "replace": "Replace shared scope with mine",
+    "review": "The backup choices differ. Compare both versions and choose which one to keep.",
+    "schedule": "Pause this profile’s personal schedule before joining.",
+    "title": "Azure settings sync",
+    "damaged": "This profile’s sync record is damaged. Scheduling and Azure cleanup are blocked. Check retention, disconnect and rejoin. If you published, verify you still manage the schedule.",
+    "authority": "These are the publisher’s personal desktop settings. The Windows service has its own schedule and retention. If the publishing computer is offline, nobody takes over automatically. To run independently, first retire the old schedule, check local retention and disconnect this profile. Ownership stays with the publisher.",
+    "replaced": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file. Pause your schedule, compare the choices and select Use Azure settings after verification.",
+    "update": "Update the app to recognize these backup choices. If a type was retired, ask the publisher to remove it from the shared file. Local choices are unchanged.",
+    "republish": "The previous Azure file is missing. Publishing makes this profile responsible for scheduling and cleanup. First retire the previous publisher and check retention.",
+    "rollback": "The Azure settings file is older or its contents changed without a new revision. Verify the file, pause schedules and check retention. Disconnect sync, compare and select Use Azure settings to rejoin.",
+    "missing": "The Azure settings file is missing. Ask the publisher to restore the file or coordinate a new publication. Check retention before disconnecting to republish."
   }
 }

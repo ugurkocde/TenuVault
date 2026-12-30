@@ -3405,7 +3405,13 @@
       "saveTenantReport": "Tenantrapport opslaan",
       "wordDocument": "Word-document",
       "chooseASecondaryDestination": "Kies een secundaire bestemming.",
-      "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis."
+      "copyServiceHistoryIsUnavailable": "De servicegeschiedenis kopiëren kan niet in de rollenmodus. Open gedeelde back-ups in Geschiedenis.",
+      "anotherProfileManagesTheSchedule": "Een ander profiel beheert het schema voor deze tenant in Azure.",
+      "anotherProfileManagesThisSchedule": "Een ander profiel beheert dit schema. Controleer de synchronisatie van Azure-instellingen onder Opslag en herstel.",
+      "backupChoicesChangedCloseThis": "De back-upkeuzes zijn gewijzigd. Sluit deze editor, open deze opnieuw en controleer het huidige bereik.",
+      "thisProfilesSyncRecordIsDamaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Controleer de synchronisatie van Azure-instellingen bij Opslag en herstel.",
+      "theAzureSettingsFileNames": "Het Azure-instellingenbestand vermeldt een ander publicerend profiel. Controleer wie het bestand heeft gewijzigd als u dit niet verwachtte.",
+      "couldNotConfirmAzureSettings": "De uitgever van de Azure-instellingen kon niet worden bevestigd. Het opschonen in Azure wordt overgeslagen voor de betrokken geplande back-ups."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -4160,6 +4166,8 @@
       "olderBackupsWereKeptBecause": "Oudere back-ups zijn behouden omdat deze back-up onvolledig is.",
       "olderBackupsWereKeptThe": "Oudere back-ups zijn behouden: de Backup Reader kan niets verwijderen uit Azure Storage. Bij de volgende back-up die met de aanmelding van een beheerder wordt gemaakt, worden verlopen back-ups verwijderd.",
       "olderBackupsWereKeptWhile": "Oudere back-ups zijn behouden zolang secundaire kopieën nog moeten worden klaargezet.",
+      "olderBackupsPublisherUnconfirmed": "Oudere back-ups zijn behouden omdat niet kon worden bevestigd wie de Azure-instellingen heeft gepubliceerd. Open TenuVault en controleer de synchronisatie van Azure-instellingen.",
+      "olderBackupsFollower": "Oudere back-ups zijn behouden omdat dit profiel het opschonen in Azure niet beheert. Controleer de synchronisatie van Azure-instellingen.",
       "onlyAVerifiedCompleteMixed": "Alleen een geverifieerde, volledige gemengde uitvoering kan worden geëxporteerd",
       "onlyCompleteBackupsWithItem": "Alleen volledige back-ups met metagegevens van items kunnen worden geïmporteerd",
       "onlyCompleteLargeBackupsCan": "Alleen volledige grote back-ups kunnen worden geëxporteerd of geïmporteerd",
@@ -9481,7 +9489,8 @@
       "turnsOffItsSettingsAre": "Schakelt {{1}} uit: van de bijbehorende instellingen wordt voor deze tenant geen back-up meer gemaakt.",
       "typesInTheFileAre": "{{1}} typen in het bestand zijn niet bekend bij deze versie en worden weggelaten.",
       "updatesOnThisComputerAre": "Updates op deze computer worden beheerd door uw organisatie.",
-      "whatIsBackedUp": "{{1}}: waarvan een back-up wordt gemaakt"
+      "whatIsBackedUp": "{{1}}: waarvan een back-up wordt gemaakt",
+      "chooseAnAzureSettingsAction": "Kies een actie voor de Azure-instellingen."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Ongeldige gebeurtenis voor configuratiediagnose.",
@@ -14881,5 +14890,30 @@
     "channelsUpdated": "Meldingskanalen opgeslagen.",
     "desktopReceipt": "Desktopmelding van Windows-account {{sid}}, ontvangen op {{time}}",
     "policyUnreadable": "De service kan het opgeslagen beleid niet lezen. Vraag een beheerder het opnieuw op te slaan."
+  },
+  "azureSync": {
+    "accept": "Azure-instellingen gebruiken",
+    "access": "Meld u persoonlijk aan en controleer uw Pro- of Enterprise-abonnement en de toegang tot het Azure-opslagaccount.",
+    "busy": "Wacht tot de bewerking is voltooid en probeer het opnieuw.",
+    "changed": "Het profiel of de gedeelde instellingen zijn gewijzigd. Vergelijk opnieuw. Als u van beheerder bent gewisseld, koppelt u dit profiel los en neemt u opnieuw deel.",
+    "compare": "Vergelijken met Azure",
+    "consent": "Wijzigingen worden automatisch gesynchroniseerd. Controleer de opgenomen typen. Geef alleen vertrouwde beheerders schrijftoegang. Controleer Windows-services en Azure Automation apart op dubbele schema’s.",
+    "description": "Deel services en het back-upbereik met andere beheerders via uw Azure-opslagaccount. Elke beheerder meldt zich apart aan. Aanmeldgegevens en machtigingen blijven lokaal.",
+    "disconnect": "Dit profiel behoudt zijn instellingen en gebruikt weer zijn eigen bewaartermijn. Controleer deze voordat u doorgaat. Het bestand in Azure en andere profielen blijven ongewijzigd.",
+    "invalid": "De gedeelde instellingen zijn ongeldig of niet compatibel. Controleer het bestand en werk de app bij.",
+    "member": "Het publicerende profiel beheert het desktopschema en de bewaartermijn in Azure. Dit profiel voert geen persoonlijk schema uit en verwijdert geen oude back-ups.",
+    "owner": "Dit profiel beheert het desktopschema en de bewaartermijn in Azure.",
+    "publish": "Publiceren en synchroniseren",
+    "replace": "Gedeeld bereik vervangen door mijn bereik",
+    "review": "De back-upkeuzes verschillen. Vergelijk beide versies en kies welke u wilt behouden.",
+    "schedule": "Pauzeer het persoonlijke schema van dit profiel voordat u deelneemt.",
+    "title": "Azure-instellingen synchroniseren",
+    "damaged": "Het synchronisatierecord is beschadigd. Planning en opschoning in Azure zijn geblokkeerd. Controleer de bewaartermijn, verbreek de verbinding en sluit opnieuw aan. Hebt u de instellingen gepubliceerd? Controleer of u het schema nog beheert.",
+    "authority": "Dit zijn de persoonlijke desktopinstellingen van het publicerende profiel. De Windows-service heeft een eigen planning en bewaartermijn. Als de publicerende computer offline is, neemt niemand het automatisch over. Schakel voor zelfstandig gebruik eerst de oude planning uit, controleer de lokale bewaartermijn en koppel dit profiel los. De eigenaar blijft dezelfde.",
+    "replaced": "Het Azure-instellingenbestand vermeldt een ander publicerend profiel. Controleer wie het bestand heeft gewijzigd als u dit niet verwachtte. Pauzeer uw planning, vergelijk de keuzes en gebruik na controle de Azure-instellingen.",
+    "update": "Werk de app bij om deze back-upkeuzes te herkennen. Als een type is vervallen, vraagt u de uitgever het uit het gedeelde bestand te verwijderen. Uw lokale keuzes blijven behouden.",
+    "republish": "Het vorige Azure-bestand ontbreekt. Na publicatie beheert dit profiel de planning en opschoning. Schakel eerst het vorige profiel uit en controleer de bewaartermijn.",
+    "rollback": "Het bestand met Azure-instellingen is ouder of de inhoud is gewijzigd zonder nieuwe revisie. Controleer het bestand, pauzeer de schema’s en controleer de bewaartermijn. Verbreek de synchronisatie, vergelijk de instellingen en neem opnieuw deel via ‘Azure-instellingen gebruiken’.",
+    "missing": "Het Azure-instellingenbestand ontbreekt. Vraag de uitgever het te herstellen of spreek af wie opnieuw publiceert. Controleer de bewaartermijn voordat u het profiel loskoppelt om opnieuw te publiceren."
   }
 }

@@ -62,6 +62,22 @@ export class ModuleSettings {
     }
   }
 
+  /** Shared backup choices never replace this administrator's access levels or connection. */
+  selectionEntries(tenantId: string, selection: ServiceSelection): Record<string, string> {
+    const all = this.read()
+    const tenant = tenantEntry(all, tenantId)
+    all[tenant.key] = { ...tenant.value, ...Object.fromEntries(MODULES.map(module => {
+      const current = record(tenant.value[module.id])
+      const enabled = selection.services.includes(module.id)
+      return [module.id, {
+        ...current, enabled,
+        ...(enabled && { areas: { ...record(current?.areas), ...Object.fromEntries(module.areas.filter(area => area.optIn)
+          .map(area => [area.id, selection.areas?.[module.id]?.includes(area.id) === true])) } }),
+      }]
+    })) }
+    return { [KEY]: JSON.stringify(all) }
+  }
+
   /** A first setup writes the full choice atomically, before any backup can start. */
   setChoice(tenantId: string, choice: PermissionChoice): void {
     this.store.set(KEY, this.choiceEntries(tenantId, choice)[KEY]!)

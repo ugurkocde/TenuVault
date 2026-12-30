@@ -192,9 +192,9 @@ export class AccessGate {
   }
 
   // Automatic watcher sync is optional. A skipped push is not a refused user operation.
-  async canEditConfig(id: string) {
+  async canEditConfig(id: string, fresh = true) {
     try {
-      const status = await this.status(id, true)
+      const status = await this.status(id, fresh)
       return !status || can(status.rights, "config.edit")
     } catch (error) {
       if (error instanceof Error && error.message === ACCESS_ERRORS.denied) return false
@@ -274,7 +274,8 @@ export class AccessGate {
         shared ? status?.workloads ?? WORKLOADS : channel === "documentation:preview" ? requestWorkloads(first as Body) :
         channel === "documentation:configure" ? requestWorkloads(second as Body) : undefined
       await this.check(id, rule === "schedule.edit" && can(status?.rights, "config.edit") ? "config.edit" : rule, scopes,
-        channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index", true)
+        channel === "settings:azure" || channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index",
+        !(channel === "settings:azure" && (second as Body)?.action === "status"))
     }
   }
 

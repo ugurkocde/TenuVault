@@ -241,7 +241,9 @@ export interface BackupEngineDeps {
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
   copyConfigured?: (job: BackupJob) => boolean | Promise<boolean>
-  holdRetention?: (tenant: string, jobId: string) => boolean
+  holdRetention?: (tenant: string, jobId: string) => boolean | "follower" | "unconfirmed"
+  /** A desktop that loses cleanup ownership must stop even a partially deleted folder. */
+  retentionRevoked?: (jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
   containerPolicyDays?: (tenant: string, account: string, container: string, signal: AbortSignal) => Promise<number | undefined>
@@ -1803,8 +1805,8 @@ export class BackupEngine {
     // retention to every backup of the tenant, Backup Reader backups included, with the same protections.
     const deletesAllowed = local || tokens.mode === "delegated"
     const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
-    let held = false
-    try { held = !!this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = true }
+    let held: boolean | "follower" | "unconfirmed" | "unknown" | undefined
+    try { held = this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = "unknown" }
     // Taken before anything waits: a change of the settings from here on stops the cleanup.
     const retentionRule = () => JSON.stringify([this.deps.retentionDays?.(job.tenantId) ?? 0, this.deps.retentionTiers?.(job.tenantId)])
     const plannedRule = retentionRule()
@@ -1821,10 +1823,14 @@ export class BackupEngine {
       } catch { days = 0 }
       if (!days) this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
     }
-    if (held && complete && days > 0) {
-      this.write(job, "Older backups were kept while secondary copies await staging.", "info")
-    } else if (!deletesAllowed && complete && days > 0) {
+    if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
+    } else if (held === "follower" && complete && tokens.mode === "delegated") {
+      this.write(job, "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.", "info")
+    } else if (held && complete && days > 0) {
+      if (held === "unconfirmed") this.write(job, "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.", "info")
+      else if (held === "unknown") this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
+      else this.write(job, "Older backups were kept while secondary copies await staging.", "info")
     } else if (deletesAllowed && complete && days > 0) {
       const retentionNetwork = new NetworkCircuit(3 * concurrency, signal, deadline)
       const limits = local ? undefined : this.deps.retentionLimits ?? RETENTION_LIMITS
@@ -1856,7 +1862,7 @@ export class BackupEngine {
         if (mixed && committedLargeManifest) {
           unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days, tiers)
         }
-        const checkRule = () => { if (retentionRule() !== plannedRule) throw new RetentionSettingsError() }
+        const checkRule = () => { if (this.deps.retentionRevoked?.(job.id) || retentionRule() !== plannedRule) throw new RetentionSettingsError() }
         const beforeDelete = () => {
           checkClock()
           checkRule()
@@ -3613,6 +3619,7 @@ export class BackupEngine {
             if (localStorage) await verifyReplacements(unit.replacements)
             let attempts = 0
             const beforeAttempt = () => {
+              if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
               if (begun || deleted > 0) return
               checkRule()
               if (attempts++ && unit.displacing?.length) throw new DeleteDeferredError()
@@ -3808,7 +3815,9 @@ export class BackupEngine {
 
   private async clearUntrustedTime(job: BackupJob, storage: BlobWriter, folder: string, signal: AbortSignal): Promise<"cleared" | "protected" | "failed"> {
     try {
-      await storage.delete(untrustedTimeMarker(folder))
+      await storage.delete(untrustedTimeMarker(folder), undefined, undefined, undefined, () => {
+        if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
+      })
       return "cleared"
     } catch (error) {
       signal.throwIfAborted()

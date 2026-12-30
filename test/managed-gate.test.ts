@@ -131,6 +131,18 @@ it("covers registered desktop channels, file routes, dynamic routes, feature han
   }
 })
 
+it.each(ROLES)("limits desktop Azure settings sync to config editors in roles mode (%s)", async role => {
+  const { gate, options } = setup(role)
+  for (const action of ["status", "review", "publish", "accept", "refresh", "disconnect"]) {
+    const attempt = gate.ipc("settings:azure", [tenant, { action }])
+    if (role === "administrator") await attempt
+    else await expect(attempt).rejects.toThrow()
+  }
+  options.read.mockResolvedValue(status("viewer"))
+  await expect(gate.ipc("settings:azure", [tenant, { action: "status" }])).rejects.toThrow()
+  await expect(gate.check(tenant, "config.edit", undefined, true)).rejects.toThrow()
+})
+
 const copyRules = {
   status: "status", inspect: "config.edit", s3: "config.edit", folder: "config.edit", disable: "config.edit",
   retry: "config.edit", abandon: "config.edit", history: "raw.export", openIndex: "raw.export",

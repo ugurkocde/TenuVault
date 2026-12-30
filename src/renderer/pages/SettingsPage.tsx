@@ -1,6 +1,7 @@
 import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { LanguageSetting } from "../components/LanguageSetting"
 import { type UiKey, UiText, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
+import { AzureSettingsSync } from "../components/AzureSettingsSync"
 import { SharedAdministration } from "../components/SharedAdministration"
 import { SecondaryCopies } from "../components/SecondaryCopies"
 import { CLOUD_BACKUP_GUIDE_URL } from "../../shared/cloud-backup"
@@ -1050,7 +1051,7 @@ export default function SettingsPage() {
   // loaded state survive switching sections. Start each section at the top,
   // except when a deep link targets a control inside the storage section.
   useEffect(() => {
-    if (hash === "#secondary-copies" || (hash.startsWith("#sign-in-") && isGuid(hash.slice("#sign-in-".length)))) {
+    if (hash === "#azure-settings-sync" || hash === "#secondary-copies" || (hash.startsWith("#sign-in-") && isGuid(hash.slice("#sign-in-".length)))) {
       const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" }))
       return () => cancelAnimationFrame(frame)
     }
@@ -1117,7 +1118,7 @@ export default function SettingsPage() {
         <div className="min-w-0 w-full max-w-5xl flex-1">
           {panel("signin", <div className="space-y-6"><TenantSettings active={section === "signin"} /><ProxySignInSettings /></div>)}
           {panel("services", <ServicesSettings active={section === "services"} />)}
-          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><div id="secondary-copies"><SecondaryCopies active={section === "storage"} initialTenant={copyTenant} /></div><SharedAdministration /><RestoreWrites active={section === "storage"} /></div>)}
+          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><div id="secondary-copies"><SecondaryCopies active={section === "storage"} initialTenant={copyTenant} /></div><AzureSettingsSync active={section === "storage"} initialTenant={hash === "#azure-settings-sync" ? searchParams.get("tenant") : null} /><SharedAdministration /><RestoreWrites active={section === "storage"} /></div>)}
           {/* Only the preferences card loads again after an import, so a Backup Reader draft stays. */}
           {panel("background", <div className="space-y-6"><BackgroundAndRetention key={reloads.background ?? 0} /><BackupReaderSettings /></div>)}
           {panel("notifications", <NotificationSettings />)}
