@@ -1,7 +1,14 @@
+import { projectStatus } from "./status"
+import { isDeepStrictEqual } from "node:util"
+import { ServiceAccess, ServiceError, type Bootstrap } from "./access"
+import { historyBroker } from "./broker"
+import { serviceNotifications } from "./notifications"
+import { can, DESKTOP_ACTIONS, SERVICE_ACTIONS, WORKLOADS, workloadsForSelection,
+  type AccessMode, type Permission, type Workload } from "../../shared/managed-access"
 import { managedAudit } from "./audit"
 import { allowsAuditLog } from "../../shared/plans"
 import { DEFAULT_SELECTION } from "../../shared/services/modules"
-import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { readFileSync } from "node:fs"
 import { createInterface } from "node:readline"
@@ -11,7 +18,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { copySummary, destinationSelection, selectedDestinations, unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MANAGED_SCHEMA, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { copySummary, destinationSelection, selectedDestinations, unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, SERVICE_SCHEMAS, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
 import { isStableBackupFolder } from "../backup/lab-folder"
@@ -51,10 +58,9 @@ export function readServiceUpdate(executable: string): ManagedStatus["lastUpdate
   } catch { /* No update yet, or a concurrent replacement. */ }
 }
 
-export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer) {
+export function startWorker(tenant: string, root: string, serviceVersion: string, publicKeys: readonly string[], master: Buffer, mode: AccessMode = "operators") {
   const trusted = publicKeys.map(key => createPublicKey(key))
-  const deployment: { account?: string; secondary?: CopyLocation; destinations?: CopyLocation[]; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
-  if ("access" in deployment) throw new Error("Unsupported service database")
+  const deployment: { access?: Bootstrap; account?: string; secondary?: CopyLocation; destinations?: CopyLocation[]; awsProfile?: string; awsConfigFile?: string } = JSON.parse(readFileSync(join(root, "deployment.json"), "utf8"))
   if (deployment.awsProfile) process.env.AWS_PROFILE = deployment.awsProfile
   if (deployment.awsConfigFile) process.env.AWS_CONFIG_FILE = deployment.awsConfigFile
   const local = localStorageAccountName(tenant)
@@ -95,18 +101,19 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   })
   const db = new DatabaseSync(join(root, "managed.sqlite"))
   const savedSchema = Number(db.prepare("PRAGMA user_version").get()?.user_version)
-  // Refuse a role-managed database even during an interrupted conversion or a rollback.
-  if ((savedSchema > 2 && savedSchema !== MANAGED_SCHEMA) || db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get()) {
+  // The destinations array opts into the multi-destination queue even with one target.
+  const legacySingleDestination = deployment.destinations === undefined
+  const schema = SERVICE_SCHEMAS[mode][legacySingleDestination ? "single" : "multiple"]
+  const savedRoles = Object.values(SERVICE_SCHEMAS.roles).some(version => version === savedSchema)
+  if (savedSchema < 0 || savedSchema > SERVICE_SCHEMAS.roles.multiple ||
+      (legacySingleDestination && savedSchema >= SERVICE_SCHEMAS.operators.multiple) ||
+      (mode === "operators" && ("access" in deployment || savedRoles ||
+        db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get()))) {
     db.close()
     throw new Error("Unsupported service database")
   }
   const auditInstance = state.get("audit.instance") ?? randomBytes(16).toString("hex")
   if (!state.get("audit.instance")) state.set("audit.instance", auditInstance)
-  // The host handshake identifies the current wire format. The SQLite version identifies
-  // the oldest worker that can safely open the data. A binary-only update leaves deployment.json
-  // untouched, so keep v2 readable even if the new worker runs before Windows finishes activation.
-  // Only an explicit reinstall with the destinations array opts that deployment into multi-destination storage.
-  const legacySingleDestination = savedSchema <= 2 && !deployment.destinations
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
   if (!db.prepare("PRAGMA table_info(operations)").all().some(column => column.name === "completed")) {
     db.exec("ALTER TABLE operations ADD COLUMN completed INTEGER")
@@ -115,18 +122,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   const previousAccount = state.get("primary") ?? (previous?.storage?.kind === "local" ? local : previous?.storage?.storageAccountName)
   const keys = new BackupKeys(state)
   const store = new LocalBlobStore(join(root, "Backups"), keys.keyring())
-  const queue = new CopyQueue(db, { legacySingleDestination })
-  db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
-  const transferProblems = new Map<string, string>()
-  const transfers = new Map<string, { controller: AbortController; task: Promise<void> }>()
-  // A removed destination keeps its own pending work. It may be discarded, never redirected.
-  const copyStatuses = () => [...new Set([...destinations.keys(), ...queue.pendingDestinations(tenant)])].map(id => {
-    const current = queue.status(id, tenant)
-    const location = destinations.get(id)
-    return { ...current, destinationId: id, transferring: transfers.has(id),
-      location: location && recoveryLocation(location), failed: location ? current.failed : current.pending,
-      problem: current.failed ? transferProblems.get(id) : undefined }
-  })
   const proof = (token?: string) => {
     const payload = decodeToken(token ?? state.get("entitlement") ?? "", trusted)
     const now = Date.now()
@@ -143,7 +138,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     enrolled: (_, id) => destinations.has(id),
   })
   const policies = access("service", true)
-  db.exec(`PRAGMA user_version=${legacySingleDestination ? 2 : MANAGED_SCHEMA}`)
   if (previousAccount !== account) {
     // Pause before publishing the new binding so a crash cannot enable an unattended run.
     policies.pauseForStorageChange(tenant)
@@ -155,6 +149,12 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     if (last?.status === "Completed" && last.backup) state.set("lastSuccess", JSON.stringify(last))
   }
   const keySaved = () => state.get("savedKey") === keys.fingerprint()
+  const requireSavedKey = (ids: string[]) => {
+    if ((local === account || ids.some(id => {
+      const location = destinations.get(id)
+      return location?.kind !== "s3" || location.format !== "json"
+    })) && !keySaved()) throw new Error("Save the service recovery key first.")
+  }
   const reader = new BackupReaderService(state, { services: () => policies.read(tenant)?.policy.selection ?? DEFAULT_SELECTION })
   // Never replay an ambiguous commit. Retire only that slot and allow later occurrences.
   if (db.prepare("UPDATE schedule_claims SET token=NULL,next_try=NULL WHERE token IS NOT NULL").run().changes) {
@@ -186,6 +186,33 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     return fetch(request, { redirect: "error" })
   }
   const audit = managedAudit(state, tenant, account, serviceVersion, auditFetch, () => serviceReader(tenant))
+  const publishing = new Set<Promise<void>>()
+  const roles = mode === "roles" ? new ServiceAccess(db, deployment.access, event => {
+    const task = audit.activity(event).finally(() => publishing.delete(task))
+    publishing.add(task)
+  }, schema) : undefined
+  // Publish the version before changing the queue key, even when a previous
+  // roles bootstrap already exists and no new assignment was necessary.
+  if (savedSchema !== schema) db.exec(`PRAGMA user_version=${schema}`)
+  const queue = new CopyQueue(db, { legacySingleDestination })
+  db.exec("DELETE FROM segments WHERE NOT EXISTS (SELECT 1 FROM copies WHERE name=batch AND payload IS NOT NULL)")
+  const transferProblems = new Map<string, string>()
+  const transfers = new Map<string, { controller: AbortController; task: Promise<void> }>()
+  // A removed destination keeps its own pending work. It may be discarded, never redirected.
+  const copyStatuses = () => [...new Set([...destinations.keys(), ...queue.pendingDestinations(tenant)])].map(id => {
+    const current = queue.status(id, tenant)
+    const location = destinations.get(id)
+    return { ...current, destinationId: id, transferring: transfers.has(id),
+      location: location && recoveryLocation(location), failed: location ? current.failed : current.pending,
+      problem: current.failed ? transferProblems.get(id) : undefined }
+  })
+  const auditReader = roles && account === local
+    ? LocalBlobStore.sharedAuditReader(join(root, "Backups"), keys.keyring()) : undefined
+  const brokerFetch: typeof fetch = (input, init) => auditReader && String(input).startsWith(`https://${local}.blob.core.windows.net/audit-logs`)
+    ? handleLocalBlobRequest(auditReader, new Request(input, init)) : serviceFetch(input, init)
+  const broker = historyBroker(tenant, account, brokerFetch, async () => account === local ? "" : serviceReader(tenant).storage(),
+    createHmac("sha256", master).update("history projection v1:" + tenant).digest(), shutdown.signal)
+  const alerts = serviceNotifications(state, tenant, serviceVersion, shutdown.signal)
   const background = (id: string, work: (signal: AbortSignal) => Promise<void>) => {
     if (transfers.has(id)) return
     const controller = new AbortController()
@@ -196,6 +223,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     policies, account, store, queue, signal: shutdown.signal, keys: () => keys.existingKeyring(),
     key: () => keys.keyring()[0]!, background,
     onDelivery: (id, error) => {
+      if (error) alerts.copyFailed()
       const problem = destinations.get(id)?.kind === "s3" && serviceS3Error(error)
       if (problem) transferProblems.set(id, problem)
       else transferProblems.delete(id)
@@ -209,29 +237,40 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     },
   }
   let delivery: Promise<void> | undefined
-  const tick = async () => {
+  const tick = async (claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>) => {
     if (running) return
     lastTick = new Date().toISOString()
     delivery ??= audit.retry().finally(() => { delivery = undefined })
     const entitlement = proof()
-    if (!entitlement) return
+    if (!entitlement) {
+      if (claim) policies.finish(tenant, claim.token, { status: "Cancelled", message: "", retry: false })
+      return
+    }
     running = true
+    let handedOff = false
     try {
       const now = Date.now()
+      const identity = reader.status(tenant)
+      if (identity) alerts.certificate(identity.notAfter, identity.renewalPending)
       if (now - Number(state.get("seen") ?? 0) > 3600_000) state.set("seen", String(now))
+      handedOff = true
       const result = await runManagedTick({
-        ...runner, archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
+        ...runner, claim, archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
       delivery ??= audit.retry().finally(() => { delivery = undefined })
+      if (result.staging === "failed") alerts.copyFailed()
       const last = result.reconciled
         ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
       if (last) {
+        alerts.backup(last.status, last.time, last.backup)
         const record = JSON.stringify(last)
         state.setMany({ last: record, ...(last.status === "Completed" && last.backup ? { lastSuccess: record } : {}) })
       }
     } catch {
+      if (claim && !handedOff) policies.finish(tenant, claim.token, { status: "Failed", message: "" })
+      alerts.backup("Failed", new Date().toISOString())
       state.set("last", JSON.stringify({ time: new Date().toISOString(), status: "Check service identity, storage and license" }))
     } finally { running = false }
   }
@@ -248,29 +287,120 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     while (running) await new Promise(resolve => setTimeout(resolve, 100))
     await Promise.all([...transfers.values()].map(item => item.task))
     await delivery
+    await Promise.allSettled(publishing)
     db.close()
   }
-  const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }, mark?: (step: RequestStep) => void) => {
-    mark?.("caller")
-    if (!/^S-1-[0-9-]+$/.test(actor)) throw new Error("Missing caller")
-    const { request, token } = input
+  type Input = { protocolVersion?: number; token?: string; request: ManagedAction }
+  // One desktop retry pass sends up to 100 outbox entries. Leave room for
+  // interactive activity and return a retryable failure before accepting more.
+  const auditWindows = new Map<string, { until: number; count: number }>()
+  const execute = async (sids: string[], { request, token }: Input, mark?: (step: RequestStep) => void) => {
+    const actor = sids[0]!
+    const action = request?.action
+    mark?.("authorize")
+    if (!SERVICE_ACTIONS.includes(action)) throw new ServiceError("denied")
+    let rights = roles?.identify(sids)
+    const operator = access(actor)
+    const savedPolicy = operator.read(tenant)
+    const policy = savedPolicy?.policy
+    const workloads = workloadsForSelection(policy?.selection)
+    const requireRight = (permission: Permission, scopes?: readonly Workload[]) => {
+      if (!can(rights, permission, scopes)) throw new ServiceError("denied")
+    }
+    if (roles) {
+      switch (action) {
+        case "read": case "audit": case "broker": requireRight("status"); break
+        case "access": case "saveAccess": requireRight("access.manage"); break
+        case "activity": requireRight("audit.read"); break
+        case "recovery": case "saved": requireRight("recovery.key"); break
+        case "index": requireRight("config.edit"); break
+        case "run":
+          if (savedPolicy?.unreadable) throw new ServiceError("policyUnreadable")
+          requireRight("backup.run", workloads); break
+        case "save": {
+          if (!can(rights, "config.edit") && !can(rights, "schedule.edit", workloads)) throw new ServiceError("denied")
+          if (policy && !can(rights, "config.edit")) {
+            // A schedule editor receives no destination IDs. Only the worker
+            // can carry forward the approved set from this policy revision.
+            if (selectedDestinations(request.policy).length) throw new ServiceError("denied")
+            const approved = selectedDestinations(policy)
+            if (approved.some(id => !destinations.has(id))) throw new Error("Destination unavailable. An Administrator must review the copy destinations before you can edit the schedule.")
+            request = { ...request, policy: { ...request.policy, ...destinationSelection(approved) } }
+          }
+          const next = operator.validate(tenant, request.policy, true)
+          if (request.expected !== (operator.read(tenant)?.revision ?? 0)) throw new ServiceError("stalePolicy")
+          const connectionChanged = request.connection !== undefined && !isDeepStrictEqual(request.connection, JSON.parse(state.get("connection") ?? "null"))
+          if (savedPolicy?.unreadable || !policy || connectionChanged || !isDeepStrictEqual({ ...policy, schedule: next.schedule }, next)) requireRight("config.edit")
+          if (!policy || !isDeepStrictEqual(policy.schedule, next.schedule)) {
+            requireRight("schedule.edit", workloadsForSelection(next.selection))
+            if (policy) requireRight("schedule.edit", workloads)
+          }
+          break
+        }
+        case "cancelRenewal": case "recoverAudit": case "retryCopies": case "certificate": case "acknowledge":
+        case "discard": case "verify": case "notifications": requireRight("config.edit"); break
+        default: throw new ServiceError("denied")
+      }
+    } else if (["access", "saveAccess", "audit", "broker"].includes(action)) throw new ServiceError("denied")
     mark?.("entitlement")
     if (token && token !== state.get("entitlement")) {
       const incoming = proof(token), current = decodeToken(state.get("entitlement") ?? "", trusted)
       if (incoming && Number.isFinite(incoming.iat) && (!current || !Number.isFinite(current.iat)
         || incoming.iat > current.iat || (incoming.iat === current.iat && incoming.exp > current.exp))) state.set("entitlement", token)
     }
-    mark?.("access")
-    const operator = access(actor)
     mark?.("authorize")
-    const action = request.action
-    if (action !== "read" && action !== "discard" && action !== "recoverAudit" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
-    const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
+    const exempt = roles ? ["read", "discard", "access", "saveAccess", "activity", "audit", "broker", "recoverAudit"] : ["read", "activity", "discard", "recoverAudit"]
+    if (!exempt.includes(action) && !proof(roles ? undefined : token)) throw new ServiceError("entitlement")
+    const operation = !roles && action !== "activity" && action !== "read" && !(action === "index" && request.before) &&
+      db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let recoveryFailed: number | undefined
     let file: string | undefined
     let index
-    if (action === "index") {
+    let snapshot, page
+    let activity: import("../../shared/managed-access").ActivityPage | undefined
+    if (action === "access" || action === "saveAccess") {
+      if (action === "saveAccess") {
+        roles!.save(request.expected, request.assignments, sids, !!proof())
+        rights = roles!.identify(sids)
+      }
+      snapshot = { ...roles!.read(), matchedSids: roles!.principals().filter(sid => sids.includes(sid)) }
+    } else if (action === "activity") {
+      if (roles) activity = roles.page(request.before)
+      else {
+        const before = request.before ?? Number.MAX_SAFE_INTEGER
+        if (!Number.isSafeInteger(before) || before < 1) throw new ServiceError("invalid")
+        const rows = db.prepare("SELECT rowid, * FROM operations WHERE rowid<? ORDER BY rowid DESC LIMIT 11").all(before)
+        const entries = rows.slice(0, 10).map(row => ({ id: Number(row.rowid), actor: String(row.actor), action: String(row.action),
+          time: String(row.time).replace(" ", "T") + "Z", result: row.completed ? "succeeded" as const : "failed" as const, count: 1, detail: {} }))
+        activity = { entries, before: rows.length > 10 ? entries.at(-1)?.id : undefined }
+      }
+    } else if (action === "broker") page = await broker(request.query, rights!, actor)
+    else if (action === "audit") {
+      const now = Date.now()
+      for (const [sid, window] of auditWindows) if (window.until <= now) auditWindows.delete(sid)
+      const window = auditWindows.get(actor) ?? { until: now + 60_000, count: 0 }
+      if (window.count >= 120) throw new ServiceError("unavailable")
+      window.count++
+      auditWindows.set(actor, window)
+      if ("entry" in request) await audit.desktop(request.entry, actor)
+      else {
+        const event = request.event
+        if (!event || Object.keys(event).sort().join() !== "action,result,workloads" || !DESKTOP_ACTIONS.includes(event.action) ||
+          !["refused", "succeeded", "failed"].includes(event.result) || !Array.isArray(event.workloads) || !event.workloads.length ||
+          event.workloads.length > 2 || event.workloads.some(id => !WORKLOADS.includes(id))) throw new ServiceError("invalid")
+        roles!.record(actor, "desktop." + event.action, event.result, { workloads: event.workloads })
+      }
+    } else if (action === "notifications") alerts.save(request.channels)
+    else if (action === "run") {
+      if (running) throw new ServiceError("busy")
+      if (!policy) throw new ServiceError("invalid")
+      if (reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
+      requireSavedKey(selectedDestinations(policy))
+      const claim = policies.claim(tenant, new Date(), true)
+      if (!claim) throw new ServiceError("busy")
+      void tick(claim).catch(() => undefined)
+    } else if (action === "index") {
       const { id, location } = destinationFor(request.destinationId)
       index = queue.recoveryPage(id, tenant, location, request.before)
     } else if (action === "certificate") {
@@ -326,11 +456,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       }
       checkIdle()
       if (request.policy.schedule.enabled && reader.status(tenant)?.state !== "verified") throw new Error("Verify the service certificate first.")
-      const needsKey = local === account || ids.some(id => {
-        const location = destinations.get(id)!
-        return location.kind === "folder" || location.format !== "json"
-      })
-      if (request.policy.schedule.enabled && needsKey && !keySaved()) throw new Error("Save the service recovery key first.")
+      if (request.policy.schedule.enabled) requireSavedKey(ids)
       const approved = operator.read(tenant)?.available ?? []
       // Resolve junctions and alternate names only when adding folders. An offline
       // share must not prevent an operator pausing the schedule or removing a target.
@@ -364,7 +490,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       operator.save(tenant, request.expected, request.policy)
       // Publish only the configured desktop registration. The service reader is a separate identity.
       const connection = request.connection
-      if (connection && isGuid(connection.clientId)) {
+      if (connection && (!roles || can(rights, "config.edit")) && isGuid(connection.clientId)) {
         const published = JSON.parse(state.get("connection") ?? "null")?.storage
         const storage = connection.storage
         const azure = storage?.kind === "azure" && storage.storageAccountName === account && isGuid(storage.subscriptionId) && typeof storage.resourceGroupName === "string"
@@ -390,9 +516,10 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const savedKey = keySaved()
     mark?.("status")
     const status: ManagedStatus = {
-      account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, actor: current?.actor,
+      account, connection: JSON.parse(state.get("connection") ?? "null") ?? undefined, revision: current?.revision ?? 0, policy: current?.policy, policyUnreadable: current?.unreadable || undefined, actor: current?.actor,
       reader: identity ? { state: identity.state, clientId: identity.clientId, notAfter: identity.notAfter, renewal: identity.renewalPending } : undefined,
-      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
+      mode, rights, caller: actor, workloads: workloadsForSelection(current?.policy.selection), retentionDays: current?.unreadable ? undefined : current?.policy.retentionDays,
+      serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: schema, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations
         WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','recoverAudit','acknowledge')
@@ -407,15 +534,33 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
     }
-    return { status, file, index }
+    projectStatus(status, () => alerts.status())
+    return { status, file, index, access: snapshot, activity, page }
   }
-  return { dispatch, stop, activate }
+  const dispatch = async (actor: string, input: Input, mark?: (step: RequestStep) => void, groups: string[] = []) => {
+    mark?.("caller")
+    if (!/^S-1-[0-9-]+$/.test(actor)) throw new Error("Missing caller")
+    const action = SERVICE_ACTIONS.includes(input?.request?.action) ? input.request.action : "unknown"
+    try {
+      const result = await execute([actor, ...groups], input, mark)
+      if (!["read", "access", "saveAccess", "activity", "broker", "audit"].includes(action)) {
+        roles?.record(actor, action, "succeeded", { revision: result.status.revision })
+      }
+      return result
+    } catch (error) {
+      if (action === "audit" && error instanceof ServiceError && error.code === "unavailable") throw error
+      roles?.record(actor, action, error instanceof ServiceError && ["denied", "lockout", "entitlement"].includes(error.code) ? "refused" : "failed")
+      throw error
+    }
+  }
+  return { dispatch, stop, activate, principals: () => roles?.principals() }
 }
 
 export async function serveWorker(tenant: string, root: string, version: string, publicKeys: readonly string[],
   pipe: NodeJS.ReadWriteStream, mark?: (phase: WorkerPhase) => void) {
   let dispatch: ReturnType<typeof startWorker> | undefined
   let master: Buffer | undefined
+  let mode: AccessMode = "operators"
   // The host preserves the client's UTF-8 bytes, including any leading byte order mark.
   const decoder = new TextDecoder("utf-8", { fatal: true })
   try {
@@ -423,7 +568,10 @@ export async function serveWorker(tenant: string, root: string, version: string,
     for await (const line of createInterface({ input: pipe, crlfDelay: Infinity })) {
       if (!master) {
         if (!line.startsWith("TVS1 ")) throw new Error("Unsupported service protocol")
-        master = Buffer.from(line.slice(5), "base64")
+        const parts = line.slice(5).split(" ")
+        if (parts.length !== 2 || (parts[0] !== "roles" && parts[0] !== "operators")) throw new Error("Unsupported service protocol")
+        mode = parts[0] === "roles" ? "roles" : "operators"
+        master = Buffer.from(parts.at(-1)!, "base64")
         if (master.length !== 32) throw new Error("Invalid service key")
         mark?.("key received")
         pipe.write("TVS1 READY\n")
@@ -434,35 +582,46 @@ export async function serveWorker(tenant: string, root: string, version: string,
         mark?.("handshake")
         const expected = managedHandshake(version)
         if (line !== expected) throw new Error("Incompatible service host")
-        dispatch = startWorker(tenant, root, version, publicKeys, master)
+        dispatch = startWorker(tenant, root, version, publicKeys, master, mode)
         pipe.write(expected + "\n")
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
         dispatch.activate()
         mark?.("ready")
         continue
       }
-      const [sequence, actor, body, extra] = line.split(" ")
+      const [sequence, identity, body, extra] = line.split(" ")
       const validSequence = sequence && /^\d+$/.test(sequence)
       let step: RequestStep = "frame"
       let action: unknown
       try {
         if (!validSequence) throw new Error("Missing request ID")
+        const [actor, ...groups] = (identity ?? "").split(",")
         if (!actor || !body || extra !== undefined) throw new Error("Invalid request frame")
         step = "decode"
         const text = decoder.decode(Buffer.from(body, "base64"))
         step = "parse"
         const input = JSON.parse(text)
         action = input?.request?.action
-        const data = await dispatch.dispatch(actor, input, phase => { step = phase })
+        const data = await dispatch.dispatch(actor, input, phase => { step = phase }, groups)
+        // Old desktops send no protocol field. Only operator deployments can
+        // answer them, using the schema their respective desktops understand.
+        if (mode === "operators" && input.protocolVersion === undefined) data.status.protocolVersion = 1
         step = "serialize"
         const response = JSON.stringify(data)
         step = "reply"
+        if (Buffer.byteLength(response) > 950000) throw new ServiceError("invalid")
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
         pipe.write(sequence + " " + response + "\n")
       } catch (error) {
         recordRequestError(root, action, step, error)
         if (!validSequence) throw error
-        const detail = error instanceof BackupReaderError || error instanceof DestinationError ? error.message.slice(0, 2048) : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
+        if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
+        const readerDetail = error instanceof BackupReaderError && (mode === "operators" || ["certificate", "verify", "cancelRenewal"].includes(String(action)))
+        const detail = error instanceof ServiceError ? error.message
+          : error instanceof DestinationError || readerDetail ? error.message.slice(0, 2048)
+          : error instanceof Error && /^(Activate Pro|Policy changed|Verify the service|Save the service|Check tenant|Invalid retention|Destination unavailable|Wait for the current transfer|No interrupted slot)/.test(error.message)
           ? error.message : "The service could not complete this operation. Check the tenant, certificate and permissions."
-        pipe.write(sequence + " " + JSON.stringify({ error: detail }) + "\n")
+        pipe.write(sequence + " " + JSON.stringify({ error: detail, code: error instanceof ServiceError ? error.code : undefined }) + "\n")
       }
     }
     if (!dispatch) throw new Error("Host closed input during startup")

@@ -11,6 +11,7 @@ import { BlobWriter } from "../backup/blob-writer"
 import { writeStagingRecord } from "../backup/copy-staging"
 
 interface Runner {
+  claim?: NonNullable<ReturnType<SharedPolicies["claim"]>>
   audit?: Pick<BackupEngineDeps, "onStarted" | "onFinished">
   archiveIntuneAudit?: BackupEngineDeps["archiveIntuneAudit"]
   policies: SharedPolicies
@@ -92,7 +93,7 @@ export async function committedRun(writer: Pick<BlobWriter, "readJson">, tenant:
 /** One host tick. An idle primary still drains the encrypted outbox after restart. */
 export async function runManagedTick(host: Runner, tenant: string, now: Date): Promise<TickResult> {
   const { policies, queue } = host
-  const claim = policies.claim(tenant, now)
+  const claim = host.claim ?? policies.claim(tenant, now)
   let reconciled: TickResult["reconciled"]
   let job: BackupJob | undefined
   let staging: TickResult["staging"] = "disabled"
@@ -194,6 +195,7 @@ export async function deliverManaged(host: Runner, tenant: string, id: string, n
     }, now.getTime(), host.signal).catch(() => { failed = true })
     const name = await queue.deliverNext(target, tenant, now.getTime(), keys, host.signal)
     if (name) host.onDelivery?.(id)
+    else if (failed && !host.signal?.aborted) host.onDelivery?.(id, new Error("Destination unavailable."))
     return { delivery: name ? "verified" : failed ? "failed" : "idle", name }
   } catch (error) {
     if (!host.signal?.aborted) host.onDelivery?.(id, error)

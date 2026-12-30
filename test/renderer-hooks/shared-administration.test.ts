@@ -3,9 +3,12 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { SharedAdministration } from "../../src/renderer/components/SharedAdministration"
 import { SecondaryCopies } from "../../src/renderer/components/SecondaryCopies"
+import { useTenantAccess } from "../../src/renderer/lib/tenant-access"
+import { ACCESS_ERRORS, effectiveRights, WORKLOADS, type Role } from "../../src/shared/managed-access"
 import { SERVICE_BUSY } from "../../src/shared/managed-backup"
 
-const mocks = vi.hoisted(() => ({ license: vi.fn(), managed: vi.fn(), copies: vi.fn(), openExternal: vi.fn() }))
+const mocks = vi.hoisted(() => ({ license: vi.fn(), managed: vi.fn(), copies: vi.fn(), access: vi.fn(), resolvePrincipal: vi.fn(), saveAccess: vi.fn(),
+  saveChannels: vi.fn(), runManaged: vi.fn(), activity: vi.fn(), openExternal: vi.fn() }))
 vi.mock("../../src/renderer/lib/license", async importOriginal => ({ ...await importOriginal<object>(), useLicense: mocks.license }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { backups: mocks, app: mocks } }))
 vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => [{ id: 1, name: "Example", credentials: { tenantId: "tenant" } }] }))
@@ -22,7 +25,7 @@ const service = { auditPending: 2, revision: 3, account: "tvlocal-example", copi
 let root: Root
 let container: HTMLDivElement
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   mocks.license.mockReturnValue({ status: { tenants: [{ tenantId: "tenant", plan: "pro", entitled: true }] } })
   Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true })
   container = document.body.appendChild(document.createElement("div"))
@@ -33,6 +36,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  vi.unstubAllGlobals()
+  Reflect.deleteProperty(window, "tenuvault")
   Reflect.deleteProperty(navigator, "platform")
 })
 
@@ -118,6 +123,193 @@ it.each([["community", undefined, false], ["pro", false, false], ["pro", undefin
     }
   })
 
+const sid = "S-1-5-21-1-2-3-1000"
+const colleague = "S-1-5-21-1-2-3-1001"
+const admin = { sid, role: "administrator", workloads: WORKLOADS, sensitive: ["recovery.key"] }
+const snapshot = { revision: 6, assignments: [admin], lastSeen: {}, matchedSids: [sid] }
+async function connect(role: Role, options = {}) {
+  const status = { ...service, mode: "roles", caller: sid, workloads: WORKLOADS, expires: "2100-01-01",
+    rights: effectiveRights([{ sid, role, workloads: WORKLOADS }], [sid]), ...options }
+  mocks.managed.mockResolvedValue(status)
+  mocks.access.mockResolvedValue(snapshot)
+  mocks.resolvePrincipal.mockImplementation(async (value, input) => ({ sid: input === sid ? sid : colleague, kind: "group", name: "Contoso Team" }))
+  await act(async () => root.render(createElement(SharedAdministration)))
+  await click("Connect to this computer’s service")
+  return status
+}
+const buttons = () => [...container.querySelectorAll("button[aria-pressed]")].map(b => b.textContent)
+it.each([
+  ["viewer", ["Status"]], ["backupOperator", ["Status", "Schedule"]], ["restoreOperator", ["Status"]],
+  ["auditor", ["Status", "Activity"]], ["administrator", ["Status", "Schedule", "Configuration", "Notifications", "Access", "Activity"]],
+] as const)("shows only the service sections for %s", async (role, sections) => {
+  await connect(role)
+  expect(buttons()).toEqual(sections)
+  expect(container.textContent).toContain(sid)
+  expect(container.textContent).toContain("Your access")
+  expect(container.textContent).not.toContain("Save public certificate")
+  expect([...container.querySelectorAll("button")].some(b => b.textContent === "Run now")).toBe(role === "backupOperator")
+})
+
+it("keeps operators mode and opens the roles guide", async () => {
+  mocks.managed.mockResolvedValue({ ...service, mode: "operators" })
+  await act(async () => root.render(createElement(SharedAdministration)))
+  await click("Connect to this computer’s service")
+  expect(buttons()).toEqual([])
+  expect(container.textContent).toContain("Save shared settings")
+  await click("Learn more")
+  expect(mocks.openExternal).toHaveBeenCalledWith("https://docs.tenuvault.com/getting-started/multiple-admins/#give-each-admin-a-role")
+})
+
+it("sends the original scope, retention and hidden copy approval with a schedule-only change", async () => {
+  const policy = { ...service.policy, secondaryId: "approved", selection: { services: ["intune", "entra"] }, scope: { excluded: ["Apps"] } }
+  await connect("backupOperator", { policy, secondaryId: null })
+  await click("Schedule")
+  expect(container.textContent).not.toContain("Retention in days")
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+  await click("Save shared settings")
+  expect(mocks.managed).toHaveBeenLastCalledWith("tenant", { action: "save", expected: 3, policy: { ...policy, schedule: { ...policy.schedule, enabled: false } } })
+})
+
+it("requires a resolved principal, highlights sensitive grants and preserves a stale draft", async () => {
+  await connect("administrator")
+  await click("Access")
+  expect(container.textContent).toContain("Not seen yet")
+  await click("Add assignment")
+  const input = container.querySelector("form input")!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Contoso Team")
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  mocks.resolvePrincipal.mockRejectedValueOnce(new Error(ACCESS_ERRORS.principal))
+  await click("Check account")
+  expect(container.textContent).toContain(ACCESS_ERRORS.principal)
+  expect(mocks.saveAccess).not.toHaveBeenCalled()
+  await click("Check account")
+  expect(container.textContent).toContain(colleague)
+  await act(async () => [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!.click())
+  await click("Review")
+  expect(container.querySelector('[role="status"] strong.block')?.textContent).toContain("Export raw files")
+  expect(mocks.saveAccess).not.toHaveBeenCalled()
+  mocks.saveAccess.mockRejectedValueOnce(new Error(ACCESS_ERRORS.staleAccess))
+  await click("Confirm")
+  expect(mocks.saveAccess).toHaveBeenCalledWith("tenant", 6, [admin, { sid: colleague, role: "viewer", workloads: ["intune"], sensitive: ["raw.export"] }])
+  expect(container.textContent).toContain("A colleague changed access")
+  expect(container.textContent).toContain(colleague)
+  expect([...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!.checked).toBe(true)
+  await click("Reload")
+  expect(container.textContent).not.toContain(colleague)
+})
+
+it("keeps roles enforced after expiry and prevents removing the caller’s only admin group", async () => {
+  await connect("administrator", { expires: "2001-01-01" })
+  expect(container.textContent).toContain("Roles still apply")
+  await click("Access")
+  expect(container.textContent).not.toContain("Add assignment")
+  await click("Remove")
+  expect(container.textContent).toContain(ACCESS_ERRORS.lockout)
+  await click("Confirm")
+  expect(mocks.saveAccess).not.toHaveBeenCalled()
+})
+
+it("paginates activity for an Auditor without reading assignments", async () => {
+  const entry = { id: 21, actor: sid, action: "saveAccess", result: "succeeded", count: 2, time: copies.capturedAt, detail: { added: [admin] } }
+  mocks.activity.mockResolvedValueOnce({ entries: [entry], before: 21 }).mockResolvedValueOnce({ entries: [] })
+  await connect("auditor")
+  await click("Activity")
+  expect(container.textContent).toContain("Change service access")
+  expect(container.textContent).toContain("Export recovery key")
+  await click("Next")
+  expect(mocks.activity).toHaveBeenLastCalledWith("tenant", 21)
+  expect(mocks.access).not.toHaveBeenCalled()
+})
+
+it("does not prefill secret inputs and requires an explicit clear", async () => {
+  await connect("administrator", { channels: [{ kind: "webhook", host: "alerts.example", hasSecret: true }] })
+  await click("Notifications")
+  expect(container.textContent).toContain("alerts.example")
+  expect(container.textContent).toContain("Secret set")
+  await click("Add channel")
+  expect([...container.querySelectorAll<HTMLInputElement>('input[type="password"]')].map(i => i.value)).toEqual(["", ""])
+  await click("Cancel")
+  await click("Clear all channels")
+  expect(mocks.saveChannels).not.toHaveBeenCalled()
+  mocks.saveChannels.mockResolvedValue({ channels: [] })
+  await click("Confirm · Clear all channels")
+  expect(mocks.saveChannels).toHaveBeenCalledWith("tenant", [])
+})
+
+it("shows a busy run refusal", async () => {
+  await connect("backupOperator")
+  mocks.runManaged.mockRejectedValue(new Error(ACCESS_ERRORS.busy))
+  await click("Run now")
+  expect(container.textContent).toContain(ACCESS_ERRORS.busy)
+})
+
+it("leaves standalone tenants unrestricted and refreshes governed rights when access changes", async () => {
+  let changed: (id: string) => void
+  const off = vi.fn()
+  const effectiveAccess = vi.fn().mockResolvedValue({ governed: false, available: true, mode: "none", rights: {} })
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess, onAccessChanged: (fn: typeof changed) => { changed = fn; return off },
+  } } })
+  function Example() { return createElement("p", null, useTenantAccess("tenant").reason("restore")) }
+  await act(async () => root.render(createElement(Example)))
+  expect(container.textContent).toBe("")
+  effectiveAccess.mockResolvedValue({ governed: true, available: true, mode: "roles", rights: {} })
+  await act(async () => changed("TENANT"))
+  expect(container.textContent).toContain("Restore Operator")
+  effectiveAccess.mockRejectedValue(new Error("offline"))
+  await act(async () => changed("tenant"))
+  expect(container.textContent).toContain("Cannot verify Windows service access")
+  await act(async () => root.render(null))
+  expect(off).toHaveBeenCalledOnce()
+})
+
+it("reviews edits and removals against the returned revision", async () => {
+  await connect("administrator")
+  const other = { sid: colleague, role: "viewer", workloads: ["intune"], sensitive: [] }
+  mocks.access.mockResolvedValue({ ...snapshot, assignments: [other, admin] })
+  await click("Access")
+  await click("Edit")
+  await act(async () => container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[3]!.click())
+  await click("Review")
+  expect(container.textContent).toContain("Removed")
+  expect(container.textContent).toContain("Added")
+  const assignments = [{ ...other, role: "auditor" }, admin]
+  mocks.saveAccess.mockResolvedValue({ ...snapshot, revision: 7, assignments })
+  await click("Confirm")
+  expect(mocks.saveAccess).toHaveBeenCalledWith("tenant", 6, assignments)
+  await click("Remove")
+  expect(mocks.saveAccess).toHaveBeenCalledOnce()
+  mocks.saveAccess.mockResolvedValue({ ...snapshot, revision: 8 })
+  await click("Confirm")
+  expect(mocks.saveAccess).toHaveBeenLastCalledWith("tenant", 7, [admin])
+})
+
+it("requires every policy workload for a shared run or schedule", async () => {
+  await connect("backupOperator", { rights: effectiveRights([{ sid, role: "backupOperator", workloads: ["intune"] }], [sid]) })
+  expect(buttons()).toEqual(["Status"])
+  expect(container.textContent).not.toContain("Run now")
+  expect(container.textContent).toContain("every workload")
+})
+
+it("allows a recovery-only viewer to export the key without seeing certificate or scope controls", async () => {
+  await connect("viewer", { rights: effectiveRights([{ sid, role: "viewer", workloads: WORKLOADS, sensitive: ["recovery.key"] }], [sid]) })
+  await click("Configuration")
+  expect(container.textContent).toContain("Save service recovery key")
+  expect(container.textContent).not.toContain("Retention in days")
+  expect(container.textContent).not.toContain("Save public certificate")
+})
+
+it.each([ACCESS_ERRORS.denied, "Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update."])(
+  "shows a service error without exposing previously loaded settings (%s)", async error => {
+    await connect("administrator")
+    mocks.managed.mockRejectedValueOnce(new Error(error))
+    await click("Reload shared settings")
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(error)
+    expect(buttons()).toEqual([])
+  })
+
 const bucket = { kind: "s3", region: "eu-north-1", owner: "123456789012", prefix: "samples", bucket: "example-archive" }
 const latest = { backupId: copies.lastBackup, capturedAt: copies.capturedAt, catalog: copies.lastObject }
 const older = { backupId: "backup-2026-12-01-010000", capturedAt: "2026-12-01T01:00:00Z", catalog: "b".repeat(64) + ".tvc" }
@@ -199,6 +391,81 @@ it("uses a saved JSON index without enrollment and clears verification when a fi
   expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "file", verifyOnly: true })
   expect(container.textContent).not.toContain("Nothing was imported")
   expect(mocks.copies).not.toHaveBeenCalledWith("tenant", expect.objectContaining({ action: "s3" }))
+})
+
+it("shows the readable S3 warning in the administrator configuration section", async () => {
+  await connect("administrator", { copies: { ...copies, location: { ...bucket, format: "json" } } })
+  expect(container.textContent).not.toContain("can see sensitive settings")
+  await click("Configuration")
+  expect(container.textContent).toContain("can see sensitive settings")
+})
+
+it("lets a raw export viewer recover copies without editing or inspecting the bucket", async () => {
+  const rights = effectiveRights([{ sid, role: "viewer", workloads: WORKLOADS, sensitive: ["raw.export"] }], [sid])
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess: async () => ({ governed: true, available: true, mode: "roles", rights }), onAccessChanged: () => () => {},
+  } } })
+  mocks.copies.mockResolvedValue({ ...copies, location: bucket })
+  await act(async () => root.render(createElement(SecondaryCopies, { active: true })))
+  expect(container.textContent).not.toContain("Check bucket settings")
+  expect(container.textContent).not.toContain("Change destination")
+  await click("Save recovery index…")
+  await click("Recover a backup")
+  expect(mocks.copies).toHaveBeenCalledWith("tenant", { action: "history" })
+  expect(container.textContent).toContain("Import recovery index")
+})
+
+it.each(["Access", "Schedule", "Notifications"])("preserves the %s draft through an outage and reconnect", async section => {
+  await connect("administrator")
+  await click(section)
+  if (section === "Access") await click("Add assignment")
+  if (section === "Notifications") await click("Add channel")
+  const input = container.querySelector<HTMLInputElement>(section === "Schedule" ? 'input[type="time"]' : "form input")!
+  const value = section === "Schedule" ? "03:30" : section === "Access" ? "Contoso" : "https://alerts.example.org/channel"
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  if (section === "Notifications") {
+    mocks.saveChannels.mockRejectedValueOnce(new Error(SERVICE_BUSY))
+    await click("Replace all channels")
+    expect(mocks.saveChannels).toHaveBeenCalledWith("tenant", [expect.objectContaining({ url: value })])
+    expect(input.value).toBe(value)
+  }
+  mocks.managed.mockRejectedValueOnce(new Error("Cannot reach"))
+  await click("Reload shared settings")
+  expect(input.isConnected).toBe(true)
+  expect(input.matches(":disabled")).toBe(true)
+  await click("Reload shared settings")
+  expect(input.isConnected).toBe(true)
+  expect(input.matches(":disabled")).toBe(false)
+  expect(input.value).toBe(value)
+})
+
+it("keeps a disabled notification draft when effective access temporarily cannot be read", async () => {
+  const rights = effectiveRights([{ sid, role: "administrator", workloads: WORKLOADS }], [sid])
+  const effectiveAccess = vi.fn().mockResolvedValue({ governed: true, available: true, mode: "roles", rights })
+  let changed: (id: string) => void
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess, onAccessChanged: (fn: typeof changed) => { changed = fn; return () => {} },
+  } } })
+  await connect("administrator")
+  await click("Notifications")
+  await click("Add channel")
+  const input = container.querySelector<HTMLInputElement>('input[type="password"]')!
+  input.value = "https://alerts.example.org/channel"
+  effectiveAccess.mockRejectedValueOnce(new Error("offline"))
+  await act(async () => changed("tenant"))
+  expect(input.isConnected && input.matches(":disabled")).toBe(true)
+  await act(async () => changed("tenant"))
+  expect(input.isConnected && input.matches(":enabled")).toBe(true)
+  expect(input.value).toBe("https://alerts.example.org/channel")
+})
+
+it("keeps configuration available to a scoped administrator without letting them reschedule a broader policy", async () => {
+  await connect("administrator", { rights: effectiveRights([{ sid, role: "administrator", workloads: ["intune"] }], [sid]) })
+  expect(buttons()).toContain("Configuration")
+  expect(buttons()).not.toContain("Schedule")
 })
 
 it.each(["community", null, "pro", "msp"])("keeps recovery available and gates sending by this tenant's plan (%s)", async plan => {

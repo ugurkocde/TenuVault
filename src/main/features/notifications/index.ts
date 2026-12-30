@@ -55,6 +55,7 @@ import {
   describeWebhookRequest,
   emit,
   outboxOf,
+  visibleOutbox,
   pollAuditWatch,
   rulesOf,
   saveAuditWatch,
@@ -91,7 +92,7 @@ function deliveryStatus(deps: FeatureDeps, tenantId: string) {
   return {
     // Sent and failed entries can be reclaimed. Only pending work can block new alerts.
     deliveryQueueFull: outbox.filter(entry => entry.state === "pending").length >= MAX_RECORDS,
-    deliveries: outbox.slice(-50).reverse().map((entry) => ({
+    deliveries: visibleOutbox(deps, tenantId, outbox).slice(-50).reverse().map((entry) => ({
       id: entry.id,
       eventId: entry.eventId,
       eventType: entry.envelope.type,
@@ -457,7 +458,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     // pickers of the alert dialog. A failure to read backups leaves the list empty.
     "list-alert-suggestions": async ({ tenantId, deps }) => {
       const settings = new Set<string>()
-      for (const entry of outboxOf(deps, tenantId)) for (const item of entry.envelope.items) for (const name of item.change?.settings ?? []) settings.add(name)
+      for (const entry of visibleOutbox(deps, tenantId)) for (const item of entry.envelope.items) for (const name of item.change?.settings ?? []) settings.add(name)
       for (const rule of rulesOf(deps, tenantId)) for (const name of parseConditions(rule.conditions)?.settingNames ?? []) settings.add(name)
       let policies: Array<{ name: string; type: string; service: "intune" | "conditionalAccess" }> = []
       let backup: { id: string; at: string | null } | null = null
@@ -508,7 +509,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // One delivery with the event it carried, for the delivery view. Stored data only.
     "get-delivery": ({ tenantId, body, deps }) => {
-      const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
+      const entry = visibleOutbox(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
       const envelope = envelopeForChannel(entry.envelope, channel ?? null, auditWatchOf(deps, tenantId)?.includeActor)

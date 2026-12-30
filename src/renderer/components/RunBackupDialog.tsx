@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
 import { useEffect, useState } from "react"
@@ -41,6 +42,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
   const [loadError, setLoadError] = useState("")
   const [attempt, setAttempt] = useState(0)
   const tenantId = tenant?.credentials.tenantId
+  const { reason } = useTenantAccess(tenantId)
 
   useEffect(() => {
     if (!open || !tenantId) return
@@ -70,7 +72,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     setStarting(true)
     setError("")
     try {
-      if (remember) await bridge.backups.setScope(tenant.credentials.tenantId, scope)
+      if (remember && !reason("config.edit")) await bridge.backups.setScope(tenant.credentials.tenantId, scope)
       const response = await fetch("/api/backup/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -115,7 +117,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
 
         {changed && (
           <label className="flex items-center gap-3 text-sm text-gray-700">
-            <input type="checkbox" className="h-4 w-4" checked={remember} disabled={starting} onChange={(event) => setRemember(event.target.checked)} />
+            <input type="checkbox" className="h-4 w-4" checked={remember} title={reason("config.edit")} disabled={!!reason("config.edit") || starting} onChange={(event) => setRemember(event.target.checked)} />
             {ui("runBackupDialog.alsoUseThisForAutomatic", { tenant: tenant?.name ?? "" })}
           </label>
         )}
@@ -126,7 +128,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
           <Button variant="outline" disabled={starting} onClick={() => onOpenChange(false)}>
             {ui("common.cancel")}
           </Button>
-          <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={!scope || empty || starting} onClick={() => void start()}>
+          <Button className="bg-coral-600 text-white hover:bg-coral-700" title={reason("backup.run")} disabled={!!reason("backup.run") || !scope || empty || starting} onClick={() => void start()}>
             {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {ui("common.startBackup")}
           </Button>

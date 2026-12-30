@@ -15,6 +15,12 @@ Check these before you install. TenuVault runs on your own computer and signs in
 
 TenuVault encrypts its saved data (sign-ins, license and backup key) with the operating system's credential store. If the credential store is not available or refuses access, TenuVault shows **TenuVault cannot unlock its saved data.** and closes without changing anything.
 
+### Optional shared Windows service
+
+<!-- nightly-roles -->
+
+[Individual roles](/getting-started/service-roles/) require Pro or Enterprise, an all-users installation under Program Files and a compatible service for each tenant. A Windows administrator enables roles. Each colleague uses their own Windows and Microsoft accounts. Service roles grant no Microsoft permissions. See the [host prerequisites](/getting-started/multiple-admins/#1-check-prerequisites).
+
 ## Tenant setup, once per tenant
 
 Someone must create the app registration TenuVault signs in with. TenuVault does this with one Microsoft sign-in, and a setup script does the same from PowerShell. The person who signs in needs one of these Microsoft Entra roles:

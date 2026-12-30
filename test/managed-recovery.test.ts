@@ -245,3 +245,24 @@ it("orders verified catalogs by capture time and exports only this tenant and de
     await expect(recoveryIndex(tenant, async before => before ? undefined : page())).rejects.toThrow("destination changed")
   } finally { db.close() }
 })
+
+it("checks access before background or retry delivery can read the primary for a JSON copy", async () => {
+  const store = memoryStore()
+  let reads = 0
+  const released: string[] = []
+  const copies = new DesktopCopies({
+    store, keys: new BackupKeys(store), path: ":memory:", primary: () => "/primary",
+    account: () => account, allowed: () => true,
+    release: async hold => { released.push(hold.jobId) },
+    authorize: async id => { expect(id).toBe(tenant); throw new Error("Access denied") },
+    source: () => { reads++; throw new Error("Unexpected primary read") },
+  })
+  copies.configure(tenant, { kind: "s3", format: "json", bucket: "example-archive", prefix: "daily", owner: "123456789012", region: "eu-west-1" })
+  for (const jobId of ["run", "discarded"]) copies.prepare({ jobId, sharedHold: true, auth: "delegated", tenantId: tenant, backupId: backup, storageAccountName: account,
+    manifest: JSON.stringify({ ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }) }, copies.config(tenant)!.id)
+  copies.cancelIntent("discarded")
+  for (const retry of [false, true]) await expect(copies.deliver(tenant, retry)).rejects.toThrow("Access denied")
+  expect(released).toEqual(["discarded"])
+  expect(reads).toBe(0)
+  expect(copies.status(tenant).pending).toBe(1)
+})

@@ -1,3 +1,4 @@
+import { projectedRead } from "../managed-backup/history"
 import { DocumentationError } from "./errors"
 import { AuditEventType, AuditResult, type AuditLogEntry, type RecordingFailure } from "../../portal/lib/audit/types"
 import { readAuditGapLedger, validAuditGap, validRecordingFailure } from "../api/audit-coverage"
@@ -222,7 +223,7 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
     storage.signal.throwIfAborted()
     if (!raw) throw new DocumentationError("Intune audit archives exceed the read limit. Check archive sizes or choose a period with fewer overlapping archives.")
     archiveBytesLeft -= raw.byteLength
-    check(sha(Buffer.from(raw)) === entry.sha256)
+    check(projectedRead(response) || sha(Buffer.from(raw)) === entry.sha256)
     let archive
     try {
       archive = auditArchive(JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(raw)), entry)

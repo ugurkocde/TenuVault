@@ -1,3 +1,5 @@
+import { setMainLanguage } from "../src/main/language"
+import { LANGUAGES, type Language } from "../src/shared/localize"
 import { POST as stats } from "../src/portal/app/api/audit/stats/route"
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { POST as exportLogs } from '../src/portal/app/api/audit/export/route'
@@ -90,6 +92,23 @@ describe('own-operation history routes', () => {
     expect(json.logs.map((e: AuditLogEntry) => e.id)).toEqual(['mine'])
     expect(JSON.stringify(json)).not.toContain(JWT)
     expect(JSON.stringify(json)).not.toContain('storage-token')
+  })
+
+  it.each(Object.keys(LANGUAGES) as Language[])("labels both watcher permissions in %s exports", async language => {
+    storage([entry("watcher", { action: "Desktop operation", details: { permission: "restore+config.edit" } })])
+    const { default: catalog } = await import(`../src/renderer/locales/${language}.json`)
+    await setMainLanguage(language)
+    try {
+      for (const format of ["json", "csv", "pdf"]) {
+        const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", {
+          method: "POST", body: body({ exportOptions: { format, filter } }),
+        }))
+        expect(response.status).toBe(200)
+        const content = await response.text()
+        expect(content).toContain(catalog.audit.restoreAndEditConfiguration)
+        if (format !== "pdf") expect(content).toContain("restore+config.edit")
+      }
+    } finally { await setMainLanguage("en") }
   })
 
   it('exports operation columns without the local IP placeholder', async () => {

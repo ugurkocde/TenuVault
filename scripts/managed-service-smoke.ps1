@@ -1,6 +1,7 @@
 #Requires -RunAsAdministrator
 param([Parameter(Mandatory)][string]$FixtureRuntime)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 # Runners put PowerShell 7 modules first on the path. Load this shell's own security module, which provides
 # the certificate drive used to sign the test fixtures, as the installer does.
 $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
@@ -18,13 +19,17 @@ Write-Output "Windows x64 unpacked size: $size MiB"
 if ($size -gt 512) { throw 'Update the documented per-tenant disk budget.' }
 $otherId=[Guid]::NewGuid().ToString()
 $otherName="TenuVaultBackup-$otherId"
+$otherBin="$env:ProgramFiles\Managed $otherName"
 $otherData=Join-Path $env:ProgramData $otherName
 $name="TenuVaultBackup-$id"
 $install="$env:ProgramFiles\TenuVaultSmoke-$id"
 $bin="$install\resources\managed"
 $serviceBin="$env:ProgramFiles\Managed $name"
 $data="$env:ProgramData\$name"
-if ((Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+if ((Test-Path "$env:ProgramFiles\$name") -or (Test-Path "$env:ProgramFiles\$otherName") -or
+    (Test-Path $otherBin) -or (Test-Path $otherData) -or (Test-Path $data) -or (Test-Path $install) -or (Test-Path $serviceBin) -or (Get-Service $name -ErrorAction SilentlyContinue)) {throw 'Already present'}
+. "$PSScriptRoot\managed-service-roles.ps1"
+
 function Test-WorkerStdio {
     # Match the host's anonymous pipes and environment, but run as the interactive administrator.
     # No key or other input is sent. The identity check must reject this account.
@@ -86,12 +91,6 @@ function Test-WorkerStdio {
             if ($known) { $markers = $known -join ', ' }
         }
         Write-Host "Worker probe stdout=$result aliveAt3s=$alive exitCode=$exitCode killed=$killed aliveAtRead=$aliveAtRead elapsedMs=$elapsed stderr=$markers"
-        # Sample only this keyless, refused CI launch. The service never inspects its worker's stdout.
-        if ($env:GITHUB_ACTIONS -eq 'true' -and !$killed -and $exitCode -eq 1 -and $known -ccontains 'TVS1 identity refused' -and $count) {
-            $hex = [BitConverter]::ToString($sample,0,$count)
-            $printable = [Text.Encoding]::GetEncoding(28591).GetString($sample,0,$count) -replace '[^ -~]', '.'
-            Write-Host "Refused probe stdout ($count bytes) hex=$hex printable=$printable"
-        }
     } finally {
         if (!$probe.HasExited) { $probe.Kill(); [void]$probe.WaitForExit(2000) }
         $probe.Dispose()
@@ -112,7 +111,7 @@ function Show-StartupDiagnostics {
             Write-Host "[$label] $log"
             $file = Join-Path $root "Logs\$log"
             if (Test-Path -LiteralPath $file -PathType Leaf) {
-                Get-Content -LiteralPath $file -Tail 160 | ForEach-Object { Write-Host $_ }
+                Get-Content -LiteralPath $file -Tail 160 | Where-Object { $_ -notmatch 'private-contoso-hook|contoso-private-header' } | ForEach-Object { Write-Host $_ }
             } else { Write-Host 'Log not present' }
         }
         $profile = Join-Path $root 'Profile'
@@ -142,6 +141,9 @@ function Show-StartupDiagnostics {
     }
 }
 try {
+    $originalEncoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    Write-Host 'Sign packages'
     # Give both disposable packages the same test publisher for the SYSTEM task.
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=ServiceSmoke-$id" -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddHours(2)
     try {
@@ -159,6 +161,7 @@ try {
     if (Test-Path "$bin\worker.cjs") { throw 'Unexpected standalone worker' }
     $lockPath = Join-Path $env:ProgramFiles 'TenuVaultBackup.lock'
     [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
+    Write-Host 'Remove partial installation'
     # Removing a partial installation must work without an SCM registration.
     [void](New-Item $serviceBin -ItemType Directory)
     Copy-Item "$bin\TenuVault.Service.exe" $serviceBin
@@ -174,8 +177,10 @@ try {
     Wait-LockRemoved $lockPath 'Stale installer lock survived removal'
     if (Test-Path $serviceBin) { throw 'Partial installation survived removal' }
     if ($env:GITHUB_ACTIONS -eq 'true') {
+        Write-Host 'Probe interactive worker'
         Test-WorkerStdio
     }
+    Write-Host 'Reject invalid groups'
     $admins = ([Security.Principal.SecurityIdentifier]'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value
     $users = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
     foreach ($invalid in @($users,'Users','BUILTIN\Users','Everyone','NT AUTHORITY\Authenticated Users',[Security.Principal.WindowsIdentity]::GetCurrent().Name)) {
@@ -188,6 +193,7 @@ try {
         & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup "Missing-$id"
         throw 'Accepted an unknown operator group'
     } catch { if ($_.Exception.Message -notlike 'Windows could not resolve*') { throw } }
+    Write-Host 'Reject writable config'
     $folder = Join-Path $install 'TestConfig'
     [void](New-Item $folder -ItemType Directory)
     $config = Join-Path $folder 'config'
@@ -210,6 +216,7 @@ try {
         } catch { if ($_.Exception.Message -notlike 'Choose separate folders*') { throw } }
     }
     [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None').Dispose()
+    Write-Host 'Install and verify handshake'
     # Configure all three destinations. Leave S3 unchecked so the smoke test never makes an AWS request.
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -OperatorGroup $admins -SecondaryFolder "$data\TestCopies" -AdditionalFolder "$data\TestCopies2" -S3Bucket 'example-archive' -S3Prefix 'test' -S3Region 'eu-west-1' -S3AccountId '123456789012'
     Wait-LockRemoved $lockPath 'Stale installer lock survived installation'
@@ -223,6 +230,7 @@ try {
     }
     if (!$process -or $process.SessionId -ne 0 -or !(Test-Path "$data\Profile")) { throw 'Missing Session 0 worker' }
     $nonce = [Guid]::NewGuid().ToString('N')
+    Write-Host 'Reject interactive worker'
     # Process.Start keeps the handle from creation. Start-Process can report no exit code for a process that exits quickly.
     $info = [Diagnostics.ProcessStartInfo]::new("$install\TenuVault.exe", "--managed-worker $id $nonce")
     $info.UseShellExecute = $false
@@ -240,20 +248,70 @@ try {
         if ($LASTEXITCODE -ne 0 -or !$raw) {throw "Client failed ($LASTEXITCODE)"}
         $raw | ConvertFrom-Json
     }
-    # Hold the only instance through both desktop connection waits.
-    $held = [IO.Pipes.NamedPipeClientStream]::new('.', $name, [IO.Pipes.PipeAccessRights]::ReadWrite,
-        [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
-    try {
-        $held.Connect(5000)
-        foreach ($attempt in 1..2) {
-            '{"request":{"action":"read"}}' | & "$bin\TenuVault.Service.exe" client $id | Out-Null
-            if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
+    function New-SmokePipe {
+        return [IO.Pipes.NamedPipeClientStream]::new('.', $name, [IO.Pipes.PipeAccessRights]::ReadWrite,
+            [IO.Pipes.PipeOptions]::None, [Security.Principal.TokenImpersonationLevel]::Identification, [IO.HandleInheritability]::None)
+    }
+    $readFrame = '{"request":{"action":"read"}}'
+    $activityFrame = '{"request":{"action":"activity"}}'
+    # The worker caps JSON at 950000 bytes. Use an unlisted operation so only
+    # activity returns the oversized fixture, never ordinary status or diagnostics.
+    Write-Host 'Pipe: stage large activity reply'
+    $largeFixture = @'
+const db = new (require("node:sqlite").DatabaseSync)(process.argv[2])
+db.exec("PRAGMA busy_timeout=5000")
+if (process.argv[3] === "add") {
+  db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run("smoke-large", "x".repeat(930000))
+} else {
+  db.prepare("DELETE FROM operations WHERE actor=?").run("smoke-large")
+}
+db.close()
+'@
+    $largeFixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" add
+    if ($LASTEXITCODE) { throw 'Could not stage large activity reply' }
+    foreach ($case in @('idle','idle','idle','half frame','unread','unread','unread','unread large','close mid-reply')) {
+        Write-Host "Pipe: $case"
+        $held = New-SmokePipe
+        $clock = [Diagnostics.Stopwatch]::new()
+        try {
+            $held.Connect(5000)
+            $clock.Start()
+            if ($case -eq 'idle') {
+                $readFrame | & "$bin\TenuVault.Service.exe" client $id --no-wait | Out-Null
+                if ($LASTEXITCODE -ne 5) { throw "Expected a busy service ($LASTEXITCODE)" }
+            } else {
+                $message = if ($case -eq 'half frame') { $readFrame.Substring(0,14) }
+                    elseif ($case -eq 'unread') { $readFrame + [char]10 }
+                    else { $activityFrame + [char]10 }
+                $frame = [Text.Encoding]::UTF8.GetBytes($message)
+                $held.Write($frame,0,$frame.Length)
+                if ($case -eq 'close mid-reply') {
+                    if ($held.ReadByte() -ne 123) { throw 'Missing start of activity reply' }
+                    $held.Dispose()
+                }
+            }
+            $next = Invoke-WorkerCheck $readFrame
+            if (!$next.status) { throw "Listener unavailable after $case" }
+            if ($case -ne 'close mid-reply' -and $clock.ElapsedMilliseconds -lt 2000) { throw "Premature eviction: $case" }
+        } finally {
+            $held.Dispose()
+            Write-Host "Pipe: $case elapsedMs=$($clock.ElapsedMilliseconds)"
         }
-    } finally { $held.Dispose() }
+    }
+    Write-Host 'Pipe: close immediately after connect'
+    foreach ($attempt in 1..5) {
+        $held = New-SmokePipe
+        try { $held.Connect(5000) } finally { $held.Dispose() }
+    }
+    Write-Host 'Pipe: verify complete large reply'
+    $large = Invoke-WorkerCheck $activityFrame
+    if ($large.activity.entries[0].action -cne ('x' * 930000)) { throw 'Incomplete large activity reply' }
+    $largeFixture | & $FixtureRuntime --no-warnings - "$data\managed.sqlite" remove
+    if ($LASTEXITCODE) { throw 'Could not remove large activity reply' }
     Write-Output "Read status"
-    $initial=Invoke-WorkerCheck '{"request":{"action":"read"}}'
+    $initial=Invoke-WorkerCheck '{"protocolVersion":2,"request":{"action":"read"}}'
     if ($initial.status.revision -ne 0) {throw ('Initial state failed: error=' + $initial.error + ' revision=' + $initial.status.revision + ' keys=' + (($initial.PSObject.Properties.Name) -join ','))}
-    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 1 -or $initial.status.schemaVersion -ne 4) { throw 'Missing version handshake' }
+    if ($initial.status.serviceVersion -ne $olderVersion -or $initial.status.protocolVersion -ne 2 -or $initial.status.schemaVersion -ne 4) { throw 'Missing version handshake' }
     Write-Output "Check denial"
     $refusal=Invoke-WorkerCheck '{"request":{"action":"certificate"}}'
     if ($refusal.error -notlike 'Activate Pro*') {throw 'Unlicensed certificate was not refused'}
@@ -264,6 +322,7 @@ try {
     Write-Output "Enroll"
     $certificate=Invoke-WorkerCheck ($licensed.Replace('ACTION','certificate'))
     if ($certificate.file -notlike '*BEGIN CERTIFICATE*') {throw 'Public certificate missing'}
+    Write-Host 'Save policy and confirm key'
     $enabled=($licensed.Replace('ACTION','save') | ConvertFrom-Json)
     $enabled.request.policy.schedule.enabled=$true
     $denied=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
@@ -278,7 +337,7 @@ try {
     $enabled.request.policy.schedule.enabled=$false
     $enabled.request.policy.secondaryId=$initial.status.secondaryId
     $enabled.request.policy | Add-Member -NotePropertyName additionalId -NotePropertyValue $copyFolders[1].destinationId
-    $enabled.request | Add-Member -NotePropertyName connection -NotePropertyValue @{ clientId=$id;name='Example';storage=@{kind='local'} }
+    $enabled.request | Add-Member -NotePropertyName connection -NotePropertyValue @{ clientId=$id;name='Contoso Ltd';storage=@{kind='local'} }
     $saved=Invoke-WorkerCheck ($enabled | ConvertTo-Json -Compress -Depth 10)
     foreach ($copy in $copyFolders) {
         if (!(Get-ChildItem -LiteralPath $copy.location.root -Filter '*.check')) { throw ('Destination enrollment failed '+$saved.error) }
@@ -291,6 +350,7 @@ try {
     if ($export.file -notlike 'TVK2.*') {throw 'Service key was unavailable'}
     $ack=Invoke-WorkerCheck ($licensed.Replace('ACTION','saved'))
     if (!$ack.status.savedKey) { throw 'Key acknowledgement failed' }
+    Write-Host 'Local copy and recovery index'
     # A licensed, paused local schedule runs the real tick and outbox without a tenant request.
     $fixture = @'
 const { DatabaseSync } = require("node:sqlite")
@@ -331,7 +391,8 @@ process.stdout.write(digest)
         $previous = ($task | Get-ScheduledTaskInfo).LastRunTime
         Start-Sleep -Seconds 1
         $task | Start-ScheduledTask
-        for ($i=0; $i -lt 840; $i++) {
+        $taskClock = [Diagnostics.Stopwatch]::StartNew()
+        while ($taskClock.Elapsed.TotalSeconds -lt 150) {
             Start-Sleep -Milliseconds 500
             $task = Get-ScheduledTask -TaskPath '\' -TaskName $taskName
             $info = $task | Get-ScheduledTaskInfo
@@ -346,6 +407,7 @@ process.stdout.write(digest)
         Remove-Item -LiteralPath $install -Recurse -Force
         Copy-Item -LiteralPath $Path -Destination $install -Recurse
     }
+    Write-Host 'Second tenant and ACL reset'
     # Installing a second tenant must reuse the machine task and update both copies.
     [void](New-Item $otherData -ItemType Directory)
     & icacls.exe $otherData /setowner '*S-1-5-32-544' | Out-Null
@@ -374,20 +436,23 @@ process.stdout.write(digest)
         throw 'Reused service directory permissions were not reset'
     }
     Set-DesktopPackage "$PSScriptRoot\win-unpacked"
+    Write-Host 'Automatic rollback'
     # Break only the newer runtime. The rollback must restore a responsive worker.
     Rename-Item "$install\icudtl.dat" 'icudtl.disabled'
     Invoke-UpdateTask $true
     $rollback=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
+    if ($rollback.schemaVersion -ne 4 -or $rollback.serviceVersion -ne $olderVersion -or $rollback.revision -ne 1 -or $rollback.lastUpdate.result -ne 'failed' -or
         $rollback.lastUpdate.version -ne $version -or !$rollback.lastUpdate.time) { throw 'Automatic update rollback failed' }
+    Write-Host 'Automatic upgrade'
     Rename-Item "$install\icudtl.disabled" 'icudtl.dat'
     Invoke-UpdateTask $false
     $updated=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-    if ($updated.serviceVersion -ne $version -or $updated.lastUpdate.result -ne 'updated' -or
+    if ($updated.schemaVersion -ne 4 -or $updated.serviceVersion -ne $version -or $updated.lastUpdate.result -ne 'updated' -or
         $updated.lastUpdate.version -ne $version -or !$updated.lastUpdate.time -or
         (Test-Path "$serviceBin.old-*") -or (Test-Path "$serviceBin.new-*")) { throw 'Automatic upgrade failed' }
     $other=(Invoke-WorkerCheck '{"request":{"action":"read"}}' $otherId).status
     if ($other.serviceVersion -ne $version -or $other.lastUpdate.result -ne 'updated') { throw 'Second tenant was not updated' }
+    Write-Host 'Stop and remove second tenant'
     $otherImage = "$env:ProgramFiles\Managed $otherName\app\TenuVault.exe"
     Stop-Service -Name $otherName
     for ($retry = 0; $retry -lt 20; $retry++) {
@@ -396,16 +461,23 @@ process.stdout.write(digest)
     }
     if ($retry -eq 20) { throw 'A worker child survived service shutdown after update' }
     & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
+    Write-Host 'Repeat update and reject downgrade'
     # Neither a repeat nor an older desktop may replace the worker.
     Invoke-UpdateTask $false
     Set-DesktopPackage "$PSScriptRoot\older\win-unpacked"
     Invoke-UpdateTask $false
     $unchanged=(Invoke-WorkerCheck '{"request":{"action":"read"}}').status
     if ($unchanged.serviceVersion -ne $version -or $unchanged.lastUpdate.time -ne $updated.lastUpdate.time) { throw 'Unexpected automatic reinstall or downgrade' }
+    Write-Host 'Manual downgrade and persistence'
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Update -InformationAction Continue
     $restored=Invoke-WorkerCheck '{"request":{"action":"read"}}'
-    if ($restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
+    if ($restored.status.mode -ne 'operators' -or $restored.status.schemaVersion -ne 4 -or $restored.status.serviceVersion -ne $olderVersion -or $restored.status.lastUpdate.version -ne $olderVersion -or
         $restored.status.revision -ne 1 -or $restored.status.reader.state -ne 'pending') {throw 'Service did not restore state'}
+    $legacy = Invoke-WorkerCheck ($licensed.Replace('ACTION','recovery'))
+    if ($legacy.file -cne $export.file -or $restored.status.policy.schedule.time -ne '01:00') { throw 'Operator rights or policy changed during update' }
+    Write-Host 'Role profiles'
+    Test-RoleProfiles
+    Write-Host 'Remove final service'
     & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
     if ((Get-Service $name -ErrorAction SilentlyContinue) -or (Test-Path $serviceBin) -or !(Test-Path "$data\state.bin")) { throw 'Removal failed' }
     if (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'Last service left its update task' }
@@ -416,14 +488,30 @@ process.stdout.write(digest)
     }
     throw
 } finally {
+    Write-Host 'Clean up disposable services'
+    # Removal supports a missing installation. Use the intact fixture if the desktop copy failed.
+    $installer = "$PSScriptRoot\win-unpacked\resources\managed\Install-TenuVaultService.ps1"
+    $cleanupFailed = $false
+    try {
+        $pending = Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($pending -and $pending.State -eq 'Running') { $pending | Stop-ScheduledTask }
+    } catch { $cleanupFailed = $true }
+    foreach ($tenant in @($otherId,$id)) {
+        try {
+            if ((Get-Service "TenuVaultBackup-$tenant" -ErrorAction SilentlyContinue) -or
+                (Test-Path -LiteralPath "$env:ProgramFiles\Managed TenuVaultBackup-$tenant") -or
+                (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
+                & $installer -TenantId $tenant -Remove
+            }
+        } catch { $cleanupFailed = $true }
+    }
     if ($cert) { Remove-Item "Cert:\LocalMachine\Root\$($cert.Thumbprint)" -ErrorAction SilentlyContinue }
-    if (Get-Service $otherName -ErrorAction SilentlyContinue) {
-        & "$bin\Install-TenuVaultService.ps1" -TenantId $otherId -Remove
+    foreach ($path in @($otherData,$data,$install)) {
+        for ($retry=0; $retry -lt 20 -and (Test-Path -LiteralPath $path); $retry++) {
+            try { Remove-Item -LiteralPath $path -Recurse -Force } catch { Start-Sleep -Milliseconds 250 }
+        }
+        if (Test-Path -LiteralPath $path) { $cleanupFailed = $true }
     }
-    if (Test-Path $otherData) { Remove-Item $otherData -Recurse -Force }
-    if (Get-Service $name -ErrorAction SilentlyContinue) {
-        & "$bin\Install-TenuVaultService.ps1" -TenantId $id -Remove
-    }
-    if (Test-Path $install) {Remove-Item $install -Recurse -Force}
-    if (Test-Path $data) {Remove-Item $data -Recurse -Force}
+    if ($originalEncoding) { [Console]::OutputEncoding = $originalEncoding }
+    if ($cleanupFailed) { throw 'Disposable service cleanup failed' }
 }

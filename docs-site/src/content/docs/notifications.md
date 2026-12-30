@@ -18,6 +18,14 @@ Nothing is sent until you add a channel and an alert. A **channel** is a destina
 
 For the recovery options behind restore alerts, see the overview of how to [restore Intune policies](https://www.tenuvault.com/intune-restore).
 
+## Shared Windows service notifications
+
+<!-- nightly-roles -->
+
+**Alerts** and change watching belong to your Windows profile. An Administrator sets up [service notifications](/getting-started/service-roles/#set-service-notifications) separately under **Shared administration > Notifications**. The service can send backup results, copy failures and certificate warnings to webhooks or Teams workflows while everyone is signed out.
+
+An Administrator must update or pause the Azure watcher for a tenant with roles. Until they update it, the watcher keeps sending the previous alerts. Deploying it from TenuVault also requires Restore Operator for both workloads and the usual Azure permissions.
+
 ## Events
 
 | Event | When it fires | Default severity |

@@ -103,10 +103,10 @@
     "http-cache-semantics": "^4.2.1",
     "source-map-js": "^1.2.2",
     "app-builder-lib": {
-      "tar": "8.1.9"
+      "tar": "8.1.10"
     },
     "node-gyp": {
-      "tar": "8.1.9"
+      "tar": "8.1.10"
     },
     "plist": "5.1.2",
     "parse5": "8.1.1"

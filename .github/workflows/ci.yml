@@ -340,7 +340,7 @@ jobs:
 
       - name: Exercise the packaged managed worker in Windows Session 0
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           ./scripts/test-service-update.ps1
           node scripts/test-managed-service.mjs

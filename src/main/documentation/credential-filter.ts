@@ -2,6 +2,8 @@ import { isSecretKey } from "../../shared/compliance/export"
 import type { Item } from "../../shared/intune/registry"
 import { redactMcpPayload, REDACTED } from "../mcp/redactor"
 
+export { REDACTED }
+
 export function cleanText(value: string) {
   return value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029\ufffe\uffff]/gu, " ").trim()
 }

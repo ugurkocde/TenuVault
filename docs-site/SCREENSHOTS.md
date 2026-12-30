@@ -1,10 +1,10 @@
 # Documentation screenshots
 
-The TenuVault 0.7.0 refresh covers 60 guides with 113 figures. It uses 99 lossless WebP captures from the running Electron app and five existing PNGs. The 14 Services and permissions captures use the updated interface at `e6033889`. The remaining 85 WebPs use `f781f167`. The PNGs show two historical 0.2.0 update examples and three examples of delivered Teams and email notifications.
+The guides use lossless WebP captures from the running Electron app. The 0.7.0 refresh used `f781f167` and the Services and permissions update used `e6033889`. Five older PNGs remain. The PNGs show two historical 0.2.0 update examples and three examples of delivered Teams and email notifications.
 
 ## Capture sources
 
-- The Windows Mini PC supplied the Shared administration connection, schedule, status and join screens. The service responses are simulated. No service was installed.
+- Use Windows for every `shared-*.webp` figure. The disposable runner simulates the service for Contoso in both modes. It imports the protocol, schema versions and role permissions from the app. The example service and desktop both show a sample 0.7.1 nightly for the release after 0.7.0. It never installs a service or signs in.
 - The Mac mini supplied the welcome and licence key screens, connection methods, sign-in, storage choices and macOS updates.
 - The other captures use the same release renderer on Linux. Disposable profiles and fixture responses supply fictional tenants, identities, policies, Windows Backup Reader capabilities, histories, approvals, errors and results.
 - OpenIntuneBaseline uses the public GitHub catalog. Settings Explorer uses bundled data. No Microsoft sign-in, tenant change, backup, restore, deployment or notification delivery was needed for these captures. An example result or an empty assessment screen provides no evidence of a live operation.
@@ -43,6 +43,8 @@ $env:DOCS_SHOTS = '1'
 $env:DOCS_SHOTS_ONLY = 'windows'
 node scripts/marketing-shots.mjs out/docs-windows
 ```
+
+For a layout preview only on macOS, use `DOCS_WINDOWS_PREVIEW=1 DOCS_SHOTS=1 DOCS_SHOTS_ONLY=windows node scripts/marketing-shots.mjs out/docs-windows`. This exposes the Windows controls in the Mac renderer. Replace preview images with Windows captures before publishing.
 
 On macOS, run the setup sequence.
 
@@ -83,3 +85,53 @@ npm --prefix docs-site run preview
 ```
 
 Check the updated figures on narrow and wide screens in the built site. Check that the label fits inside the close-up, the caption still matches the app and the viewer opens at the intended detail. The [coverage test](../test/docs-screenshots.test.ts) checks each page and its linked images. To list the current figures by page, run `rg -n '<img src="/images/.*" .*loading="lazy"' docs-site/src/content/docs`.
+
+
+## Capture shared administration on a Windows runner
+
+For a temporary job under `jobs` in the CI workflow, use the same revision as the guide. The runner captures the light interface at twice the display density. The crops follow the controls. The publisher requires every shared image referenced by the guides. Include the measured control rectangles with the final WebPs. The capture records the left, top, right and bottom edges in image pixels. Publishing adds a margin and updates each shared figure’s `data-focus`. Use `data-control` for a second target on the same image, as in Settings.
+
+```yaml
+  shared-screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 26
+      - name: Capture shared administration
+        shell: pwsh
+        env:
+          DOCS_SHOTS: '1'
+          DOCS_SHOTS_ONLY: windows
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          node scripts/install-electron.mjs
+          npm run build
+          npm --prefix docs-site ci
+          node scripts/marketing-shots.mjs out/docs-windows
+          node scripts/docs-shots-publish.mjs --shared
+          npx vitest run test/docs-screenshots.test.ts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: shared-windows
+          path: |
+            docs-site/public/images/screenshots/shared-*.webp
+            docs-site/shared-controls.json
+          if-no-files-found: error
+```
+
+With the docs dependencies installed, set `RUN_ID` to the numeric run ID shown in the run URL. From the repository root, install the images and refresh every reference, including the join screen used on both pages.
+
+```sh
+shots=$(mktemp -d) &&
+gh run download "$RUN_ID" -n shared-windows -D "$shots" &&
+cp "$shots"/public/images/screenshots/shared-*.webp docs-site/public/images/screenshots/ &&
+cp "$shots"/shared-controls.json docs-site/ &&
+node scripts/docs-shots-publish.mjs --sync-shared &&
+npx vitest run test/docs-screenshots.test.ts &&
+npm --prefix docs-site run build
+```
+
+Check the focus boxes again at desktop and phone widths. Verify that **Last successful backup** and **Run while users are signed out** fit. In Backup Details, keep **Hidden · Not compared** visible. The native tooltip on the disabled restore button sits outside the captured page. The runner checks its text against the caption.

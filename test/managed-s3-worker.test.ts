@@ -72,6 +72,15 @@ it("keeps the service key requirement for local storage and encrypted S3, and re
     await worker.dispatch(actor, { token, request: { action: "save", expected: status.revision,
       policy: { ...policy, schedule: { ...policy.schedule, enabled: false } } } })
 
+    // A manual run follows the same key rule as the schedule. Keep the primary offline.
+    const runner = await import("../src/main/managed-backup/runner")
+    const tick = vi.spyOn(runner, "runManagedTick").mockResolvedValue({ staging: "disabled", delivery: "idle" })
+    try {
+      await worker.dispatch(actor, { token, request: { action: "run" } })
+      expect(tick).toHaveBeenCalledOnce()
+      expect(tick.mock.calls[0]?.[0].claim?.policy.secondaryId).toBe(id)
+    } finally { tick.mockRestore() }
+
     // Seed a completed primary run, then let the actual background worker drain its outbox.
     const keys = new BackupKeys(memoryStore())
     keys.importRecoveryKey((await worker.dispatch(actor, { token, request: { action: "recovery" } })).file!)

@@ -123,6 +123,8 @@ export interface BackupJob {
   credentialError?: true
   /** Set when the job failed because Microsoft or the storage account could not be reached, including timeouts. */
   unreachable?: boolean
+  accessRefused?: boolean
+  repeatedRefusal?: boolean
   /** A manifest PUT was dispatched, but the final response did not confirm it. */
   commitUnconfirmed?: boolean
   log: string[]
@@ -199,6 +201,8 @@ export interface CopyIntent {
 }
 
 export interface BackupEngineDeps {
+  authorizeRun?: (tenant: string, selection: ServiceSelection) => Promise<void | ServiceSelection>
+  governedRetention?: (tenant: string, account: string) => Promise<number | undefined>
   /** The main-process fetch (bridged, so local storage accounts are served from disk). */
   fetch: typeof fetch
   /** `fresh`: a token Microsoft issues now instead of a cached one. */
@@ -236,7 +240,7 @@ export interface BackupEngineDeps {
   onQueued?: (job: BackupJob, request: BackupRequest) => void
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
-  copyConfigured?: (job: BackupJob) => boolean
+  copyConfigured?: (job: BackupJob) => boolean | Promise<boolean>
   holdRetention?: (tenant: string, jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
@@ -616,7 +620,7 @@ export class BackupEngine {
       // The existing phase keeps its original deadline even in a mixed backup.
       const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
+      await this.run(job, request, selection, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -710,7 +714,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, configured: ServiceSelection, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -793,6 +797,17 @@ export class BackupEngine {
     if (!streaming) this.write(job, `Backup folder: ${backupFolder}`)
     if (tokens.mode === "app-only") this.write(job, "Reading as the tenant's Backup Reader (app-only, read-only).")
 
+    let authorized: ServiceSelection | void = undefined
+    const authorizeRun = this.deps.authorizeRun
+    if (authorizeRun) {
+      try { authorized = await withAbort(() => authorizeRun(request.tenantId, configured), signal) }
+      catch (error) {
+        signal.throwIfAborted()
+        job.accessRefused = true
+        throw error
+      }
+      signal.throwIfAborted()
+    }
     const observeToken = (granted: ReturnType<typeof grantedPermissions>) => {
       try {
         this.deps.onToken?.(job.id, granted)
@@ -821,7 +836,7 @@ export class BackupEngine {
     const scope = normalizeScope(request.scope ?? EVERYTHING)
     // The answer needs the reader's token, so a reader Microsoft refuses stops the run here as it would at the first read.
     const readerExcluded = new Set(tokens.excludedTypes ? await tokenOrStop(tokens.excludedTypes, outcome) : [])
-    const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
+    const selection = authorized ?? this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
     const moduleOff = new Set(disabledFolders(selection))
     if (retry && [...retry.items.keys()].some(folder => moduleOff.has(folder))) {
       throw new Error("Turn on the services for these items in Settings before retrying.")
@@ -1677,8 +1692,9 @@ export class BackupEngine {
     const prepareCopy = async (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
       if (retry || !copyableHalf(primary) || (mixed && !copyableHalf(companion))) return
       if (primary.Coverage === "Incomplete" || companion?.Coverage === "Incomplete") job.readerExclusionsOnly = true
-      if (!this.deps.prepareCopy || this.deps.copyConfigured?.(job) === false) return
+      if (!this.deps.prepareCopy) return
       try {
+        if (await this.deps.copyConfigured?.(job) === false) return
         const intent: CopyIntent = { jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
           companion: companion ? serializeManifest(companion) : undefined }
@@ -1794,7 +1810,10 @@ export class BackupEngine {
     const plannedRule = retentionRule()
     const tierPolicy = this.deps.retentionTiers?.(job.tenantId)
     let days = this.deps.retentionDays?.(job.tenantId) ?? 0
-    if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
+    const governed = deletesAllowed && complete && !held && this.deps.governedRetention
+      ? await this.deps.governedRetention(job.tenantId, job.storageAccountName).catch(() => 0) : undefined
+    if (governed !== undefined) days = Number.isSafeInteger(governed) && governed > 0 ? governed : 0
+    else if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
       try {
         const shared = await this.deps.sharedRetention(job.tenantId, job.storageAccountName, days)
         // A shared policy may only extend this profile's retention, never shorten it.
@@ -1831,7 +1850,7 @@ export class BackupEngine {
         const written = new Map<string, Record<string, unknown>>()
         if (current) written.set(backupFolder, current)
         if (mixed && committedLargeManifest) written.set(largeFolder, committedLargeManifest)
-        const tiers = await this.tierCopies(job, retentionStorage, tierPolicy, written, retentionNetwork.signal, now, limits, days)
+        const tiers = await this.tierCopies(job, retentionStorage, governed === undefined ? tierPolicy : undefined, written, retentionNetwork.signal, now, limits, days)
         const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, current, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest, days, tiers)
         let unreadableLarge = 0
         if (mixed && committedLargeManifest) {
@@ -1843,6 +1862,8 @@ export class BackupEngine {
           checkRule()
           if (limits && keyFingerprint !== this.deps.recoveryKeyFingerprint?.()) throw new Error("The recovery key changed during retention")
         }
+        if (pending.length && this.deps.governedRetention &&
+          await this.deps.governedRetention(job.tenantId, job.storageAccountName) !== governed) throw new RetentionSettingsError()
         beforeDelete()
         let deletionWarnings = 0
         for (const apply of pending) deletionWarnings += await apply(beforeDelete, checkRule)

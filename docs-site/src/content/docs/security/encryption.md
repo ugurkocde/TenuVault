@@ -22,6 +22,10 @@ TenuVault encrypts every backup it keeps on your device. Azure encrypts your JSO
 | Tenant profiles, license key, backup keys and settings | Your user profile | Windows DPAPI or the macOS Keychain |
 | Backup ZIP exports | Wherever you save them | Not encrypted. See [ZIP exports are not encrypted](#zip-exports-are-not-encrypted). |
 
+<!-- nightly-roles -->
+
+With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), shared history goes through the service. Restricted readers need no key or file access. Administrators and people with key export permission can save the service key. Raw export is separate. Direct Blob access, account keys and SAS can expose unmasked backups outside the app.
+
 ## The backup key
 
 The first time TenuVault needs it, it generates a random 256-bit master key on your machine. The key is stored in TenuVault's encrypted app store, which is protected by your operating system account:
@@ -55,7 +59,7 @@ When you choose **Your Azure storage account** as storage:
 
 * Each backup file is uploaded as plain JSON over HTTPS. TenuVault does not encrypt it.
 * Azure Storage encrypts all data at rest with Microsoft-managed keys, or with your own keys if you configure customer-managed keys on the storage account.
-* Your Azure role assignments decide who can read, write and delete backups. Every admin who has access to the storage account sees, compares and restores the same backups from their own machine, with no key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
+* Your Azure role assignments decide who can read, write and delete backups. Direct read access exposes backup contents without a recovery key. Restores also require Microsoft permissions. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
 * No recovery key is needed for these backups, and none is asked for when you choose Azure storage.
 
 ### Who is trusted

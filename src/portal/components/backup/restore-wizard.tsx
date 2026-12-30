@@ -1,5 +1,7 @@
 "use client"
 
+import { workloadsForFolder } from "../../../shared/managed-access"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import {
   extractAssignmentGroupIds, MISSING_MEMBER_REASON_TEXT, type GroupPreviewStatus, type MissingGroupMember,
@@ -63,7 +65,7 @@ import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { OTHER_TENANT_RESTORE_NOTE, type Plan as LicensePlan } from "../../../shared/plans"
-import { sizeText } from "@desktop/lib/duration"
+import { backupSizeText } from "@desktop/lib/duration"
 import { backupDate } from "~/lib/backup-job-display"
 import { formatDate, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
@@ -360,12 +362,18 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
   }
   const [copyTargets, setCopyTargets] = useState<string[]>([])
   const copying = copyTargets.length > 0
+  const { reason } = useTenantAccess([tenant.credentials.tenantId, ...copyTargets])
+  const canDetect = !reason("restore", ["intune"])
   const prefixProblem = mode === "copy" && !copying ? copyPrefixProblem(copyPrefix) : null
   const [mappingJson, setMappingJson] = useState("[]")
   const [mappingsConfirmed, setMappingsConfirmed] = useState(false)
 
   const [groupPreview, setGroupPreview] = useState<GroupRestorePreview | null>(null)
-  const [groupChoices, setGroupChoices] = useState<Record<string, GroupResolutionDecision>>({})
+  const [savedChoices, setGroupChoices] = useState<Record<string, GroupResolutionDecision>>({})
+  const groupBlocked = !!reason("restore", ["entra"])
+  const groupChoices: Record<string, GroupResolutionDecision> = groupBlocked
+    ? Object.fromEntries(Object.keys(savedChoices).map(sourceGroupId => [sourceGroupId, { sourceGroupId, action: "skip" }]))
+    : savedChoices
   const [groupResults, setGroupResults] = useState<GroupResolutionOutcome[]>([])
   const [groupWarnings, setGroupWarnings] = useState<string[]>([])
   const [confirmed, setConfirmed] = useState(false)
@@ -387,7 +395,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
   const [justification, setJustification] = useState("")
   useEffect(() => {
     setUsesApproval(false)
-    if (step !== "review" || copying) return
+    if (step !== "review" || copying || !canDetect) return
     const controller = new AbortController()
     void post<{ enabled: boolean }>("/api/restore-backup", { ...tenant.credentials, approvalAction: "detect" }, controller.signal).then(data => {
       if (!controller.signal.aborted) {
@@ -397,7 +405,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
       }
     }).catch(() => {})
     return () => controller.abort()
-  }, [step, copying, tenant.credentials.tenantId])
+  }, [step, copying, canDetect, tenant.credentials.tenantId])
 
   const [validating, setValidating] = useState(false)
   const [validation, setValidation] = useState<BackupValidation | null>(null)
@@ -606,9 +614,10 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
   const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
   const itemBlocker = (item: BackupItem) => mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
   // What can be selected is decided here, never by the text that explains it.
-  const isBlocked = (item: BackupItem) => Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
+  const denied = (item: BackupItem) => reason("restore", workloadsForFolder(item.folder))
+  const isBlocked = (item: BackupItem) => !!denied(item) || Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
   const selectionBlocker = (item: BackupItem) =>
-    backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
+    denied(item) || backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
 
   const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item) || (!copying && enrollmentPolicy(item.folder)))
 
@@ -1064,7 +1073,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
                       <span className="block text-sm font-medium text-gray-900">{backupDate(entry.timestamp)}</span>
                       <span className="mt-0.5 block text-xs text-gray-500">
                         {entry.profile && `${ui("restoreWizard.profileProfile", { profile: entry.profile })}, `}
-                        {ui("restoreWizard.itemsItemsSize", { items: entry.totalPolicies, size: sizeText(entry.size) })}
+                        {ui("restoreWizard.itemsItemsSize", { items: entry.totalPolicies, size: backupSizeText(entry) })}
                         {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${ui(SCOPE_LABELS[entry.scope.description.toLowerCase()] ?? entry.scope.description.toLowerCase())}`}
                       </span>
                     </span>
@@ -1242,8 +1251,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
                                       )}
                                     </span>
                                   </label>
-                                  {!copying && !access.issueFor(item.folder) && DIRECTORY_REVIEW_FOLDERS.includes(item.folder) && <DirectoryRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={item.source} path={item.path} active={active} plan={effectivePlan} />}
-                                  {!copying && !backupOnlyRestoreMessage(item.folder) && !access.issueFor(item.folder) && (!DIRECTORY_REVIEW_FOLDERS.includes(item.folder) || item.folder === "AdministrativeUnits") && typeForFolder(item.folder)?.restoreSafety === "identity" && !["none", "metadata"].includes(restoreCapability(typeForFolder(item.folder)!)) && <ConfigurationRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={backupId!} path={item.path} singleton={restoreCapability(typeForFolder(item.folder)!) === "singleton"} />}
+                                  {!copying && !denied(item) && !access.issueFor(item.folder) && DIRECTORY_REVIEW_FOLDERS.includes(item.folder) && <DirectoryRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={item.source} path={item.path} active={active} plan={effectivePlan} />}
+                                  {!copying && !denied(item) && !backupOnlyRestoreMessage(item.folder) && !access.issueFor(item.folder) && (!DIRECTORY_REVIEW_FOLDERS.includes(item.folder) || item.folder === "AdministrativeUnits") && typeForFolder(item.folder)?.restoreSafety === "identity" && !["none", "metadata"].includes(restoreCapability(typeForFolder(item.folder)!)) && <ConfigurationRestore key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}:${tenant.storageAccountName}:${backupId}:${item.path}`} tenant={tenant} backupId={backupId!} path={item.path} singleton={restoreCapability(typeForFolder(item.folder)!) === "singleton"} />}
                                 </li>
                               ))}
                               <li className="pl-11">
@@ -1516,7 +1525,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
               </ul>
               <ShowMore total={plans.length} shown={shown[REVIEW] ?? LIST_PAGE} onMore={() => setShown((current) => ({ ...current, [REVIEW]: (current[REVIEW] ?? LIST_PAGE) + LIST_PAGE * 5 }))} />
 
-              {assignments && !copying && groupPreview && <AssignedGroupReview tenant={tenant.credentials} preview={groupPreview} choices={groupChoices} onChoice={choice => {
+              {assignments && !copying && groupPreview && <AssignedGroupReview tenant={tenant.credentials} preview={groupPreview} choices={groupChoices} blocked={groupBlocked} onChoice={choice => {
                 setGroupChoices(current => ({ ...current, [choice.sourceGroupId]: choice }))
                 setConfirmed(false)
               }} />}
@@ -1787,7 +1796,8 @@ function IdentityFirstCallout({ preview }: { preview: GroupRestorePreview }) {
   )
 }
 
-function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
+function AssignedGroupReview({ tenant, preview, choices, blocked, onChoice }: {
+  blocked: boolean
   tenant: { tenantId: string; appId: string }
   preview: GroupRestorePreview
   choices: Record<string, GroupResolutionDecision>
@@ -1799,7 +1809,7 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
   const credentials = { tenantId: tenant.tenantId, appId: tenant.appId }
   const directory: GroupDirectory = {
     tenantKey: `${tenant.tenantId}:${tenant.appId}`,
-    enabled: !searchRefused && preview.canReadGroups,
+    enabled: !blocked && !searchRefused && preview.canReadGroups,
     search: query => oibRequest<GroupSearchResult>({ ...credentials, action: "oib-groups", query }),
     counts: ids => oibRequest<{ counts: Record<string, GroupCounts> }>({ ...credentials, action: "oib-group-counts", ids }),
     onRefused: () => setSearchRefused(true),
@@ -1808,11 +1818,13 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
   return (
     <section className="mt-5 space-y-3 rounded-2xl border border-border p-4 text-sm">
       <h3 className="font-medium text-foreground">{ui("restoreWizard.assignedEntraGroups")}</h3>
+      {blocked && preview.groups.some(entry => entry.status !== "exists") && <NoticeCard tone="warning" summary={ui("restoreWizard.groupRestoreRole")} />}
       <IdentityFirstCallout preview={preview} />
       {preview.readPermissionWarning && <NoticeCard tone="warning" summary={uiKnown(preview.readPermissionWarning)} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.writePermissionWarning && <NoticeCard tone="warning" summary={uiKnown(preview.writePermissionWarning)} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.groups.length > 0 && <ul className="flex flex-wrap gap-2">
         {Object.entries(GROUP_STATUS_LABELS).map(([status, text]) => {
+          if (blocked && (status === "remap" || status === "recreate")) return null
           const count = preview.groups.filter(group => group.status === status).length
           return count > 0 ? <li key={status} className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">{ui(text.count, { count })}</li> : null
         })}
@@ -1829,7 +1841,7 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
                 <span className="break-all font-medium text-foreground">{name}</span>
                 <span className={cn("rounded-full px-2.5 py-1 text-xs", status === "exists"
                   ? "bg-muted text-muted-foreground"
-                  : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>{ui(GROUP_STATUS_LABELS[status].label)}</span>
+                  : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>{blocked && (status === "remap" || status === "recreate") ? ui("restoreWizard.leaveOriginalIdAsIs") : ui(GROUP_STATUS_LABELS[status].label)}</span>
               </div>
               {entry.isDynamic && <p className="break-words text-muted-foreground">
                 {ui("restoreWizard.dynamicMembership")}{snapshot?.membershipRule && <> · <code>{snapshot.membershipRule}</code>{snapshot.membershipRuleProcessingState && ` (${snapshot.membershipRuleProcessingState})`}</>}
@@ -1852,7 +1864,7 @@ function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
               {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{uiKnown(entry.blocker)}</p>}
               {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}{choice?.action !== "remap" && ` ${ui("restoreWizard.theAssignmentKeepsItsOriginal")}`}</p>}
               {(status === "remap" || status === "recreate" || other) && (
-                <select aria-label={ui("restoreWizard.resolutionForName", { name })} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
+                <select disabled={blocked} aria-label={ui("restoreWizard.resolutionForName", { name })} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
                   value={choice?.action === "remap" ? choice.targetGroupId : choice?.action ?? "skip"}
                   onChange={event => {
                     const value = event.target.value

@@ -1,8 +1,10 @@
+import { withSafetyBackup } from "../managed-backup/safety"
 import { record } from "../../shared/frameworks/policies"
 import { backupGaps, describeMissing, describeStatus } from "./completeness"
 
 interface BackupProgress { stage: string; percent?: number; backupJobId: string }
 interface BackupOptions {
+  tenant?: string
   workflow: "oib" | "change-set"
   post: (path: string, body: Record<string, unknown>) => Promise<{ ok: boolean; status: number; json: Record<string, unknown> }>
   startBody: Record<string, unknown>
@@ -23,7 +25,8 @@ export async function backupBeforeWrite(options: BackupOptions): Promise<string>
   // The two workflows are written out in each sentence, so that every sentence can be translated as a whole.
   const oib = options.workflow === "oib"
   const fail: (message: string, status?: number) => never = (message, status = 502) => { throw options.error(message, status) }
-  const started = await post("/api/backup/start", options.startBody)
+  const start = () => post("/api/backup/start", options.startBody)
+  const started = options.tenant ? await withSafetyBackup(options.tenant, folders, start) : await start()
   if (!started.ok || typeof started.json.jobId !== "string") {
     const failure = typeof started.json.error === "string" ? started.json.error.trim() : ""
     fail(`The ${oib ? "backup" : "pre-change backup"} could not start, so ${oib ? "nothing was changed" : "nothing was written"}.${failure ? ` ${failure}` : ""}`, started.status === 402 ? 402 : 502)

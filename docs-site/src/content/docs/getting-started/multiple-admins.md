@@ -1,15 +1,23 @@
 ---
 title: "Work with other admins in one tenant"
-description: Let several Microsoft tenant admins share one TenuVault setup for a tenant, with one app registration, one Azure storage account and the same backups, policies and restores for everyone.
+description: Share a Windows backup service, assign roles or connect separate computers to the same Azure backups.
 ---
 
 <!-- nightly-0.7 -->
 
-Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
+Everyone signs in with their own account. Choose how you want to share backups.
+
+| Choose | When to use it |
+| --- | --- |
+| [Desktop only](#what-the-admins-share) | Admins on separate computers can access the same Azure storage directly. Agree on one schedule. |
+| [Windows service in operators mode](#share-a-schedule-on-one-windows-computer) | Everyone in one trusted Windows group can manage the service and export its recovery key. Backups run even when everyone signs out. |
+| [Windows service with roles](#give-each-admin-a-role) | People on one host need different rights to view, run, restore or audit backups. The service can read storage for them. |
 
 ## Share a schedule on one Windows computer
 
 An all-users installation keeps settings and sign-ins in separate Windows profiles. Give each operator an individual Windows account. No shared local login is required. Pro and Enterprise operators can manage one tenant schedule from those profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+
+The commands below use the original **operators** mode. Individual roles require a nightly build after 0.7.0. For different permissions, follow [Install with roles](/getting-started/service-roles/#install-with-roles) instead.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -43,7 +51,7 @@ Use an existing folder. Add `-AdditionalFolder` for a second encrypted copy. Eac
 
 ```powershell
 .\Install-TenuVaultService.ps1 -TenantId $tenant `
-  -OperatorGroup $group -S3Bucket 'example-archive' `
+  -OperatorGroup $group -S3Bucket 'contoso-archive' `
   -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
 ```
 
@@ -55,7 +63,7 @@ Use `-S3KmsKey` for optional AWS KMS encryption at rest with either format. To s
 
 ```powershell
 .\Install-TenuVaultService.ps1 -TenantId $tenant `
-  -OperatorGroup $group -AzureStorageAccount 'examplestorage'
+  -OperatorGroup $group -AzureStorageAccount 'contosostorage'
 ```
 
 Replace the example account with the same account used in each desktop profile to share live history. To keep copies on a local disk, a network share and Amazon S3 alongside the primary in Azure, use all three options together.
@@ -78,9 +86,9 @@ Each destination has its own queue and recovery index. If the share is offline, 
 
 ### 4. Enroll the first operator
 
-<figure class="docs-screenshot" data-focus="25.2 72.5 22.6 14.8">
+<figure class="docs-screenshot" data-focus="25.42 74.3 21.9 13.62">
   <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration card on Windows with Contoso selected and Connect to this computer’s service">
-    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="606" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration card on Windows with Contoso selected and Connect to this computer’s service" width="2384" height="646" loading="lazy" decoding="async" />
   </a>
   <figcaption>Check the tenant name before you connect to the Windows service. Each tenant has its own service on this computer.</figcaption>
 </figure>
@@ -89,36 +97,38 @@ Each destination has its own queue and recovery index. If the share is offline, 
 2. Save the service recovery key separately from the backups if you use local primary storage, a secondary folder or encrypted S3 copies. An Azure primary with readable JSON copies needs no TenuVault recovery key. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
 3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Select each approved destination you want to use. Saving writes and reads back a small `.check` file for each newly enabled destination. Check delivery status, retry or discard pending copies separately for each destination. Enable the shared schedule and save.
 
-<figure class="docs-screenshot" data-focus="3.7 53.9 22.1 4.5">
+<figure class="docs-screenshot" data-focus="3.81 65.18 21.68 4.2">
   <a href="/images/screenshots/shared-schedule.webp" aria-label="Open full-size screenshot of the shared Windows schedule with Run while users are signed out selected and a daily start at 02:00">
-    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1334" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-schedule.webp" alt="The shared Windows schedule with Run while users are signed out selected and a daily start at 02:00" width="2048" height="1522" loading="lazy" decoding="async" />
   </a>
   <figcaption>After you verify the service identity and pause personal schedules, select Run while users are signed out. This example uses the Berlin time zone.</figcaption>
 </figure>
 
 ### 5. Verify the schedule and hand off
 
-Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. In operators mode, review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
 
-<figure class="docs-screenshot" data-focus="5.3 55.4 14.5 3.8">
+<figure class="docs-screenshot" data-focus="5.37 50.82 14.7 3.61">
   <a href="/images/screenshots/shared-status.webp" aria-label="Open full-size screenshot of the shared Windows service status with separate times for the last service check and last successful backup">
-    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1296" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/shared-status.webp" alt="The shared Windows service status with separate times for the last service check and last successful backup" width="2048" height="1716" loading="lazy" decoding="async" />
   </a>
   <figcaption>Compare Last successful backup with the expected run time. In this example, the service checked in again after the backup finished.</figcaption>
 </figure>
 
+### Join as another operator
+
 The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
 
-<figure class="docs-screenshot" data-focus="38.7 71.8 22.5 3.8">
+<figure class="docs-screenshot" data-focus="38.83 71.61 22.21 3.82">
   <a href="/images/screenshots/shared-join.webp" aria-label="Open full-size screenshot of the expanded Join this computer’s shared setup option on the Windows Connect step">
     <img src="/images/screenshots/shared-join.webp" alt="The expanded Join this computer’s shared setup option on the Windows Connect step" width="2112" height="1624" loading="lazy" decoding="async" />
   </a>
   <figcaption>In the next operator’s Windows profile, enter the tenant ID and select Load setup and continue to sign-in. The ID shown is an example.</figcaption>
 </figure>
 
-**Local history**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
+**Local history in operators mode**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
 
-**Retention**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
+**Retention in operators mode**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
 
 ### Keep a recovery index
 
@@ -136,11 +146,21 @@ The task installs only newer versions from the same verified publisher. It compa
 
 Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. A binary update preserves the existing single-destination database format so the previous worker can resume pending transfers after rollback. Reinstall with the new destination options to enable multiple copies. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
 
-To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
+To retry immediately, run the task in Task Scheduler. With roles, use a version that supports roles. Before switching to roles, read [Going back](/getting-started/service-roles/#going-back). For a manual repair, a downgrade within a compatible mode or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
 
 Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Remove` for each tenant. Removal keeps encrypted state and backup data. Removing the last service deletes the update task. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy. A change of primary storage pauses the schedule. Save the service recovery key again before resuming local backups or encrypted secondary copies.
 
+## Give each admin a role
+
+<!-- nightly-roles -->
+
+A Windows host administrator can [switch a 0.7.0 service to roles](/getting-started/service-roles/#switch-an-existing-service-to-roles) or [install a new service with roles](/getting-started/service-roles/#install-with-roles). A normal update keeps the existing mode.
+
+Already using roles? [Assign access](/getting-started/service-roles/#give-a-colleague-access) or [join from another Windows profile](/getting-started/service-roles/#join-on-the-same-server). Check [what roles cannot protect](/getting-started/service-roles/#limit-access-outside-tenuvault) before granting storage access.
+
 ## What the admins share
+
+The rest of this page covers separate computers that access Azure directly. Keep restricted service users out of the groups that grant these storage permissions.
 
 | | How |
 | --- | --- |
@@ -172,12 +192,14 @@ To set up the second admin by hand instead:
 
 ## Who is trusted
 
-Treat write access to backup containers as privileged. An admin may restore configuration from those files, including replacing live policies and restoring supported assignments. Backups in Azure are not encrypted by TenuVault: Azure encrypts them at rest, and your role assignments decide who can read and change them. They include the plain-text values of secret OMA-URI settings, so a restore is complete.
+Treat write access to backup containers as privileged. An admin may restore configuration from those files, including replacing live policies and restoring supported assignments. Backups in Azure are not encrypted by TenuVault: Azure encrypts them at rest, and your role assignments decide who can read and change them. They can include plain-text secrets. Microsoft masks encrypted OMA-URI values for the read-only Backup Reader. Backups it makes lack those values, even in Azure.
 
 * Grant the blob data roles on the storage account only to the group of admins who need that storage access.
 * Keep soft delete on for blobs and containers, which the storage setup script turns on. See [Backups in Azure](/security/encryption/#backups-in-azure).
 
 ## What stays on each computer
+
+These settings apply when desktops access storage directly.
 
 | | What it means |
 | --- | --- |

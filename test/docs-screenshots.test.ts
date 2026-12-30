@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { expect, it } from "vitest"
 
 const site = "docs-site"
+const controls = JSON.parse(readFileSync(join(site, "shared-controls.json"), "utf8"))
 const pages = globSync("src/content/docs/**/*.{md,mdx}", { cwd: site })
 
 function dimensions(src: string) {
@@ -39,6 +40,13 @@ it("keeps every guide illustrated with a captioned, linked screenshot and an in-
       expect(focus, context).toHaveLength(4)
       const [x, y, w, h] = focus as [number, number, number, number]
       expect(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= 100 && y + h <= 100, context).toBe(true)
+      const shared = src.match(/\/(shared-[\w-]+)\.webp$/)?.[1]
+      if (shared && image) {
+        const { label, rect: [left, top, right, bottom] } = controls[figure.dataset.control ?? shared]
+        const margins = [left - x * image.width / 100, top - y * image.height / 100,
+          (x + w) * image.width / 100 - right, (y + h) * image.height / 100 - bottom]
+        expect(Math.min(...margins), context + " " + label).toBeGreaterThanOrEqual(8)
+      }
       used.add(src)
     }
   }

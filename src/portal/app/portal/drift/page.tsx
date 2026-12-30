@@ -1,5 +1,7 @@
 "use client"
 
+import { workloadsForFolder } from "../../../../shared/managed-access"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { NoticeCard } from "@desktop/components/NoticeCard"
@@ -198,7 +200,8 @@ export default function DriftDetectionPage() {
   // picked. The watch outlives this page and is read from the job itself, not the progress panel.
   const { addJob } = useBackupProgress()
   const [backingUp, setBackingUp] = useState(false)
-  const canBackUp = !!selectedTenant?.credentials && !!storageAccountName
+  const { reason } = useTenantAccess(tenantId)
+  const canBackUp = !reason("backup.run") && !!selectedTenant?.credentials && !!storageAccountName
   const [latestMode, setLatestMode] = useState(true)
   const [pair, setPair] = useState<{ baseline: string | null; comparison: string | null }>({ baseline: null, comparison: null })
   // Set once the admin picks a backup, so loading the list or a result does not override the choice.
@@ -636,12 +639,12 @@ export default function DriftDetectionPage() {
                 {ui("common.cancel")}
               </Button>
               {restoreIssues.length === 0 && (confirmDialog.action === "revert" ? (
-                <Button variant="destructive" className="flex-1 font-medium" onClick={executeRevert}>
+                <Button variant="destructive" className="flex-1 font-medium" title={reason("restore", workloadsForFolder(confirmDialog.drift.type))} disabled={!!reason("restore", workloadsForFolder(confirmDialog.drift.type))} onClick={executeRevert}>
                   <RefreshCw className="h-4 w-4 mr-2" />
                   {confirmDialog.recreate ? ui("drift.recreatePolicy") : ui("drift.revertPolicy")}
                 </Button>
               ) : (
-                <Button className="flex-1 text-white font-medium bg-coral-600 hover:bg-coral-700" onClick={executeRevert}>
+                <Button className="flex-1 text-white font-medium bg-coral-600 hover:bg-coral-700" title={reason("restore", workloadsForFolder(confirmDialog.drift.type))} disabled={!!reason("restore", workloadsForFolder(confirmDialog.drift.type))} onClick={executeRevert}>
                   <Plus className="h-4 w-4 mr-2" />
                   {ui("common.createCopy")}
                 </Button>
@@ -732,6 +735,7 @@ export default function DriftDetectionPage() {
       )}
 
       {/* Backup pair: the page's one action */}
+      {selectedTenant && reason("history.read") && <p role="status">{reason("history.read")}</p>}
       {selectedTenant && storageAccountName && (
         <BackupPairPicker
           backups={backups}
@@ -890,6 +894,7 @@ export default function DriftDetectionPage() {
                     const settings = changedSettings(drift, result.settingNames)
                     const activity = attributionById.get(drift.id)
                     // Actions Intune cannot run (such as recreating an app whose installer a backup cannot hold) are greyed out with their reason, as in the restore wizard.
+                    const denied = reason("restore", workloadsForFolder(drift.type))
                     const blockers = driftActionBlockers(drift)
                     const blockerNote = blockers.revert && blockers.revert === blockers.copy ? uiKnown(blockers.revert) : [
                       blockers.revert && (drift.changeType === "deleted"
@@ -1023,8 +1028,8 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRevertAction(drift)}
-                                    disabled={groupBusy || revertingDrift === drift || !!blockers.revert}
-                                    title={uiKnown(blockers.revert)}
+                                    disabled={!!denied || groupBusy || revertingDrift === drift || !!blockers.revert}
+                                    title={denied || uiKnown(blockers.revert)}
                                   >
                                     <RefreshCw className="h-4 w-4 mr-1" />
                                     {drift.changeType === "deleted" ? ui("common.recreate") : ui("drift.revert")}
@@ -1039,8 +1044,8 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRestoreAction(drift)}
-                                    disabled={groupBusy || revertingDrift === drift || !!blockers.copy}
-                                    title={uiKnown(blockers.copy)}
+                                    disabled={!!denied || groupBusy || revertingDrift === drift || !!blockers.copy}
+                                    title={denied || uiKnown(blockers.copy)}
                                   >
                                     {revertingDrift === drift ? (
                                       <Loader2 className="h-4 w-4 mr-1 animate-spin" />

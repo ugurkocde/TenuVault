@@ -6,7 +6,7 @@ import { mainAuditSink } from "./audit-sink"
 import type { ExecutionMetadata } from "./execution-metadata"
 
 type Outcome = "started" | "succeeded" | "failed" | "partial" | "refused" | "cancelled"
-type Facts = { manifestSha256?: string; route?: string; count?: number; cutoff?: string; format?: string; retentionDays?: number }
+type Facts = { permission?: string; manifestSha256?: string; route?: string; count?: number; cutoff?: string; format?: string; retentionDays?: number }
 const warn = () => console.warn("[audit] Audit delivery requires attention")
 
 /** Bind once. Never pass a request payload, response text or exception to the recorder. */
@@ -39,6 +39,11 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
   return reportFailure
 }
 
+export function auditGateOperation(tenant: string, permission: string | undefined, refused: boolean) {
+  if (refused) operationAudit(tenant, "Write refused", { permission })("refused")
+  else if (permission !== "audit.read" && permission !== "history.read") operationAudit(tenant, "Desktop operation", { permission })("started")
+}
+
 export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {
   if (typeof input.tenantId !== "string") return
   const cleanup = path === "/api/audit/cleanup" && input.preview !== true
@@ -59,7 +64,7 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
   }
 }
 
-type Change = "Remove Backup Reader" | "Change service access" | "Change MCP settings" | "Start tenant trial" | "Release license" | "Change shared schedule and retention" | "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
+type Change = "Remove Backup Reader" | "Change desktop access" | "Change MCP settings" | "Start tenant trial" | "Release license" | "Change shared schedule and retention" | "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
   "Change retention" | "Change schedule" | "Change storage" | "Change sign-in method" | "Change app sign-in"
 
 export async function auditChange<T>(ids: string[], action: Change, run: () => T | Promise<T>,

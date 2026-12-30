@@ -3,7 +3,7 @@ import { assertDirectorySnapshot } from "../../shared/intune/entra-directory"
 import type { Item } from "../../shared/intune/registry"
 import { largeIndexes } from "../../shared/large-backup"
 import { isGuid } from "../../shared/security"
-import { relationshipIds } from "../restore/device-groups"
+import { relationshipIds, sortedRelationshipIds } from "../restore/device-groups"
 import { readComparisonFile, readComparisonShard, type ComparisonReader } from "./large-page"
 
 const DISPLAY_LIMIT = 100
@@ -21,10 +21,15 @@ async function members(groupId: string, metadata: Record<string, unknown>, read:
     if (entries.at(-1)!.id.toLowerCase() < key) { low = mid + 1; continue }
     const entry = entries.find(item => item.id.toLowerCase() === key)
     if (!entry) break
-    const snapshot = await readComparisonFile(read, `Groups/${entry.file}`, entry.sha256) as Item
-    verifySnapshot(snapshot, entry)
+    // Only readManifest can retain RedactedFolders on an authenticated service
+    // response. The broker verifies the parent and aggregate before projecting IDs.
+    const projected = Array.isArray(metadata.RedactedFolders) && metadata.RedactedFolders.includes("Groups")
+    const snapshot = await readComparisonFile(read, `Groups/${entry.file}`, projected ? undefined : entry.sha256) as Item
+    if (!projected) verifySnapshot(snapshot, entry)
+    if (snapshot.id !== entry.id) throw new Error("Invalid inventory page")
     assertDirectorySnapshot("Groups", snapshot)
-    return relationshipIds(path => readComparisonFile(read, path), null, "Groups", entry.id, "members", snapshot.members as Item)
+    const ids = projected ? sortedRelationshipIds : relationshipIds
+    return ids(path => readComparisonFile(read, path), null, "Groups", entry.id, "members", snapshot.members as Item)
   }
   throw new Error("The group is missing from this inventory.")
 }

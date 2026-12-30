@@ -1,3 +1,5 @@
+import { ACCESS_ERRORS } from "../../shared/managed-access"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { CloudUpload } from "lucide-react"
@@ -27,6 +29,9 @@ function BucketDetails({ status }: { status: BucketStatus }) {
 
 function TenantCopies({ id, active }: { id: string; active: boolean }) {
   const ui = useUiText()
+  const { reason, access } = useTenantAccess(id)
+  const configReason = reason("config.edit")
+  const rawReason = reason("raw.export")
   const { status } = useLicense()
   const canSend = allowsSecondaryCopies(tenantPlan(tenantLicense(status, id)))
   const [state, setState] = useState<CopyStatus>()
@@ -43,23 +48,29 @@ function TenantCopies({ id, active }: { id: string; active: boolean }) {
     const timer = setInterval(refresh, transferring ? 1000 : 30000)
     return () => { cancelled = true; clearInterval(timer) }
   }, [id, revision, active, transferring])
-  if (error || !state) return <p role="status">{error ? uiKnown(error) : ui("settings.checkingDestination")}</p>
+  const unavailable = access && !access.available && access.message !== ACCESS_ERRORS.denied
+  if (!unavailable && configReason && rawReason) return <p role="status">{configReason} · {rawReason}</p>
+  if (!state || !access || error.includes(ACCESS_ERRORS.denied)) return <p role="status">{error ? uiKnown(error) : ui("settings.checkingDestination")}</p>
   const destinations = state.destinations ?? (state.location ? [state] : [])
   const folders = destinations.filter(item => item.location?.kind === "folder").length
   const hasS3 = destinations.some(item => item.location?.kind === "s3")
   const refresh = () => setRevision(n => n + 1)
-  return <div className="space-y-4 text-sm">
+  return <fieldset disabled={!!error || unavailable} className="min-w-0 space-y-4 text-sm">
+    {(error || unavailable) && <p role="status">{error ? uiKnown(error) : configReason}</p>}
     {status && !canSend && <p role="status" className="rounded-xl bg-muted p-3">{ui("settings.secondaryCopiesPlan")}</p>}
     {destinations.map(item => <Destination key={item.destinationId ?? item.location?.kind} id={id} canSend={canSend} state={item} refresh={refresh} />)}
     {(folders < 2 || !hasS3) && <Destination id={id} canSend={canSend} state={{ pending: 0, failed: 0 }} refresh={refresh}
       folders={folders} hasS3={hasS3} />}
-  </div>
+  </fieldset>
 }
 
 function Destination({ id, state, refresh, folders = 0, hasS3 = false, canSend }: {
   id: string; state: CopyStatus; refresh: () => void; folders?: number; hasS3?: boolean; canSend: boolean
 }) {
   const ui = useUiText()
+  const { reason, access } = useTenantAccess(id)
+  const configReason = reason("config.edit")
+  const rawReason = reason("raw.export")
   const [busy, setBusy] = useState(false)
   const [s3, setS3] = useState(() => newS3(id))
   const [edit, setEdit] = useState(false)
@@ -84,8 +95,8 @@ function Destination({ id, state, refresh, folders = 0, hasS3 = false, canSend }
   const unfinished = unfinishedCopies(state)
   const locationKey = JSON.stringify(location)
   const bucket = inspection && JSON.stringify(inspection.location) === locationKey && inspection.lastObject === state.lastObject ? inspection.bucketStatus : undefined
-  return <div className="space-y-4 text-sm">
-    {location && <div className="space-y-2 rounded-xl bg-muted p-4">
+  return <div hidden={!access?.available} className="space-y-4 text-sm">
+    {location && !configReason && <div className="space-y-2 rounded-xl bg-muted p-4">
       <p className="break-all font-medium">{location.kind === "folder" ? location.root : "s3://" + location.bucket + "/" + location.prefix}</p>
       <p role="status">{state.lastVerified ? ui("settings.newestBackupLastBackupVerified", { lastBackup: state.lastBackup, verifiedAt: new Date(state.lastVerified).toLocaleString(uiLocale()) }) : ui("settings.noVerifiedCopiesYet")} · {ui("settings.countPending", { count: state.pending })}</p>
       <CopyDetails state={state} />
@@ -96,7 +107,6 @@ function Destination({ id, state, refresh, folders = 0, hasS3 = false, canSend }
       {state.problem && <p role="alert">{uiKnown(state.problem)}</p>}
       <div className="flex flex-wrap gap-2">
         {location.kind === "s3" && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "inspect" })}>{ui("settings.checkBucket")}</Button>}
-        {state.lastObject && <Button size="sm" variant="outline" disabled={busy} onClick={() => void run({ action: "index" })}>{ui("settings.saveRecoveryIndex")}</Button>}
         <Button size="sm" variant="outline" disabled={!canSend || busy || !unfinished} onClick={() => void run({ action: "retry" })}>{ui("settings.retryNow")}</Button>
         <Button size="sm" variant="outline" disabled={!canSend || busy || !!unfinished} onClick={() => {
           setS3(location.kind === "s3" ? { ...location, format: location.format ?? "encrypted" } : newS3(id))
@@ -106,7 +116,7 @@ function Destination({ id, state, refresh, folders = 0, hasS3 = false, canSend }
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: unfinished ? "abandon" : "disable" })}>{unfinished ? ui("settings.discardPendingAndStop") : ui("settings.stopCopies")}</Button>
       </div>
     </div>}
-    {canSend && (!location || edit) && <>
+    {canSend && (!configReason || !access?.available) && (!location || edit) && <>
       <p>{ui("settings.saveYourRecoveryKeyFirst")}</p>
       <div className="flex flex-wrap gap-2">
         {folders < 2 && location?.kind !== "s3" && <Button disabled={busy} size="sm" variant="outline" onClick={() => void run({ action: "folder" })}>{ui("settings.chooseFolderOrNetworkShare")}</Button>}
@@ -130,7 +140,8 @@ function Destination({ id, state, refresh, folders = 0, hasS3 = false, canSend }
         </div>
       </form>}
     </>}
-    {!folders && !hasS3 && <CopyRecovery key={locationKey} id={id} state={state} busy={busy} run={run} />}
+    {state.lastObject && <Button size="sm" variant="outline" title={rawReason} disabled={!!rawReason || busy} onClick={() => void run({ action: "index" })}>{ui("settings.saveRecoveryIndex")}</Button>}
+    {!rawReason && !folders && !hasS3 && <CopyRecovery key={locationKey} id={id} state={state} busy={busy} run={run} />}
   </div>
 }
 

@@ -316,9 +316,7 @@ export function containsSecret(value: Json | undefined): boolean {
 }
 
 /** True when a snapshot still carries a redaction marker (it must not be written). */
-export function containsRedaction(value: Json | undefined): boolean {
-  return JSON.stringify(value ?? null).includes(REDACTED)
-}
+export { containsRedaction } from "../../../shared/redaction"
 
 // ---------------------------------------------------------------------------------------------
 // Bodies, diff and read-back

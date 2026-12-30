@@ -16,6 +16,9 @@ import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shar
 import { backupRef, DriftPairError, selectBackupPair, summarizeDrifts, type BackupMetadata, type Drift, type DriftChange, type DriftResult, type DriftScanProgress, type DriftWarning, type SelectedBackup } from "../../../../shared/intune/drift"
 import { CANCELLED_HEADER, driftScanHooks, type DriftScanHooks } from "~/lib/drift/scan-hooks"
 import { mapLimit } from "../../../../shared/map-limit"
+import { fromService, readManifest } from "../../../../shared/history-response"
+import { ACCESS_ERRORS, historyTransportFailed } from "../../../../shared/managed-access"
+import { serviceComparison } from "../../../../shared/redaction"
 import { REDACTED, redactEncryptedValues, redactSecrets } from "../../../../shared/compliance/export"
 import { backupFoldersIn, isBackupName } from "../../../../shared/intune/backup-names"
 import { definitionIdsIn } from "../../../../shared/intune/drift-format"
@@ -24,6 +27,7 @@ import { resolveSettingNames } from "../../../../main/settings-catalog/names"
 import { type NextRequest, NextResponse } from "next/server"
 
 interface PolicyFile {
+  shared?: boolean
   name: string
   url: string
   lastModified: string
@@ -110,6 +114,7 @@ export async function POST(request: NextRequest) {
 
     // Incomplete snapshots are missing policies and would report them as deleted, and a running
     // backup has no metadata yet, so the default pair skips both (see selectBackupPair).
+    const serviceBackups = new Set<string>()
     const readFile = async (name: string, file: string): Promise<OwnershipFile> => {
       let response: Response
       try {
@@ -120,6 +125,11 @@ export async function POST(request: NextRequest) {
         throw error
       }
       if (response.status === 404) return { kind: 'missing' }
+      // The service can also be unable to open the ownership marker for the
+      // same folder. Skip that candidate without claiming it was deleted.
+      if (response.status === 409 && fromService(response)) {
+        return { kind: "unreadable", error: new Error(ACCESS_ERRORS.unverified) }
+      }
       // A backup on this device that damaged files made unavailable is skipped like one without a manifest.
       if (file === 'metadata.json' && response.status === 409 && ['BackupUnavailable', 'InventoryIncomplete'].includes(response.headers.get('x-ms-error-code') ?? '')) return { kind: 'missing' }
       if (!response.ok) {
@@ -132,6 +142,10 @@ export async function POST(request: NextRequest) {
       }
       const body = await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
       if (body.kind === 'oversized') return { kind: 'unreadable', error: new Error(oversizedOwnershipFile(file)) }
+      if (file === "metadata.json" && body.kind === "json") {
+        readManifest(response, body.value)
+        if (fromService(response)) serviceBackups.add(name)
+      }
       return body.kind === 'json' ? { kind: 'found', value: body.value } : { kind: 'unreadable', error: new Error(`${file} is not valid JSON`) }
     }
     const unreadableBackup = (name: string, error: unknown) => new DriftPairError(
@@ -174,17 +188,18 @@ export async function POST(request: NextRequest) {
     const total = groups.length + 1
     const listing = () => report({ phase: "listing", detail: `Listing the backed-up policies: ${listed} of ${total} backups`, done: listed, total })
     listing()
-    const list = async (backup: string, folders: string[]) => {
+    const list = async ({ name: backup, metadata }: SelectedBackup, folders: string[]) => {
       if (!folders.length) return []
-      const files = largeFolders.length ? (await Promise.all(folders.map(folder => fetchPolicyFiles(storageAccountName, backup, accessToken, [folder], signal, folder)))).flat() : await fetchPolicyFiles(storageAccountName, backup, accessToken, folders, signal)
+      const files = serviceBackups.has(backup) ? manifestPolicies(storageAccountName, backup, metadata, folders) :
+        largeFolders.length ? (await Promise.all(folders.map(folder => fetchPolicyFiles(storageAccountName, backup, accessToken, [folder], signal, folder)))).flat() : await fetchPolicyFiles(storageAccountName, backup, accessToken, folders, signal)
       listed++
       listing()
       return files
     }
     const shared = groups.flatMap(group => group.folders).filter(folder => !largeFolders.includes(folder))
     const [newerPolicies, ...olderPolicies] = await Promise.all([
-      list(newerBackup.name, shared),
-      ...groups.map(group => list(group.baseline.name, group.folders.filter(folder => !largeFolders.includes(folder)))),
+      list(newerBackup, shared),
+      ...groups.map(group => list(group.baseline, group.folders.filter(folder => !largeFolders.includes(folder)))),
     ])
     const drifts: Drift[] = []
     // The result is one scan even when each category has a different baseline.
@@ -409,6 +424,20 @@ export function parseBackupFolders(xmlText: string): { name: string; timestamp: 
   return backupFoldersIn(xmlText).map(({ name, timestamp }) => ({ name, timestamp }))
 }
 
+// Only broker manifests have validated paths and workload-scoped inventories.
+function manifestPolicies(account: string, backup: string, metadata: BackupMetadata, folders: string[]): PolicyFile[] {
+  const selected = new Set(folders)
+  if (selected.has("CompliancePolicies")) selected.add("DeviceCompliancePolicies")
+  const files: PolicyFile[] = []
+  for (const [key, item] of Object.entries(itemsOf(metadata as BackupFingerprint) ?? {})) {
+    const folder = key.split("/")[0]!
+    if (!selected.has(folder)) continue
+    const name = backup + "/" + folder + "/" + item.file
+    files.push({ name, shared: true, url: `https://${account}.blob.core.windows.net/${backupStoragePath(name)}`, lastModified: "", size: 0 })
+  }
+  return files
+}
+
 /**
  * The policy files of the compared type folders in one backup, folder by folder in the order of
  * `folders`. The backup is listed in one paginated listing rather than once per folder, which took
@@ -568,15 +597,19 @@ async function detectDrifts(
       try {
         return await fetchPolicyContent(file.url, accessToken, signal)
       } catch (error) {
-        if (signal?.aborted) throw error
+        if (signal?.aborted || historyTransportFailed(error)) throw error
         warnings.push({ file: relative(file), backup, message: error instanceof Error ? error.message : 'The file could not be read.' })
         return null
       }
     }
     try {
       const policyType = getPolicyType(task.name)
+      const folder = task.name.split("/")[0]
+      const projected = [olderBackup, newerBackup].some(({ metadata }) =>
+        Array.isArray(metadata.RedactedFolders) && metadata.RedactedFolders.includes(folder))
       if (task.change === 'added') {
         const policyContent = await read(task.newer!, newerBackup.name)
+        if (!policyContent && (task.newer ?? task.older)?.shared) return null
         const likelyRestoredCopy = [policyContent?.displayName, policyContent?.name].some(name => typeof name === 'string' && name.startsWith('[Restored]'))
         return {
           ...base,
@@ -589,11 +622,12 @@ async function detectDrifts(
           description: `New ${policyType} policy added`,
           impact: determineImpact(policyType, "added", policyContent),
           ...(likelyRestoredCopy ? { likelyRestoredCopy: true } : {}),
-          ...(options.documentItems && policyContent ? { changes: documentItem(policyContent, "added") } : {}),
+          ...(options.documentItems && policyContent ? { changes: documentItem(serviceComparison(projected, policyContent, null)[0], "added") } : {}),
         }
       }
       if (task.change === 'deleted') {
         const policyContent = await read(task.older!, olderBackup.name)
+        if (!policyContent && (task.newer ?? task.older)?.shared) return null
         return {
           ...base,
           severity: determineSeverity(policyType, "deleted", policyContent),
@@ -605,13 +639,13 @@ async function detectDrifts(
           description: `${policyType} policy deleted`,
           impact: determineImpact(policyType, "deleted", policyContent),
           ...restoreBlockers(task.name, policyContent),
-          ...(options.documentItems && policyContent ? { changes: documentItem(policyContent, "deleted") } : {}),
+          ...(options.documentItems && policyContent ? { changes: documentItem(serviceComparison(projected, policyContent, null)[0], "deleted") } : {}),
         }
       }
       const [newerContent, olderContent] = await Promise.all([read(task.newer!, newerBackup.name), read(task.older!, olderBackup.name)])
       // Without both versions there is nothing to compare; the warning says which file is missing.
       if (!newerContent || !olderContent) return null
-      const compared = withoutUnreadAssignments(typeOfFile(task.name), olderContent, newerContent)
+      const compared = serviceComparison(projected, ...withoutUnreadAssignments(typeOfFile(task.name), olderContent, newerContent))
       const changes = options.documentItems ? redactedChanges(compared[0], compared[1]) : compareObjects(...compared)
       if (changes.length === 0) return null
       const previousName = olderContent?.displayName || olderContent?.name

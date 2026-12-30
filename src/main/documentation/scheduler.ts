@@ -42,7 +42,7 @@ interface Scheduling {
   store: KeyValueStore
   backupFolder?: () => string
   choose: () => Promise<string | undefined>
-  authorize: (tenant: string) => Promise<string>
+  authorize: (tenant: string, folders?: string[]) => Promise<string>
   read: (tenant: string, id: string, folders?: string[]) => Promise<TenantDocument>
 }
 
@@ -94,14 +94,14 @@ export class DocumentationScheduler {
       this.io.store.delete(key(tenant))
       return { ...empty }
     }
-    const account = await this.io.authorize(tenant)
+    const account = await this.io.authorize(tenant, rule.folders)
     const previous = this.io.store.get(key(tenant))
     const path = await this.io.choose()
     if (!path) return this.status(tenant)
     const directory = await inspectFolder(path)
     await outsideBackups(directory.path, this.io.backupFolder?.())
     await probePublication(directory)
-    if (account !== await this.io.authorize(tenant) || this.io.store.get(key(tenant)) !== previous) throw new DocumentationError("The documentation schedule changed. Try again.")
+    if (account !== await this.io.authorize(tenant, rule.folders) || this.io.store.get(key(tenant)) !== previous) throw new DocumentationError("The documentation schedule changed. Try again.")
     const prior = this.state(tenant)
     const same = prior?.directory.identity === directory.identity && prior.directory.path === directory.path && prior.account === account
     const state: Saved = { version: 1, revision: randomUUID(), since: this.io.deps.now().toISOString(), rule,
@@ -128,7 +128,7 @@ export class DocumentationScheduler {
     const active = () => this.state(tenant)?.revision === state.revision
     const validate = async () => {
       await outsideBackups(state.directory.path, this.io.backupFolder?.())
-      if (await this.io.authorize(tenant) !== state.account || !active()) throw new DocumentationError("Schedule paused.")
+      if (await this.io.authorize(tenant, state.rule.folders) !== state.account || !active()) throw new DocumentationError("Schedule paused.")
     }
     const setLast = (outcome: "saved" | "failed" | "skipped", message: string) => {
       state.last = { at: deps.now().toISOString(), outcome, message }

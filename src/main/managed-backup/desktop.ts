@@ -8,7 +8,8 @@ import type { StagingHold } from "../backup/copy-staging"
 import type { KeyValueStore } from "../storage/secure-store"
 import { copySummary, unfinishedCopies, type CopyAction, type CopyLocation, type CopyStatus, type S3Location } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
-import { CopyQueue, reviewStoredCopy } from "./copies"
+import { can, WORKLOADS, type Rights } from "../../shared/managed-access"
+import { CopyQueue, recoveryLocation, reviewStoredCopy } from "./copies"
 import { validCopyLocations } from "./locations"
 import { checkDestination, folderTarget, inspectS3, s3ErrorMessage, s3Target } from "./targets"
 
@@ -19,11 +20,22 @@ interface Options {
   path: string
   primary: () => string
   guard?: (path: string) => void
+  authorize?: (tenant: string) => Promise<void>
+  afterDelivery?: (tenant: string) => void
   allowed: (tenant: string) => boolean
   busy?: (tenant: string) => boolean
   release?: (hold: StagingHold) => Promise<void>
   source: (intent: CopyIntent) => (path: string) => Promise<Buffer>
   account: (tenant: string) => string | undefined
+}
+
+// Recovery can use the current catalog without exposing configuration or transfer diagnostics.
+export function visibleCopyStatus(status: CopyStatus, rights?: Rights): CopyStatus {
+  if (!rights || can(rights, "config.edit")) return status
+  if (!can(rights, "raw.export", WORKLOADS)) return { pending: 0, failed: 0 }
+  if (status.destinations) return { pending: 0, failed: 0, destinations: status.destinations.map(item => visibleCopyStatus(item, rights)) }
+  const { destinationId, location, lastObject, lastBackup, capturedAt, lastVerified } = status
+  return { pending: 0, failed: 0, destinationId, location: location && recoveryLocation(location), lastObject, lastBackup, capturedAt, lastVerified }
 }
 
 // Recovery can start with an explicit source tenant on an empty machine. It never
@@ -62,10 +74,11 @@ export class DesktopCopies {
   private outbox?: CopyQueue
   private reading = new Set<string>()
   private delivering = new Map<string, Promise<void>>()
+  private releasing = new Map<string, boolean>()
   constructor(private options: Options) {}
 
   close() {
-    if (this.delivering.size) throw new Error("Wait for active work to finish and try again.")
+    if (this.delivering.size || this.releasing.size) throw new Error("Wait for active work to finish and try again.")
     this.database?.close()
     this.database = undefined
     this.outbox = undefined
@@ -158,6 +171,7 @@ export class DesktopCopies {
       throw new Error(problem ?? "Could not write and read back a check file. Verify destination, credentials and permissions.")
     }
     finally { target.close?.() }
+    await this.options.authorize?.(tenant)
     if (this.options.busy?.(tenant)) throw new Error("Wait for this backup to finish.")
     this.configure(tenant, location, destinationId)
   }
@@ -249,6 +263,37 @@ export class DesktopCopies {
   }
 
   async deliver(tenant: string, retry = false, destinationId?: string): Promise<void> {
+    // A previous run may have staged every destination before access changed.
+    void this.releaseReadyHolds(tenant.toLowerCase())
+    await this.options.authorize?.(tenant)
+    try {
+      await this.deliverAuthorized(tenant, retry, destinationId)
+    } finally {
+      this.options.afterDelivery?.(tenant)
+    }
+  }
+
+  private async releaseReadyHolds(tenant: string) {
+    if (!this.options.release) return
+    // A delivery can finish staging while an earlier publish is still in flight.
+    // Coalesce overlapping requests and recheck the queue's readiness predicate.
+    if (this.releasing.has(tenant)) {
+      this.releasing.set(tenant, true)
+      return
+    }
+    try {
+      do {
+        this.releasing.set(tenant, false)
+        await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+      } while (this.releasing.get(tenant))
+    } catch {
+      console.warn("[copies] Could not release staging holds. Will retry on the next poll.")
+    } finally {
+      this.releasing.delete(tenant)
+    }
+  }
+
+  private async deliverAuthorized(tenant: string, retry: boolean, destinationId?: string) {
     const list = destinationId === undefined ? this.configs(tenant) : [this.config(tenant, destinationId)!]
     const results = await Promise.allSettled(list.map(async config => {
       const active = this.delivering.get(config.id)
@@ -261,7 +306,7 @@ export class DesktopCopies {
       this.delivering.set(config.id, task)
       return task
     }))
-    if (this.options.release) await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+    void this.releaseReadyHolds(tenant.toLowerCase())
     for (const result of results) if (result.status === "rejected") throw result.reason
   }
 

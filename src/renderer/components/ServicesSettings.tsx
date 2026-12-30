@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
 import { privilegedRestoreEnabled } from "../../shared/intune/directory-review-folders"
@@ -345,6 +346,7 @@ function TenantServices({ tenantId, clientId, active }: { tenantId: string; clie
   const alive = useRef(true)
   const acknowledged = useRef(new Set<string>())
   const queryClient = useQueryClient()
+  const denied = useTenantAccess(tenantId).reason("config.edit")
   const statusKey = servicesStatusKey(tenantId, clientId)
   const { confirm, confirmDialog } = useConfirm()
   const run = async (action: () => Promise<ConnectionHealthReport>, operation: Operation = "save") => {
@@ -422,6 +424,7 @@ function TenantServices({ tenantId, clientId, active }: { tenantId: string; clie
   }
   return <>
     {confirmDialog}
+    {denied && <p role="status" className="w-full text-sm text-muted-foreground">{denied}</p>}
     <div data-no-select className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
       <span role="status" className="text-xs text-muted-foreground">
         {pending === "save" ? ui("settings.saving") : busy ? ui("settings.checkingConnectionHealth") : report && ui("settings.asOfEvaluatedAt", { evaluatedAt: new Date(report.evaluatedAt).toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" }) })}
@@ -440,7 +443,7 @@ function TenantServices({ tenantId, clientId, active }: { tenantId: string; clie
         <div className="divide-y divide-border overflow-clip rounded-2xl border border-border">
           {BACKUP_SERVICES.map(({ id }) => {
             const service = report.services.find(entry => entry.id === id)
-            return service && <Service key={service.id} service={service} conditionalAccess={service.id === "entra" ? report.services.find(entry => entry.id === "conditionalAccess") : undefined} report={report} busy={busy} toggle={toggle} run={run} />
+            return service && <Service key={service.id} service={service} conditionalAccess={service.id === "entra" ? report.services.find(entry => entry.id === "conditionalAccess") : undefined} report={report} busy={busy || !!denied} toggle={toggle} run={run} />
           })}
         </div>
         <p className="mt-2.5 text-xs text-muted-foreground">{ui("settings.checkPermissionsHint")}</p>

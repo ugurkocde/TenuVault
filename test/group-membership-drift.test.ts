@@ -2,12 +2,17 @@ import { createHash, randomBytes } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { AccessGate } from "../src/main/managed-backup/gate"
+import { historyBroker } from "../src/main/managed-backup/broker"
+import { sharedHistory } from "../src/main/managed-backup/history"
+import { effectiveRights } from "../src/shared/managed-access"
+import type { ManagedStatus } from "../src/shared/managed-backup"
 import { ApiHost } from "../src/main/api/host"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { handleLocalBlobRequest } from "../src/main/storage/blob-emulator"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
-import { localStorageAccountName } from "../src/shared/constants"
+import { DELEGATED_CLIENT_SECRET, localStorageAccountName } from "../src/shared/constants"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { compareGroupMembers } from "../src/main/backup/group-membership-drift"
@@ -132,6 +137,40 @@ describe("group member comparison route", () => {
       else expect(result).toEqual(refused)
       expect(offline).not.toHaveBeenCalled()
     } finally { await rm(root, { recursive: true, force: true }) }
+  })
+  it.each(["entra", "intune"] as const)("reads verified projected member IDs only with Entra history access (%s)", async workload => {
+    const rights = effectiveRights([{ sid: id, role: "viewer", workloads: [workload] }], [id])
+    const gate = new AccessGate({ enabled: true, mode: async () => "roles", read: async () => ({
+      serviceVersion: "1", mode: "roles", protocolVersion: 2, schemaVersion: 5, account: "store", rights,
+    } as ManagedStatus), tenants: () => [tenantId], selection: () => ({ services: ["intune"] }), jobTenant: () => undefined })
+    const files = new Map<string, Buffer>()
+    for (const backup of [baseline, backupId]) {
+      const { files: payload, snapshot } = inventory([member(backup === baseline ? 1 : 2)])
+      const index = indexPath("Groups", 0)
+      payload.set(index, [{ id, file: id + ".json", hash: snapshotHash(snapshot), sha256: sha256(bytes(snapshot)) }])
+      payload.set("metadata.json", { ...meta, TenantId: tenantId, BackupFolder: backup, Status: "Success",
+        Scope: { Included: ["Groups"] }, LargeIndexHashes: { [index]: sha256(bytes(payload.get(index))) } })
+      for (const [file, value] of payload) files.set(backupBlobName(backup + "/" + file), bytes(value))
+    }
+    const storage = vi.fn(async (input: RequestInfo | URL) => {
+      const value = files.get(new URL(String(input)).pathname.split("/").slice(2).join("/"))
+      return value ? new Response(new Uint8Array(value)) : new Response(null, { status: 404 })
+    })
+    const broker = historyBroker(tenantId, "store", storage, async () => "fixture")
+    const history = sharedHistory(gate, () => async query => broker(query, rights, id))
+    const path = "/api/large-backup-page"
+    const host = new ApiHost({ routes: { [path]: { POST: compare } }, guard: (req, meta) => gate.guard(req, meta.trigger, meta),
+      bindAccess: (req, body, meta) => gate.bindAccess(new URL(req.url).pathname, JSON.parse(body), meta) })
+    const offline = vi.fn(async (): Promise<never> => { throw new Error("Unexpected network request") })
+    vi.stubGlobal("fetch", createBridgedFetch({ history, fetch: offline, getDelegatedToken: offline, dispatch: req => host.dispatch(req) }))
+    const result = await host.dispatch(request({ appId: tenantId, clientSecret: DELEGATED_CLIENT_SECRET }))
+    if (workload === "entra") {
+      expect(await result.json()).toEqual({ added: [member(2)], removed: [member(1)], addedCount: 1, removedCount: 1 })
+    } else {
+      expect(result.status).toBe(403)
+      expect(storage).not.toHaveBeenCalled()
+    }
+    expect(offline).not.toHaveBeenCalled()
   })
   it.each([{ tenantId: "common" }, { groupId: "../other" }, { storageAccountName: `tvlocal-${member(12)}` }, { folder: "Users" }])("refuses invalid scopes before reading storage %j", async extra => {
     const fetch = vi.fn()

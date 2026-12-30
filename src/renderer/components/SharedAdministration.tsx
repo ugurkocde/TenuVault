@@ -1,3 +1,7 @@
+import { ACCESS_ERRORS, can, workloadsForSelection } from "../../shared/managed-access"
+import { Assignments, ServiceActivity, YourAccess } from "./ServiceAccess"
+import { ServiceChannels } from "./ServiceChannels"
+import { useTenantAccess } from "../lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
 import { DEFAULT_SELECTION, disabledFolders, MODULES } from "../../shared/services/modules"
 import { useConfirm } from "~/components/ConfirmDialog"
@@ -28,13 +32,22 @@ const operations: Record<string, UiKey> = {
   index: uiSource("settings.exportRecoveryIndex"),
 }
 
+// IPC may wrap a service error with the channel name.
+function lostAccess(message?: string) {
+  return message?.includes(ACCESS_ERRORS.denied) || message?.includes("Incompatible Windows service.") || message?.includes("Access denied.") // i18n-ignore: service error matching
+}
+
 function ServiceSettings({ tenant }: { tenant: string }) {
   const ui = useUiText()
   const license = tenantLicense(useLicense().status, tenant)
   const damageRole = allowsAuditLog(tenantPlan(license), license?.auditLog) ? "alert" : undefined
+  const { access } = useTenantAccess(tenant)
+  const [section, select] = useState("status")
   const [status, setStatus] = useState<ManagedStatus>()
   const [revision, setRevision] = useState(0)
   const { confirm, confirmDialog } = useConfirm()
+  const [callerName, setCallerName] = useState<string>()
+  const [offline, setOffline] = useState(false)
   const [problem, setProblem] = useState("")
   const [busy, setBusy] = useState(false)
   const [reader, setReader] = useState("")
@@ -42,15 +55,16 @@ function ServiceSettings({ tenant }: { tenant: string }) {
     schedule: { tenantId: tenant, enabled: false, frequency: "daily", time: "02:00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
     scope: DEFAULT_SCOPE, secondaryId: null, retentionDays: 30,
   })
-  const run = async (action: ManagedAction) => {
+  const run = async (action: ManagedAction | { action: "runNow" }) => {
     setBusy(true)
     setProblem("")
     try {
-      const result = await bridge.backups.managed(tenant, action)
+      const result = action.action === "runNow" ? await bridge.backups.runManaged(tenant) : await bridge.backups.managed(tenant, action)
+      if (action.action === "read") { setCallerName(result.callerName); setOffline(false) }
       setStatus(result)
       if (action.action === "read" || action.action === "save" || action.action === "discard") {
         // Reconnecting after a busy service must not throw away edits made to an unchanged policy.
-        const keepEdits = action.action === "read" && problem === SERVICE_BUSY && !!status && result.revision === revision
+        const keepEdits = action.action === "read" && (offline || problem === SERVICE_BUSY) && !!status && result.revision === revision
         setRevision(result.revision)
         if (result.policy && !keepEdits) {
           const available = copyDestinations(result.copies).filter(c => c.location).map(c => c.destinationId ?? result.secondaryId)
@@ -60,8 +74,11 @@ function ServiceSettings({ tenant }: { tenant: string }) {
       }
       if (result.indexSaved) toast(ui("settings.indexSaved"), "success")
       if (action.action === "save") toast(ui("settings.sharedSettingsSaved"), "success")
-    } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
-    finally { setBusy(false) }
+    } catch (e) {
+      if (status?.mode === "roles" && e instanceof Error && lostAccess(e.message)) setStatus(undefined)
+      else if (status?.mode === "roles" && (action.action === "read" || e instanceof Error && e.message === SERVICE_BUSY)) setOffline(true)
+      setProblem(e instanceof Error ? e.message : String(e))
+    } finally { setBusy(false) }
   }
   const [, refreshClock] = useState(0)
   const expires = Date.parse(status?.expires ?? "")
@@ -84,7 +101,29 @@ function ServiceSettings({ tenant }: { tenant: string }) {
   const schedule = draft.schedule
   const selection = draft.selection ?? DEFAULT_SELECTION
   const off = new Set(disabledFolders(selection))
-  return <fieldset disabled={busy} className="space-y-4 text-sm">
+  const roles = status?.mode === "roles" || !!access?.governed
+  const unavailable = !!access?.governed && !access.available
+  const rights = roles && access?.governed && access.available ? access.rights : status?.rights
+  const config = !roles || can(rights, "config.edit")
+  const scheduleAllowed = !roles || (config || !!status?.policy && !status.policyUnreadable) &&
+    (!status?.policy || can(rights, "schedule.edit", status.workloads)) && can(rights, "schedule.edit", workloadsForSelection(selection))
+  const recovery = !roles || can(rights, "recovery.key")
+  const audit = can(rights, "audit.read")
+  const manage = can(rights, "access.manage")
+  const runAllowed = can(rights, "backup.run", status?.workloads)
+  const tabs = [
+    ["status", ui("common.status"), true], ["schedule", ui("common.schedule"), scheduleAllowed],
+    ["configuration", ui("roles.configuration"), config || recovery], ["notifications", ui("common.notifications"), config],
+    ["access", ui("roles.access"), manage], ["activity", ui("roles.activity"), audit],
+  ] as const
+  const active = tabs.some(([id,, visible]) => visible && id === section) ? section : "status"
+  const show = (id: string) => !roles || active === id
+  const save = status && <>
+    {revision !== status.revision && <p role="alert">{ui("settings.anotherOperatorChangedThisPolicy")}</p>}
+    <Button disabled={busy || status.running || revision !== status.revision || roles && !licensed}
+      onClick={() => void run({ action: "save", expected: revision, policy: !config && status.policy ? { ...status.policy, schedule } : draft })}>{ui("settings.saveSharedSettings")}</Button>
+  </>
+  return <fieldset data-shared disabled={busy} className="min-w-0 space-y-4 break-words text-sm">
     <p><button type="button" className="underline underline-offset-4" onClick={() => void bridge.app.openExternal(setupGuide)}>{ui("settings.openTheWindowsServiceSetup")}</button></p>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>
@@ -96,6 +135,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         setBusy(true)
         try {
           await bridge.backups.disconnectManaged(tenant)
+          setOffline(false)
           setStatus(undefined)
           setProblem("")
           toast(ui("settings.disconnectedThisProfile"), "success")
@@ -105,22 +145,45 @@ function ServiceSettings({ tenant }: { tenant: string }) {
     </div>
     {confirmDialog}
     {problem && <p role="alert">{uiKnown(problem)}</p>}
-    {status && <>
+    {!problem && access?.governed && !access.available && <p role="alert">{uiKnown(access.message) || ui("known.managedBackup.cannotVerifyWindowsServiceAccess")}</p>}
+    {status && !lostAccess(access?.message) && <fieldset className="min-w-0 space-y-4" disabled={offline || unavailable}>
+      {!roles && <p className="rounded-xl bg-muted p-3">{ui("roles.operators")} <button type="button" className="underline" onClick={() => void bridge.app.openExternal("https://docs.tenuvault.com/getting-started/multiple-admins/#give-each-admin-a-role")}>{ui("common.learnMore")}</button></p>}
+      {roles && <>
+        {!licensed && <p role="alert">{ui("roles.expired")}</p>}
+        <div className="flex flex-wrap gap-2">{tabs.map(([id, label, visible]) => visible &&
+          <Button size="sm" key={id} aria-pressed={active === id} variant={active === id ? "default" : "outline"} onClick={() => select(id)}>{label}</Button>)}</div>
+        {active === "access" && <Assignments tenant={tenant} licensed={licensed} caller={status.caller!} />}
+        {active === "activity" && <ServiceActivity tenant={tenant} />}
+        {active === "notifications" && <ServiceChannels tenant={tenant} licensed={licensed} channels={status.channels ?? []} onSaved={channels => setStatus(current => current && { ...current, channels })} />}
+        {active === "status" && <>
+          <YourAccess rights={rights ?? {}} caller={status.caller ?? ""} name={callerName} />
+          <div className="space-y-1 text-muted-foreground">
+            {!config && <p>{ui("roles.configuration")} · {ui("common.notifications")} · {ui("roles.access")} · {ui("roles.required", { role: ui("roles.administrator") })}</p>}
+            {!audit && <p>{ui("roles.activity")} · {ui("roles.required", { role: ui("roles.auditor") })}</p>}
+            {!runAllowed && <p>{ui("known.managedBackup.aBackupOperatorAssignmentIs")}</p>}
+          </div>
+          {runAllowed && <Button size="sm" disabled={!licensed || status.running || status.policyUnreadable || !status.revision} onClick={() => void run({ action: "runNow" })}>{status.running ? ui("common.running") : ui("roles.run")}</Button>}
+        </>}
+      </>}
+      {show("status") && <>
       <div className="space-y-1 rounded-xl bg-muted p-4" role="status">
-        <p className="font-medium">{licencePaused ? ui("settings.pausedRefreshTheServiceLicence") : status.running ? ui("common.running") : status.policy?.schedule.enabled ? ui("common.scheduled") : ui("common.paused")} · {ui("settings.revisionRevision", { revision: status.revision })}</p>
+        {status.policyUnreadable && <p role="alert">{ui("roles.policyUnreadable")}</p>}
+        <p className="font-medium">{licencePaused ? ui("settings.pausedRefreshTheServiceLicence") : status.running ? ui("common.running") : roles && !status.policy ? ui("common.status") : status.policy?.schedule.enabled ? ui("common.scheduled") : ui("common.paused")} · {ui("settings.revisionRevision", { revision: status.revision })}</p>
         {licencePaused && <p role="alert">{ui("settings.theServiceHasNoValid")}</p>}
         {licensed && <p>{ui("settings.licenceVerifiedThroughExpires", { expires: new Date(expires).toLocaleString(uiLocale()) })}</p>}
         {!licensed && !licencePaused && <p>{ui("settings.openALicensedProOr")}</p>}
         <p>{status.lastTick ? ui("settings.lastServiceCheckCheckedAt", { checkedAt: new Date(status.lastTick).toLocaleString(uiLocale()) }) : ui("settings.lastServiceCheckNoCheck")}</p>
         <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
         {!!status.recoveryFailed && <p role="alert">{ui("audit.recoveryFailed", { total: status.recoveryFailed })}</p>}
+        {(!roles || audit) && <>
         {status.auditGaps?.map(gap => <p role={damageRole} key={gap.id}>{ui("audit.queueDamage")} · {ui("audit.count")} {gap.count ?? ui("common.unknown")}</p>)}
         {status.auditFailure && <p role={damageRole}>{ui("audit.recordingFailed")} · {ui("audit.count")} {status.auditFailure.count} · {status.auditFailure.first} → {status.auditFailure.last}</p>}
         {status.auditPending === null && <p role="alert">{ui("audit.pendingAuditEventsCouldNot")}</p>}
         {typeof status.auditPending === "number" && status.auditPending > 0 &&
-          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })} <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })} {config && <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
             if (await confirm({ title: ui("audit.recoverService"), confirmLabel: ui("audit.recoverService"), description: ui("audit.recoverExplain") })) await run({ action: "recoverAudit" })
-          }}>{ui("audit.recoverService")}</Button></p>}
+          }}>{ui("audit.recoverService")}</Button>}</p>}
+        </>}
         {status.last && <p>{ui("settings.lastResultStatusTimeBackup", { status: uiKnown(status.last.status), time: new Date(status.last.time).toLocaleString(uiLocale()), backup: status.last.backup })}</p>}
         <p>{status.account.startsWith("tvlocal-") ? ui("settings.encryptedServiceStorageOnThis") : ui("settings.azureStorageAccount", { account: status.account })}</p>
         <p>{ui("settings.serviceServiceVersionProtocolProtocol", { serviceVersion: status.serviceVersion, protocolVersion: status.protocolVersion, schemaVersion: status.schemaVersion })}</p>
@@ -129,9 +192,9 @@ function ServiceSettings({ tenant }: { tenant: string }) {
           {status.lastUpdate.version ? ui("settings.lastServiceUpdateToVersion", { version: status.lastUpdate.version }) : ui("settings.lastServiceUpdate")} · {new Date(status.lastUpdate.time).toLocaleString(uiLocale())} · {status.lastUpdate.result === "updated"
             ? ui("common.installed") : ui("settings.failedCheckTheInstalledPublisher")}
         </p>}
-        {status.last?.staging === "failed" && <p role="alert">{ui("settings.theSecondaryCopyCouldNot")}</p>}
-        {status.actor && <p className="break-all">{ui("settings.lastChangedByWindowsSid", { actor: status.actor })}</p>}
-        {!!status.operations?.length && <details className="py-2">
+        {config && status.last?.staging === "failed" && <p role="alert">{ui("settings.theSecondaryCopyCouldNot")}</p>}
+        {(!roles || audit) && status.actor && <p className="break-all">{ui("settings.lastChangedByWindowsSid", { actor: status.actor })}</p>}
+        {(!roles || audit) && !!status.operations?.length && <details className="py-2">
           <summary className="cursor-pointer font-medium">{ui("settings.recentServiceOperations")}</summary>
           <ol className="mt-2 space-y-2">
             {status.operations.map((entry, i) => <li className="break-words" key={i}>
@@ -140,6 +203,16 @@ function ServiceSettings({ tenant }: { tenant: string }) {
             </li>)}
           </ol>
         </details>}
+      </div>
+      {!roles && status.account.startsWith("tvlocal-") && status.savedKey && <div className="space-y-2">
+        <p>{ui("settings.toBrowseSharedBackupsImport")}</p>
+        <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "history" })}>{ui("settings.copyServiceHistory")}</Button>
+      </div>}
+      {config && (!roles || licensed) && status.interrupted && <div role="alert">{ui("settings.anInterruptedBackupMayAlready")}
+        <Button size="sm" variant="outline" onClick={() => void run({ action: "acknowledge" })}>{ui("settings.acknowledgeInterruption")}</Button></div>}
+      </>}
+      {show("configuration") && <fieldset className="min-w-0 space-y-3" disabled={roles && !licensed}>
+        {config && <>
         {status.policy && selectedDestinations(status.policy).some(id => !destinations.some(c => c.location && c.destinationId === id)) &&
           <p role="alert">{ui("settings.theApprovedDestinationChangedReview")}</p>}
         {destinations.map(copy => {
@@ -158,13 +231,6 @@ function ServiceSettings({ tenant }: { tenant: string }) {
             </div>}
           </div>
         })}
-      </div>
-      {status.account.startsWith("tvlocal-") && status.savedKey && <div className="space-y-2">
-        <p>{ui("settings.toBrowseSharedBackupsImport")}</p>
-        <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "history" })}>{ui("settings.copyServiceHistory")}</Button>
-      </div>}
-      {status.interrupted && <div role="alert">{ui("settings.anInterruptedBackupMayAlready")}
-        <Button size="sm" variant="outline" onClick={() => void run({ action: "acknowledge" })}>{ui("settings.acknowledgeInterruption")}</Button></div>}
       <h3 className="font-medium">{ui("settings.serviceIdentity")}</h3>
       <p>{ui("settings.saveThePublicCertificateAnd")}</p>
       <div className="flex flex-wrap gap-2">
@@ -179,22 +245,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <label className="block">{ui("settings.backupReaderClientId")}<input className={field} value={reader} onChange={event => setReader(event.target.value.trim())} /></label>
         <Button size="sm" variant="outline" disabled={!reader} onClick={() => void run({ action: "verify", clientId: reader })}>{ui("settings.verifyWithMicrosoft")}</Button>
       </>}
-      <h3 className="font-medium">{ui("settings.sharedSchedule")}</h3>
-      <p>{ui("settings.pausePersonalSchedulesOnEvery")}</p>
-      <label className="flex gap-2"><input type="checkbox" checked={schedule.enabled} onChange={e => setDraft({ ...draft, schedule: { ...schedule, enabled: e.target.checked } })} /> {ui("settings.runWhileUsersAreSigned")}</label>
-      <div className="grid gap-3 md:grid-cols-2">
-        <label>{ui("settings.repeat")}<select className={field} value={schedule.frequency} onChange={e => setDraft({ ...draft, schedule: { ...schedule, frequency: e.target.value as "weekly" | "daily", weekday: 1 } })}>
-          <option value="daily">{ui("settings.daily")}</option><option value="weekly">{ui("settings.weekly")}</option>
-        </select></label>
-        {schedule.frequency === "weekly" && <label>{ui("settings.day")}<select className={field} value={schedule.weekday} onChange={e => setDraft({ ...draft, schedule: { ...schedule, weekday: Number(e.target.value) } })}>
-          {[0, 1, 2, 3, 4, 5, 6].map(day => <option key={day} value={day}>{weekdayName(day)}</option>)}
-        </select></label>}
-        <label>{ui("common.time")}<input className={field} type="time" value={schedule.time} onChange={e => setDraft({ ...draft, schedule: { ...schedule, time: e.target.value } })} /></label>
-        <label>{ui("settings.timeZone")}<select className={field} value={schedule.timeZone} onChange={e => setDraft({ ...draft, schedule: { ...schedule, timeZone: e.target.value } })}>
-          {scheduleTimeZones(schedule.timeZone).map(zone => <option key={zone}>{zone}</option>)}
-        </select></label>
-        <label>{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
-      </div>
+      <label className="block">{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
       {destinations.map(copy => {
         const id = copy.destinationId ?? status.secondaryId
         if (!id || !copy.location) return null
@@ -224,9 +275,29 @@ function ServiceSettings({ tenant }: { tenant: string }) {
           </label>)}
         </div>
       </details>
-      {revision !== status.revision && <p role="alert">{ui("settings.anotherOperatorChangedThisPolicy")}</p>}
-      <Button disabled={busy || status.running || revision !== status.revision} onClick={() => void run({ action: "save", expected: revision, policy: draft })}>{ui("settings.saveSharedSettings")}</Button>
-    </>}
+        {roles && save}
+        </>}
+        {!config && recovery && <Button size="sm" variant="outline" onClick={() => void run({ action: "recovery" })}>{ui("settings.saveServiceRecoveryKey")}</Button>}
+      </fieldset>}
+      {show("schedule") && <fieldset className="min-w-0 space-y-3" disabled={roles && !licensed}>
+      <h3 className="font-medium">{ui("settings.sharedSchedule")}</h3>
+      <p>{ui("settings.pausePersonalSchedulesOnEvery")}</p>
+      <label className="flex gap-2"><input type="checkbox" checked={schedule.enabled} onChange={e => setDraft({ ...draft, schedule: { ...schedule, enabled: e.target.checked } })} /> {ui("settings.runWhileUsersAreSigned")}</label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label>{ui("settings.repeat")}<select className={field} value={schedule.frequency} onChange={e => setDraft({ ...draft, schedule: { ...schedule, frequency: e.target.value as "weekly" | "daily", weekday: 1 } })}>
+          <option value="daily">{ui("settings.daily")}</option><option value="weekly">{ui("settings.weekly")}</option>
+        </select></label>
+        {schedule.frequency === "weekly" && <label>{ui("settings.day")}<select className={field} value={schedule.weekday} onChange={e => setDraft({ ...draft, schedule: { ...schedule, weekday: Number(e.target.value) } })}>
+          {[0, 1, 2, 3, 4, 5, 6].map(day => <option key={day} value={day}>{weekdayName(day)}</option>)}
+        </select></label>}
+        <label>{ui("common.time")}<input className={field} type="time" value={schedule.time} onChange={e => setDraft({ ...draft, schedule: { ...schedule, time: e.target.value } })} /></label>
+        <label>{ui("settings.timeZone")}<select className={field} value={schedule.timeZone} onChange={e => setDraft({ ...draft, schedule: { ...schedule, timeZone: e.target.value } })}>
+          {scheduleTimeZones(schedule.timeZone).map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
+      </div>
+        {save}
+      </fieldset>}
+    </fieldset>}
   </fieldset>
 }
 

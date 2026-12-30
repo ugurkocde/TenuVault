@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../api/execution-metadata"
 import { cisExceptionBlockers } from "../cis-remediation/exceptions"
 import { changedRoots, cisSettings } from "./cis-settings"
 import { randomUUID } from "node:crypto"
@@ -916,6 +917,18 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const backupChoice = stored ?? requested ?? "new"
     // A retry reuses the first attempt's capture; whether that attempt backed up decides the record.
     backupSkipped = record.preChange ? record.preChange.backupFolder === null : backupChoice === "none"
+    if (backupSkipped && executionMetadata.getStore()?.governed) {
+      const reason = "The Windows service requires a pre-change backup."
+      // We hold the tenant lock and have not claimed an attempt. An interrupted
+      // copy must remain available for undo or rejection after roles are enabled.
+      if (record.status === "applying") {
+        deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenant, id, current =>
+          current.status === "applying" && current.attempts === record.attempts
+            ? { ...current, status: current.preChange ? "uncertain" : "approved", lastError: reason, summary: reason }
+            : current, { actor, reason })
+      }
+      throw new FeatureError(reason, 403)
+    }
     const recovery = isRecovery(record)
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
     if (record.status === "stale") throw new FeatureError(STALE, 409)

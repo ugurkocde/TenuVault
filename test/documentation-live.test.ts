@@ -53,12 +53,13 @@ function fixture(plan: Plan = "community") {
     pdfBranding: vi.fn(async () => ({ companyName: "Contoso Consulting" })),
   })
   const destination = vi.fn(async (name: string): Promise<string | undefined> => join(dir, name))
+  const access = vi.fn(async (_tenant: string, _evidence: boolean, _folders?: string[]) => {})
   const service = new DocumentationService({
-    deps, appStore: deps.store, encrypted: true, fetch: vi.fn(), token: vi.fn(), folder: vi.fn(), destination,
+    access, deps, appStore: deps.store, encrypted: true, fetch: vi.fn(), token: vi.fn(), folder: vi.fn(), destination,
   })
   onTestFinished(() => service.clear())
   const output = () => readFileSync(join(dir, destination.mock.lastCall![0]))
-  return { service, graph, api, deps, destination, output, dir, printPdf }
+  return { access, service, graph, api, deps, destination, output, dir, printPdf }
 }
 
 it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word without backups, storage or Graph requests at save time", async plan => {
@@ -512,4 +513,14 @@ it("revalidates the file and the session before a delayed manual handoff", async
     return verify()
   })
   expect(result).toBe("unavailable")
+})
+
+it("rechecks the original ticket workloads after revocation for search and export", async () => {
+  const { service, access, destination } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["intune", "entra"], randomUUID())
+  access.mockRejectedValue(new Error("revoked"))
+  await expect(service.searchSettings(handle, "camera")).rejects.toThrow("revoked")
+  await expect(service.exportLive(handle, [0], "pdf", randomUUID())).rejects.toThrow()
+  expect(access).toHaveBeenCalledWith(TENANT_A, false, ["DeviceConfigurations", "ConditionalAccessPolicies"])
+  expect(destination).not.toHaveBeenCalled()
 })

@@ -1,3 +1,5 @@
+import type { AccessMode, Assignment, Rights, ManagedChannel, ChannelStatus, HistoryRequest, DesktopEvent, Workload } from "./managed-access"
+
 export interface S3Location {
   kind: "s3"
   region: string
@@ -92,6 +94,13 @@ export interface SharedConnection {
 }
 
 export type ManagedAction =
+  | { action: "access" | "run" }
+  | { action: "saveAccess"; expected: number; assignments: Assignment[] }
+  | { action: "activity"; before?: number }
+  | { action: "broker"; query: HistoryRequest }
+  | { action: "audit"; entry: import("../portal/lib/audit/types").AuditLogEntry }
+  | { action: "audit"; event: DesktopEvent }
+  | { action: "notifications"; channels: ManagedChannel[] }
   | { action: "read" | "cancelRenewal" | "recoverAudit" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
   | { action: "retryCopies"; destinationId?: string }
   | { action: "index"; before?: number; destinationId?: string }
@@ -100,19 +109,37 @@ export type ManagedAction =
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
 export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
-export const MANAGED_PROTOCOL = 1
-// Schema 3 belongs to role-managed deployments. This operator worker cannot open those databases.
-export const MANAGED_SCHEMA = 4
+export const MANAGED_PROTOCOL = 2
+export const ROLES_SCHEMA = 3
+export const MANAGED_SCHEMA = 2
+// Single means a legacy deployment without the destinations array. The array
+// selects the multiple queue format even when it contains zero or one target.
+// Binary-only updates keep the deployment and therefore its rollback floor.
+export const SERVICE_SCHEMAS = {
+  operators: { single: MANAGED_SCHEMA, multiple: 4 },
+  roles: { single: ROLES_SCHEMA, multiple: 5 },
+} as const
 
 export function managedHandshake(version: string) {
   return `TVS1 ${version} ${MANAGED_PROTOCOL} ${MANAGED_SCHEMA}`
 }
 
 export function compatibleService(status: ManagedStatus) {
-  return !!status.serviceVersion && status.protocolVersion === MANAGED_PROTOCOL && status.schemaVersion === MANAGED_SCHEMA
+  if (!status.serviceVersion) return false
+  if (status.mode === "roles") return status.protocolVersion === MANAGED_PROTOCOL && !!status.rights &&
+    Object.values(SERVICE_SCHEMAS.roles).some(version => status.schemaVersion === version)
+  return (!status.mode || status.mode === "operators") && [1, MANAGED_PROTOCOL].includes(status.protocolVersion) &&
+    Object.values(SERVICE_SCHEMAS.operators).some(version => status.schemaVersion === version)
 }
 
 export interface ManagedStatus {
+  mode?: AccessMode
+  rights?: Rights
+  caller?: string
+  callerName?: string
+  workloads?: readonly Workload[]
+  channels?: ChannelStatus[]
+  retentionDays?: number
   indexSaved?: boolean
   recoveryFailed?: number
   auditInstance?: string
@@ -131,6 +158,7 @@ export interface ManagedStatus {
   lastUpdate?: { time: string; version: string; result: "updated" | "failed" }
   account: string
   connection?: SharedConnection
+  policyUnreadable?: boolean
   policy?: SharedDraft
   revision: number
   actor?: string

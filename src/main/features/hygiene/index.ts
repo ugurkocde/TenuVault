@@ -1,3 +1,4 @@
+import { executionMetadata, historyViewFor } from "../../api/execution-metadata"
 import type { RouteModule } from "../../api/host"
 import type { ListedRecord, SignalProvider, WorkSignal } from "../contracts"
 import type { FeatureDeps } from "../deps"
@@ -18,6 +19,7 @@ export const KEPT_SCANS = 100
 
 /** One hygiene scan: which backup, when it was collected and what it covered. */
 export interface ScanRecord extends ListedRecord {
+  historyView?: string
   kind: "scan"
   backupId: string
   collectedAt: string
@@ -36,6 +38,7 @@ export interface ScanRecord extends ListedRecord {
 
 /** A finding with its evidence and review state. Its history keeps every earlier evidence and review. */
 export interface FindingRecord extends ListedRecord {
+  historyView?: string
   kind: "finding"
   status: FindingStatus
   ruleId: RuleId
@@ -59,7 +62,7 @@ export interface FindingRecord extends ListedRecord {
 type HygieneRecord = ScanRecord | FindingRecord
 
 function all(deps: FeatureDeps, tenantId: string): Stored<HygieneRecord>[] {
-  return deps.records.list<HygieneRecord>(DOMAIN, tenantId)
+  return deps.records.list<HygieneRecord>(DOMAIN, tenantId).filter(row => row.historyView === historyViewFor(tenantId))
 }
 
 function withoutHistory<T extends { history?: unknown }>(record: T): Omit<T, "history"> {
@@ -111,7 +114,7 @@ function retain(deps: FeatureDeps, tenantId: string): void {
   const records = all(deps, tenantId)
   const recent = new Set(scansOf(records).slice(0, KEPT_SCANS - 1).map((record) => record.id))
   const referenced = new Set(findingsOf(records).map((finding) => finding.scanId))
-  deps.records.prune<HygieneRecord>(DOMAIN, tenantId, 0, (record) => record.kind === "scan" && !recent.has(record.id) && !referenced.has(record.id))
+  deps.records.prune<HygieneRecord>(DOMAIN, tenantId, 0, (record) => record.kind === "scan" && record.historyView === executionMetadata.getStore()?.historyView && !recent.has(record.id) && !referenced.has(record.id))
 }
 
 /** Whether a scan could have seen a finding again; otherwise its absence proves nothing. */
@@ -151,12 +154,13 @@ async function runScan({ tenantId, body, deps, actor }: ActionContext) {
   const { catalog: settingsCatalog, ...catalogRecord } = catalogCheck
   const result = detectHygiene({ items: inventory.items, covered: new Set(inventory.covered), groups: groups.groups, groupReason: groups.reason, catalog: settingsCatalog, catalogReason: catalogCheck.reason ?? undefined })
   const definite = result.findings.filter((finding) => finding.classification === "definite").length
+  await executionMetadata.getStore()?.recheckAccess?.()
   const meta = { actor, reason: `Hygiene scan of backup ${inventory.backupId}` }
 
   deps.records.batch(() => {
     retain(deps, tenantId)
     const scanRecord = deps.records.create<ScanRecord>(DOMAIN, tenantId, {
-      kind: "scan",
+      historyView: executionMetadata.getStore()?.historyView, kind: "scan",
       title: `Hygiene scan of ${inventory.backupId}`,
       status: inventory.completeness,
       summary: `${result.findings.length} findings (${definite} definite) from the backup collected ${inventory.collectedAt}; ${inventory.notCollected.length} types not collected. Settings Catalog ${catalogCheck.state === "checked" ? `checked (${catalogCheck.total} definitions)` : "not checked"}.`,
@@ -180,6 +184,7 @@ async function runScan({ tenantId, body, deps, actor }: ActionContext) {
     for (const detected of result.findings) {
       seen.add(detected.fingerprint)
       const evidence = {
+        historyView: executionMetadata.getStore()?.historyView,
         title: detected.title,
         summary: summaryOf(detected),
         ruleId: detected.ruleId,
@@ -229,7 +234,7 @@ function list({ tenantId, body, deps }: Pick<ActionContext, "tenantId" | "body" 
 
 function get({ tenantId, body, deps }: ActionContext) {
   const record = deps.records.get<HygieneRecord>(DOMAIN, tenantId, findingId(body))
-  if (!record || record.kind !== "finding") throw new FeatureError("Finding not found.", 404)
+  if (!record || record.historyView !== executionMetadata.getStore()?.historyView || record.kind !== "finding") throw new FeatureError("Finding not found.", 404)
   const scanRecord = deps.records.get<HygieneRecord>(DOMAIN, tenantId, record.scanId)
   return { finding: { ...record, history: resolveHistory(record.history) }, rule: RULES[record.ruleId], scan: scanRecord ? withoutHistory(scanRecord) : null }
 }
@@ -239,7 +244,7 @@ function review(action: "acknowledged" | "false-positive") {
     const id = findingId(body)
     const note = action === "false-positive" ? text(body, "reason", 2000) : optionalText(body, "note", 2000) ?? ""
     const current = deps.records.get<HygieneRecord>(DOMAIN, tenantId, id)
-    if (!current || current.kind !== "finding") throw new FeatureError("Finding not found.", 404)
+    if (!current || current.historyView !== executionMetadata.getStore()?.historyView || current.kind !== "finding") throw new FeatureError("Finding not found.", 404)
     if (current.status === "resolved") throw new FeatureError("This finding was not detected in the latest scan.", 409)
     const at = deps.now().toISOString()
     const updated = deps.records.update<FindingRecord>(DOMAIN, tenantId, id, (value) => ({ ...value, status: action, review: { action, by: actor, at, note } }), {
@@ -254,7 +259,7 @@ function review(action: "acknowledged" | "false-positive") {
 async function reopen({ tenantId, body, deps, actor }: ActionContext) {
   const id = findingId(body)
   const current = deps.records.get<HygieneRecord>(DOMAIN, tenantId, id)
-  if (!current || current.kind !== "finding") throw new FeatureError("Finding not found.", 404)
+  if (!current || current.historyView !== executionMetadata.getStore()?.historyView || current.kind !== "finding") throw new FeatureError("Finding not found.", 404)
   if (current.status !== "acknowledged" && current.status !== "false-positive") throw new FeatureError("Only reviewed findings can be reopened.", 409)
   const reason = optionalText(body, "reason", 2000) ?? "Reopened"
   const finding = deps.records.update<FindingRecord>(DOMAIN, tenantId, id, (value) => ({ ...value, status: "open", review: null }), { actor, reason })

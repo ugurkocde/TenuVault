@@ -76,6 +76,8 @@ export const auditResultText = (result: AuditResult) => sentence(show(resultLabe
 export const auditResourceText = (type: string) => show(resourceLabels, type, type)
 export const auditReasonText = (reason: string) => show(reasonLabels, reason, reason.toLowerCase().replaceAll("_", " "))
 export const auditActorText = (entry: Pick<AuditLogEntry, "user" | "job">) =>
+  entry.user.name === "Desktop Backup Reader" /* i18n-ignore: stored name */ && entry.user.id === "desktop" && entry.job?.producer === "desktop"
+    ? uiText("audit.desktopBackupReader") :
   Object.hasOwn(ownActors, entry.user.name) && ownActors[entry.user.name]!(entry) ? uiKnown(entry.user.name) : entry.user.name
 
 /** The stored name repeats the action, unless the entry names a policy, a change set or another object. */

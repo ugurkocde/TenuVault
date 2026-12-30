@@ -850,7 +850,14 @@ it("counts a page of a chosen large backup that never answers as unreadable, so 
   expect(container.textContent).toContain("Later team")
 })
 
-it.each([false, true])("reviews confirmed group remaps, including after a disclaimer refusal (%s)", async refused => {
+it.each([false, true, "intune"] as const)("reviews group remaps with disclaimer refusal or restricted access (%s)", async refused => {
+  if (refused === "intune") {
+    vi.stubGlobal("navigator", { platform: "Win32" })
+    vi.stubGlobal("tenuvault", { backups: {
+      effectiveAccess: async () => ({ governed: true, available: true, rights: { restore: ["intune"] } }),
+      onAccessChanged: () => () => {},
+    } })
+  }
   const container = await renderItems(false)
   const sourceGroupId = "11111111-0000-0000-0000-000000000001"
   const targetGroupId = "22222222-0000-0000-0000-000000000002"
@@ -862,7 +869,7 @@ it.each([false, true])("reviews confirmed group remaps, including after a discla
     if (url.endsWith("/api/restore-preview")) {
       expect(body).toMatchObject({ live: true, assignments: true })
       return Response.json({
-        items: preview.items.map(item => ({ ...item, live: "same", snapshot })),
+        items: preview.items.map(item => ({ ...item, live: refused === "intune" ? "changed" : "same", snapshot })),
         groupPreview: {
           groups: [{ sourceGroupId, status: "remap", displayName: "Pilot Devices", matches: [{ id: targetGroupId, displayName: "Pilot Devices", kind: "security", dynamic: false }], canRecreate: true }],
           canReadGroups: true, canWriteGroups: true, hasBackupSnapshots: true,
@@ -873,7 +880,7 @@ it.each([false, true])("reviews confirmed group remaps, including after a discla
     if (url.endsWith("/api/restore-backup")) {
       if (body.approvalAction) return Response.json({ records: [] })
       run(body)
-      if (refused && run.mock.calls.length === 1) return Response.json({ error: "Not accepted" }, { status: 428 })
+      if (refused === true && run.mock.calls.length === 1) return Response.json({ error: "Not accepted" }, { status: 428 })
       return Response.json({ details: {
         results: [{ path: preview.items[0]!.path, success: true, action: "updated" }],
         groupResults: [{ sourceGroupId, targetGroupId, action: "remapped", displayName: "Pilot Devices" }],
@@ -889,6 +896,18 @@ it.each([false, true])("reviews confirmed group remaps, including after a discla
   await act(async () => checkbox("Restore assignments").click())
   await act(async () => buttonNamed(container, "Review")!.click())
   expect(container.textContent).toContain("Assigned Entra groups")
+  if (refused === "intune") {
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label*="Pilot Devices"]')!
+    expect(select.disabled).toBe(true)
+    expect(select.value).toBe("skip")
+    expect(container.textContent).toContain("requires Restore Operator for Entra ID")
+    expect(container.textContent).not.toContain("1 to remap")
+    expect(container.textContent).not.toContain("will be remapped")
+    await act(async () => checkbox("I understand").click())
+    await act(async () => buttonNamed(container, " Restore 2 items")!.click())
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ groupResolutions: [{ sourceGroupId, action: "skip" }] }))
+    return
+  }
   expect(container.textContent).toContain("1 to remap")
   expect(container.textContent).not.toContain("0 to recreate")
   expect(container.textContent).toMatch(/assignments for 1 missing Entra group will be remapped/i)

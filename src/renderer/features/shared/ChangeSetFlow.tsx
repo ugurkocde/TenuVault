@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { RestoreAccess, useRestoreAccess } from "../../components/RestoreAccess"
 import { TENANT_ADMIN, inTenant } from "../../../shared/intune/admin-links"
@@ -49,8 +50,10 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  * and decision note, for workflows that record neither; `backupSkipped` words the apply for a
  * change set whose stored choice is to apply without a backup.
  */
-export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
+export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
+  const denied = useTenantAccess(changeSet.tenantId).reason("restore", ["intune"])
+  const actions: typeof supplied = denied ? null : supplied
   const cis = changeSet.origin?.workflow === "cis-remediation"
   const [acknowledged, setAcknowledged] = useState<string>()
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
@@ -78,7 +81,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
     }
   }
 
-  const reviewActions = actions && "preview" in actions ? actions : null
+  const reviewActions = !denied && supplied && "preview" in supplied ? supplied : null
   const loadPreview = (mode: typeof confirm = null) => run("preview", async () => {
     setPreview(await reviewActions!.preview())
     setConfirm(mode)
@@ -115,6 +118,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
 
   return (
     <div className="space-y-5">
+      {denied && <p role="status">{denied}</p>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           {!embedded && <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{changeSetTitle(changeSet)}</h3>}

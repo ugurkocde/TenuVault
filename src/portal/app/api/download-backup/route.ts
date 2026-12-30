@@ -1,3 +1,4 @@
+import { fromService } from "../../../../shared/history-response"
 import { completeHalf, largeRunProblems, matchingCompanions, ordinaryOnlyManifest, withRunRecord } from "../../../../shared/backup-companion"
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
 import { maskBackupAccountIdentifiers } from "../../../../shared/backup-log"
@@ -241,6 +242,7 @@ export async function POST(request: NextRequest) {
       const allFiles: ListedFile[] = []
       const seenMarkers = new Set<string>()
       let marker: string | null = null
+      let restarts = 0
       let hasMore = true
 
       while (hasMore) {
@@ -257,6 +259,12 @@ export async function POST(request: NextRequest) {
           },
         })
 
+        if (marker && listResponse.status === 410 && fromService(listResponse) && restarts++ < 2) {
+          allFiles.length = 0
+          seenMarkers.clear()
+          marker = null
+          continue
+        }
         if (!listResponse.ok) {
           throw new Error("Failed to list backup contents")
         }

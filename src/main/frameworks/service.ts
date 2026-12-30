@@ -1,3 +1,4 @@
+import { executionMetadata } from "../api/execution-metadata"
 import { approvalSignal, approvalMessage } from "../../shared/intune/approval"
 import { assignmentEvidence, type AssignmentEvidence } from "../../shared/frameworks/evidence"
 import { validWork, workKey } from "../../shared/frameworks/cis-work"
@@ -431,6 +432,7 @@ async function runAssessJob(job: AssessJob, connect: () => Promise<{ token: stri
       assessedAt: new Date().toISOString(), policyCount: current.length, findings: allFindings,
       organizationalEvidence: { state: "manual", note: "Organizational controls, policy approval and operational evidence require a separate assessment." },
     }
+    await executionMetadata.getStore()?.recheckAccess?.()
     recordAssessment(assessment, policies)
     for (const [id, run] of runs) if (run.expires < Date.now()) runs.delete(id)
     if (runs.size >= 30) runs.delete(runs.keys().next().value!)
@@ -834,6 +836,7 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
     const current = await landscape(token, undefined, () => requireEnabledFramework(body.frameworkId as string))
     requireEnabledFramework(body.frameworkId)
     const assessment = assessPolicySet({ tenantId: tenant, frameworkId: body.frameworkId, reference: body.reference, policies, current })
+    await executionMetadata.getStore()?.recheckAccess?.()
     recordAssessment(assessment, policies)
     if (runs.size >= 30) runs.delete(runs.keys().next().value!)
     runs.set(assessment.runId, { assessment, policies, fingerprint: fingerprint(current), expires: Date.now() + 15 * 60_000, consumed: false })

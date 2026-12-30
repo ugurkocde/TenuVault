@@ -42,14 +42,14 @@ afterEach(() => {
 })
 
 /** Answers each logs request with `count(call)` entries; stats are empty. */
-function stubApi(count: (call: LogsCall) => number) {
+function stubApi(count: (call: LogsCall) => number, details?: { permission: string }) {
   const calls: LogsCall[] = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body))
     if (String(input) === "/api/audit/stats") return Response.json({ data: { summary: { totalEvents: 0, successRate: "0%" } } })
     if (String(input) === "/api/list-backups") return Response.json({ backups: [] })
     calls.push(body)
-    return Response.json({ data: Array.from({ length: count(body) }, (_, index) => entry(body.filter.offset + index)), pendingCount: 0 })
+    return Response.json({ data: Array.from({ length: count(body) }, (_, index) => ({ ...entry(body.filter.offset + index), details })), pendingCount: 0 })
   }))
   return calls
 }
@@ -69,6 +69,13 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const RENDER_TIMEOUT = { timeout: 30_000 }
 
 describe("Audit log paging", () => {
+  it("names both watcher permissions in the action column", async () => {
+    state.selected = tenant(1, "one")
+    stubApi(() => 1, { permission: "restore+config.edit" })
+    await render()
+    expect(text()).toContain("action 0 · Restore and edit configuration")
+  })
+
   it("keeps the audit heading while the initial license check is pending", async () => {
     state.selected = tenant(1, "one")
     state.loaded = false

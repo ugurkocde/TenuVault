@@ -23,6 +23,12 @@ const parameters = (commandLine: string): Record<string, unknown> =>
   Object.fromEntries([...commandLine.matchAll(/-(\w+)(?: ([^-\s]\S*))?/g)].map((match) => [match[1]!, match[2] ? match[2].split(",") : true]))
 
 describe("New-TenuVaultBackupReader.ps1", () => {
+  it("explains the restore limitation of read-only OMA-URI captures", () => {
+    const help = readerScript.replace(/\s+/g, " ")
+    expect(help).toContain("Microsoft masks encrypted OMA-URI values (****) for this read-only identity.")
+    expect(help).toContain("Affected profiles cannot be restored from those backups.")
+  })
+
   it("has no write permission anywhere, and adds the device inventory and Conditional Access ones only on request", () => {
     expect(readerScript).not.toMatch(/'[A-Za-z.-]+\.ReadWrite[A-Za-z.]*'/)
     expect(readerScript).toContain(`if ($IncludeDeviceCategories -and $roles -notcontains "${DEVICE_INVENTORY_ROLE}") { $roles += "${DEVICE_INVENTORY_ROLE}" }`)

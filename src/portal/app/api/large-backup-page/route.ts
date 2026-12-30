@@ -1,4 +1,5 @@
 import { LOCAL_STORAGE_PREFIX, localStorageAccountName } from "../../../../shared/constants"
+import { fromService } from "../../../../shared/history-response"
 import { isGuid } from "../../../../shared/security"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { NextRequest, NextResponse } from "next/server"
@@ -30,6 +31,8 @@ export async function POST(request: NextRequest) {
     const reader = (id: string) => async (name: string) => {
       request.signal.throwIfAborted()
       const response = await readResponse(`${id}/${name}`)
+      const metadata = id === baseline ? older.metadata : newer.metadata
+      if (metadata?.RedactedFolders?.includes(folder) && !fromService(response)) throw new Error("Invalid inventory page")
       if (!response.ok) throw new Error("Inventory page could not be read")
       const bytes = await readBytesCapped(response, 1024 * 1024)
       if (!bytes) throw new Error("Invalid inventory page")

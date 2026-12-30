@@ -17,7 +17,7 @@ With TenuVault 0.7 or later, include Windows 365 in cloud backups by running the
 | Survives Conditional Access sign-in frequency | No | Yes | Yes |
 | Identity that reads Intune | You, delegated | Read-only app registration, certificate on the computer | Automation managed identity, read-only app roles |
 | Storage | This device or your Azure account | Same | Your Azure account only |
-| Encrypted OMA-URI values | In plain text | In plain text; masked (`****`) if Microsoft refuses the read | Same as the Backup Reader |
+| Encrypted OMA-URI values | In plain text when Microsoft returns them | Masked (`****`) | Masked if Microsoft refuses the read |
 | Deletes old backups (retention) | Yes | No, the next sign-in backup does | No, same |
 | Extra moving parts | Tray or closed-app checks | Yearly certificate renewal per computer | Automation account, failure alert |
 | Plans | All (weekly on Community) | Pro and Enterprise | Pro and Enterprise |
@@ -47,7 +47,7 @@ Without the optional device inventory role, cloud backups leave out device categ
 
 ## How cloud backups are protected
 
-The runbook writes every backup file, `metadata.json` and the status file as plain JSON, the same format the app writes to Azure. TenuVault does not encrypt backups in your storage account: Azure encrypts the account at rest, and your Azure role assignments decide who can read and write the `intune-backups` container. Anyone who can write there is trusted like an Intune admin, and anyone who can read there can read every backup, including the values of encrypted OMA-URI settings, which backups hold in plain text so restores stay complete. Grant blob data roles on the storage account only to your Intune admin group, keep soft delete on (the storage setup script turns it on) and consider blob versioning.
+The runbook writes every backup file, `metadata.json` and the status file as plain JSON, the same format the app writes to Azure. TenuVault does not encrypt backups in your storage account: Azure encrypts the account at rest, and your Azure role assignments decide who can read and write the `intune-backups` container. Anyone who can write there is trusted like an Intune admin, and anyone who can read there can read every backup, including any secrets captured in plain text. Grant blob data roles on the storage account only to your Intune admin group, keep soft delete on (the storage setup script turns it on) and consider blob versioning.
 
 Cloud backups need no recovery key and no Key Vault. Backups on a device are still encrypted with the device's key; the recovery key is only about those, and about Azure backups made before this change.
 

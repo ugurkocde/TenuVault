@@ -46,7 +46,7 @@ export class SharedPolicies {
     }
   }
 
-  private validate(tenant: string, input: SharedPolicy, editing: boolean): SharedPolicy {
+  validate(tenant: string, input: SharedPolicy, editing: boolean): SharedPolicy {
     const schedule = normalizeSchedule(input.schedule)
     const scope = normalizeScope(input.scope)
     const selection = input.selection ?? DEFAULT_SELECTION
@@ -63,7 +63,9 @@ export class SharedPolicies {
     if ((secondaryId !== null && !isGuid(secondaryId)) || (additionalId !== undefined && (!secondaryId || !isGuid(additionalId))) ||
         (thirdId !== undefined && (!additionalId || !isGuid(thirdId))) || new Set(ids).size !== ids.length ||
         (editing && ids.some(id => !this.authority.enrolled(tenant, id)))) throw new Error("Destination unavailable")
-    return { ...(input.selection ? { selection } : {}), schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, ...destinationSelection(ids) }
+    const normalized = { services: [...selection.services], areas: Object.fromEntries(MODULES.map(module =>
+      [module.id, [...selection.areas?.[module.id] ?? []]])) }
+    return { ...(input.selection ? { selection: normalized } : {}), schedule: { ...schedule, tenantId: tenant }, scope, retentionDays, ...destinationSelection(ids) }
   }
 
   read(id: string) {
@@ -75,6 +77,7 @@ export class SharedPolicies {
   private latest(tenant: string) {
     const row = this.db.prepare("SELECT * FROM policy_history WHERE tenant=? ORDER BY revision DESC LIMIT 1").get(tenant)
     if (!row) return null
+    let unreadable = false
     let policy: SharedPolicy
     try {
       const stored: SharedPolicy = JSON.parse(String(row.policy))
@@ -87,6 +90,7 @@ export class SharedPolicies {
       }
       policy = this.validate(tenant, stored, false)
     } catch {
+      unreadable = true
       // Preserve the revision for repair. Never broaden a now-empty scope on a live schedule.
       policy = { schedule: { tenantId: tenant, enabled: false, frequency: "daily", time: "02:00", timeZone: "UTC" },
         scope: { excluded: [] }, secondaryId: null, retentionDays: 0 }
@@ -97,7 +101,7 @@ export class SharedPolicies {
       catch { return false }
     })
     return { revision: Number(row.revision), since: Number(row.since), actor: String(row.actor), policy,
-      secondaryUnavailable: selected.length !== available.length, available }
+      secondaryUnavailable: selected.length !== available.length, available, unreadable }
   }
 
   save(id: string, expected: number, input: SharedPolicy) {
@@ -124,27 +128,37 @@ export class SharedPolicies {
   }
 
   // A durable claim is not evidence that a backup succeeded. Recover abandoned claims separately.
-  claim(id: string, now: Date) {
+  claim(id: string, now: Date, manual = false) {
     const tenant = canonical(id)
     this.authority.authorize(tenant, "claim")
     const current = this.latest(tenant)
     const plan = this.authority.plan(tenant)
-    if (!plan || plan === "community" || !current?.policy.schedule.enabled || inBlackout(current.policy.schedule, now)) return null
-    const due = previousSlot(current.policy.schedule, now)
-    if (!due || due.getTime() <= current.since) return null
-    const slot = due.toISOString()
+    if (!plan || plan === "community" || !current || current.unreadable) return null
+    // A manual retry belongs to the revision that was authorized, even with a paused schedule.
+    const retry = !manual && this.db.prepare(`SELECT slot FROM schedule_claims WHERE tenant=? AND slot LIKE 'manual-%'
+      AND (revision=? OR pending_commit IS NOT NULL) AND next_try<=? AND (attempts<? OR pending_commit IS NOT NULL)
+      ORDER BY next_try LIMIT 1`).get(tenant, current.revision, now.getTime(), MAX_ATTEMPTS)
+    let slot: string
+    if (manual) slot = "manual-" + randomUUID()
+    else if (retry) slot = String(retry.slot)
+    else {
+      if (!current.policy.schedule.enabled || inBlackout(current.policy.schedule, now)) return null
+      const due = previousSlot(current.policy.schedule, now)
+      if (!due || due.getTime() <= current.since) return null
+      slot = due.toISOString()
+    }
     const token = randomUUID()
     const result = this.db.prepare(`INSERT INTO schedule_claims (tenant,slot,revision,token)
       SELECT ?,?,?,? WHERE (SELECT MAX(revision) FROM policy_history WHERE tenant=?)=?
       AND NOT EXISTS (SELECT 1 FROM schedule_claims WHERE tenant=? AND token IS NOT NULL)
-      ON CONFLICT(tenant,slot) DO UPDATE SET token=excluded.token, revision=excluded.revision, next_try=NULL
-      WHERE token IS NULL AND (attempts<? OR pending_commit IS NOT NULL) AND next_try<=? RETURNING pending_commit, attempts`)
+      ON CONFLICT(tenant,slot) DO UPDATE SET token=excluded.token, revision=CASE WHEN pending_commit IS NULL THEN excluded.revision ELSE revision END, next_try=NULL
+      WHERE token IS NULL AND (attempts<? OR pending_commit IS NOT NULL) AND next_try<=? RETURNING pending_commit, attempts, revision`)
       .get(tenant, slot, current.revision, token, tenant, current.revision, tenant, MAX_ATTEMPTS, now.getTime())
     if (!result) return null
     const pending: PendingCommit | undefined = result.pending_commit ? JSON.parse(String(result.pending_commit)) : undefined
     const policy = { ...current.policy, retentionDays: effectiveRetentionDays(current.policy.retentionDays, plan),
       ...destinationSelection(current.available) }
-    return { ...current, policy, slot, token, pending, canRun: Number(result.attempts) < MAX_ATTEMPTS }
+    return { ...current, policy, slot, token, pending, canRun: Number(result.attempts) < MAX_ATTEMPTS && (!slot.startsWith("manual-") || Number(result.revision) === current.revision) }
   }
 
   deliveryDestinations(id: string): string[] {

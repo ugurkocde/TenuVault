@@ -3,7 +3,7 @@ import { Duplex } from "node:stream"
 import { once } from "node:events"
 import { connect, createServer, type Socket } from "node:net"
 import { createInterface } from "node:readline"
-import { MANAGED_SCHEMA, managedHandshake } from "../src/shared/managed-backup"
+import { SERVICE_SCHEMAS, managedHandshake } from "../src/shared/managed-backup"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -29,10 +29,11 @@ function serviceCredentials() {
 }
 
 it.each([
+  { version: 5, roles: false, access: false },
   { version: 3, roles: false, access: false },
   { version: 2, roles: true, access: false },
   { version: 2, roles: false, access: true },
-  { version: MANAGED_SCHEMA + 1, roles: false, access: false },
+  { version: SERVICE_SCHEMAS.roles.multiple + 1, roles: false, access: false },
 ])("refuses incompatible service state before modifying it ($version, $roles, $access)", ({ version, roles, access }) => {
   const root = mkdtempSync(join(tmpdir(), "tv-service-schema-"))
   try {
@@ -70,7 +71,7 @@ it("keeps a legacy queue writable after failed activation, then migrates every i
     legacyWrite(old, 0)
     old.close()
     const pipe = new Duplex({
-      read() { this.push("TVS1 " + master.toString("base64") + "\n" + managedHandshake("3.0") + "\n"); this.push(null) },
+      read() { this.push("TVS1 operators " + master.toString("base64") + "\n" + managedHandshake("3.0") + "\n"); this.push(null) },
       write(_chunk, _encoding, done) { done() },
     })
     await expect(serveWorker(tenant, root, "3.0", [], pipe, phase => {
@@ -91,7 +92,7 @@ it("keeps a legacy queue writable after failed activation, then migrates every i
     await worker.stop()
     const upgraded = new DatabaseSync(path)
     try {
-      expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(MANAGED_SCHEMA)
+      expect(upgraded.prepare("PRAGMA user_version").get()?.user_version).toBe(SERVICE_SCHEMAS.operators.multiple)
       expect(upgraded.prepare("PRAGMA table_info(intents)").all().find(column => column.name === "destination")?.pk).toBe(2)
       expect(upgraded.prepare("SELECT job, hex(body) AS data, next_try, attempts FROM intents ORDER BY job").all())
         .toEqual(attempts.map((count, i) => ({ job: String(i), data: "0" + i, next_try: 100 + i, attempts: count })))
@@ -364,7 +365,7 @@ it("checks host versions before opening state and rejects incomplete worker conn
   const root = mkdtempSync(join(tmpdir(), "tv-service-test-"))
   try {
     writeFileSync(join(root, "deployment.json"), "{}")
-    const key = "TVS1 " + randomBytes(32).toString("base64") + "\n"
+    const key = "TVS1 operators " + randomBytes(32).toString("base64") + "\n"
     const phases: string[] = []
     const call = (lines: string[]) => serveWorker(tenant, root, "1.0", [],
       new Duplex({
@@ -397,7 +398,7 @@ it("reads the initial service status with a secondary folder over the private du
     const frames = createInterface({ input: host })[Symbol.asyncIterator]()
     const phases: string[] = []
     const done = serveWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], worker, phase => phases.push(phase))
-    host.write("TVS1 " + randomBytes(32).toString("base64") + "\n")
+    host.write("TVS1 operators " + randomBytes(32).toString("base64") + "\n")
     expect((await frames.next()).value).toBe("TVS1 READY")
     host.write(managedHandshake("1.0") + "\n")
     expect((await frames.next()).value).toBe(managedHandshake("1.0"))
@@ -410,7 +411,8 @@ it("reads the initial service status with a secondary folder over the private du
     const read = '{"request":{"action":"read"}}'
     const status = { serviceVersion: "1.0", revision: 0, destination: secondary.root, stagingPending: false,
       savedKey: false, copies: { pending: 0, failed: 0 } }
-    expect(await send(1, read)).toMatchObject({ status })
+    expect(await send(1, read)).toMatchObject({ status: { ...status, protocolVersion: 1, schemaVersion: 2 } })
+    expect(await send(9, '{"protocolVersion":2,"request":{"action":"read"}}')).toMatchObject({ status: { ...status, protocolVersion: 2, schemaVersion: 2 } })
     expect(await send(2, "\uFEFF" + read)).toMatchObject({ status })
     expect(existsSync(secondary.root)).toBe(false)
     const log = join(root, "Logs", "request-errors.log")
@@ -458,4 +460,61 @@ it("retries audit delivery with no entitlement while backups remain paused", asy
     await worker.stop()
     rmSync(root, { force: true, recursive: true })
   }
+})
+
+it("trusts the roles startup frame and token groups, returning a private ACL before every reply", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-role-pipe-"))
+  const actor = "S-1-5-21-1-2-3-1122", group = "S-1-5-32-544", viewer = "S-1-12-1-1-2-3-4"
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+  const iat = Math.floor(Date.now() / 1000)
+  const payload = Buffer.from(JSON.stringify({ v: 2, tenantId: tenant, status: "granted", plan: "pro", iat, exp: iat + 3600 })).toString("base64url")
+  const token = payload + "." + sign(null, Buffer.from(payload), privateKey).toString("base64url")
+  const request = (id: number, identity: string, request: unknown) =>
+    id + " " + identity + " " + Buffer.from(JSON.stringify({ token, request, groups: [group] })).toString("base64")
+  try {
+    writeFileSync(join(root, "deployment.json"), JSON.stringify({ access: { administrator: group, actor } }))
+    const handshake = managedHandshake("1.0")
+    const lines = ["TVS1 roles " + randomBytes(32).toString("base64"), handshake,
+      request(1, actor, { action: "read" }),
+      request(2, actor + "," + group, { action: "saveAccess", expected: 1, assignments: [
+        { sid: group, role: "administrator", workloads: ["intune", "entra"] }, { sid: viewer, role: "viewer", workloads: ["entra"] },
+      ] }),
+      request(3, actor + "," + viewer, { action: "read" }), request(4, actor + "," + viewer, { action: "recovery" })]
+    const output: string[] = []
+    const pipe = new Duplex({
+      read() { this.push(lines.join("\n") + "\n"); this.push(null) },
+      write(chunk, _encoding, done) { output.push(chunk.toString().trim()); done() },
+    })
+    await serveWorker(tenant, root, "1.0", [publicKey.export({ type: "spki", format: "pem" }).toString()], pipe)
+    expect(output.slice(0, 4)).toEqual(["TVS1 READY", handshake, "ACL " + group, "ACL " + group])
+    expect(JSON.parse(output[4]!.slice(2))).toMatchObject({ code: "denied" })
+    for (const index of [5, 7, 9]) expect(output[index]).toBe("ACL " + group + "," + viewer)
+    expect(JSON.parse(output[6]!.slice(2)).access.matchedSids).toEqual([group])
+    expect(JSON.parse(output[8]!.slice(2)).status).toMatchObject({ caller: actor, mode: "roles", schemaVersion: 3, rights: { "history.read": ["entra"] } })
+    expect(JSON.parse(output[10]!.slice(2))).toMatchObject({ code: "denied" })
+    expect(output.join("")).not.toContain(token)
+  } finally { rmSync(root, { force: true, recursive: true }) }
+})
+
+it("keeps historical worker admission checks disjoint from unsupported queues and roles", () => {
+  const db = new DatabaseSync(":memory:")
+  // Frozen predicates from the 0.7.0 nightly (524f90937), the multi-destination
+  // worker (1f190b6d1) and the original roles worker, respectively.
+  const legacy = () => Number(db.prepare("PRAGMA user_version").get()?.user_version) <= 2
+  const multiple = () => {
+    const savedSchema = Number(db.prepare("PRAGMA user_version").get()?.user_version)
+    return !((savedSchema > 2 && savedSchema !== 4) || db.prepare("SELECT 1 FROM sqlite_master WHERE name='access_history'").get())
+  }
+  const singleRoles = () => Number(db.prepare("PRAGMA user_version").get()?.user_version) <= 3
+  try {
+    for (const [mode, versions] of Object.entries(SERVICE_SCHEMAS)) {
+      if (mode === "roles") db.exec("CREATE TABLE access_history(revision INTEGER PRIMARY KEY)")
+      for (const [format, version] of Object.entries(versions)) {
+        db.exec(`PRAGMA user_version=${version}`)
+        expect(legacy()).toBe(mode === "operators" && format === "single")
+        expect(multiple()).toBe(mode === "operators")
+        expect(singleRoles()).toBe(format === "single")
+      }
+    }
+  } finally { db.close() }
 })
