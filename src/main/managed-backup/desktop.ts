@@ -225,7 +225,13 @@ export class DesktopCopies {
     this.outbox?.cancelIntent(job)
   }
 
+  recordHold(run: CopyIntent) {
+    if (run.sharedHold) this.queue.recordHold(run, this.options.keys.keyring()[0]!)
+  }
+
   prepare(run: CopyIntent, expectedIds: string | string[]) {
+    try { this.recordHold(run) }
+    catch { /* Retry and report the problem per destination below. */ }
     const tenant = run.tenantId.toLowerCase()
     if (!this.options.allowed(tenant)) return
     const ids = typeof expectedIds === "string" ? [expectedIds] : expectedIds

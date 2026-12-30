@@ -5,7 +5,7 @@ import { LARGE_ARCHIVE_MAX, reviewEncryptedArchive } from "../backup/large-archi
 import type { CopyLocation, CopyStatus, RecoveryIndex } from "../../shared/managed-backup"
 import { isBackupName, parseBackupName } from "../../shared/intune/backup-names"
 import type { CopyIntent } from "../backup/engine"
-import { stagingHold, type StagingHold } from "../backup/copy-staging"
+import { activeCopyHolds, stagingHold, type StagingHold } from "../backup/copy-staging"
 import { BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../shared/constants"
 import { isGuid, isSafeArchivePath } from "../../shared/security"
 import { stageCopy } from "./stage"
@@ -223,14 +223,18 @@ export class CopyQueue {
     if (bavail * bsize + reusable < 512 * 1024 * 1024 + 2 * bytes) throw new Error("Insufficient space for secondary staging")
   }
 
-  prepare(destination: string, intent: CopyIntent, master: Buffer) {
-    if (!isGuid(destination) || !isGuid(intent.tenantId) || !isBackupName(intent.backupId)) throw new Error("Invalid backup identity")
-    const body = seal(Buffer.from(JSON.stringify({ intent, destination })), master)
-    this.reserve(body.length)
+  recordHold(intent: CopyIntent, master: Buffer) {
     if (intent.sharedHold) {
       const hold = seal(Buffer.from(JSON.stringify(stagingHold(intent))), master)
       this.db.prepare("INSERT OR IGNORE INTO staging_holds(job,tenant,body) VALUES(?,?,?)").run(intent.jobId, intent.tenantId, hold)
     }
+  }
+
+  prepare(destination: string, intent: CopyIntent, master: Buffer) {
+    if (!isGuid(destination) || !isGuid(intent.tenantId) || !isBackupName(intent.backupId)) throw new Error("Invalid backup identity")
+    this.recordHold(intent, master)
+    const body = seal(Buffer.from(JSON.stringify({ intent, destination })), master)
+    this.reserve(body.length)
     this.db.prepare("INSERT INTO intents(destination,tenant,job,body) VALUES(?,?,?,?)").run(destination, intent.tenantId, intent.jobId, body)
   }
 
@@ -239,7 +243,8 @@ export class CopyQueue {
   async releaseHolds(tenant: string, keys: () => Buffer[], publish: (hold: StagingHold) => Promise<void>, now = Date.now()) {
     const ready = this.db.prepare(`SELECT * FROM staging_holds h WHERE tenant=? AND next_try<=?
       AND NOT EXISTS (SELECT 1 FROM intents i WHERE i.job=h.job) ORDER BY next_try,rowid LIMIT 10`).all(tenant, now)
-    for (const row of ready) {
+    // Filter the whole snapshot before awaiting any publish. A live job may enqueue intents while we wait.
+    for (const row of ready.filter(row => !activeCopyHolds.has(String(row.job)))) {
       try {
         const sealed = Buffer.from(row.body as Uint8Array)
         const key = keys().find(k => envelopeKeyId(sealed).equals(keyId(k)))

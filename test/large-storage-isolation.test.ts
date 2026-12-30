@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite"
 import { containerProperties } from "./fixtures/container-properties"
 import { randomBytes, randomUUID } from "node:crypto"
 import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { SharedPolicies } from "../src/main/managed-backup/policy"
+import { runManagedTick } from "../src/main/managed-backup/runner"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { BlobWriter } from "../src/main/backup/blob-writer"
 import { writeStagingRecord } from "../src/main/backup/copy-staging"
@@ -135,6 +137,68 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
       const name = await restarted.deliverNext(target, TENANT)
       const recovered = await reviewStoredCopy(target, name!, [key], TENANT, job.backupFolder!)
       expect(recovered.count).toBe(kind === "large" ? 1 : 3)
+    } finally { db.close() }
+  })
+
+  if (azure) it("releases a managed hold when the destination becomes unavailable after recording it", async () => {
+    const f = await setup()
+    await f.store.createContainer(local, BACKUP_CONTAINER)
+    const db = new DatabaseSync(":memory:")
+    try {
+      const policies = new SharedPolicies(db, { authorize: () => "service", plan: () => "pro", enrolled: () => true })
+      const scope = { excluded: INTUNE_TYPES.filter(type => type.folder !== "DeviceCategories").map(type => type.folder) }
+      policies.save(TENANT, 0, { schedule: { tenantId: TENANT, enabled: true, frequency: "daily", time: "01:00", timeZone: "UTC" },
+        secondaryId: randomUUID(), scope, retentionDays: 0 })
+      const now = new Date(Date.now() + 86400_000), key = randomBytes(32)
+      now.setUTCHours(1, 10, 0, 0)
+      const result = await runManagedTick({
+        policies, queue: new CopyQueue(db), store: f.store, account: f.account, fetch: f.fetcher, keys: () => [key],
+        reader: () => ({ mode: "app-only", registrationId: CLIENT, graph: async () => jwt({ roles: ["Policy.Read.All"] }), storage: async () => "storage" }),
+        destination: vi.fn().mockReturnValueOnce({ key, target: folderTarget(randomUUID(), f.root) })
+          .mockImplementation(() => { throw new Error("Unavailable") }),
+      }, TENANT, now)
+      expect(result).toMatchObject({ staging: "failed", job: { status: "Completed" } })
+      const folder = result.job!.backupFolder!
+      expect(await f.read(folder, COPY_READY)).toEqual(await f.read(folder, COPY_HOLD))
+    } finally { db.close() }
+  })
+
+  if (azure) it("releases only the written half of an interrupted pair after the job finishes", async () => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    f.refuse(403, COPY_HOLD)
+    const db = new DatabaseSync(":memory:")
+    try {
+      const queue = new CopyQueue(db), key = randomBytes(32)
+      const writer = new BlobWriter(f.fetcher, f.account, async () => "storage")
+      const publish = vi.fn(async (hold: Parameters<typeof writeStagingRecord>[1]) => writeStagingRecord(writer, hold, COPY_READY))
+      const prepareCopy = vi.fn()
+      let recordedBeforeWrite: boolean | undefined
+      const engine = new BackupEngine({
+        fetch: async (input, init) => {
+          if (init?.method === "PUT" && new URL(String(input)).pathname.endsWith("/" + COPY_HOLD)) {
+            recordedBeforeWrite ??= !!db.prepare("SELECT 1 FROM staging_holds").get()
+            await queue.releaseHolds(TENANT, () => [key], publish)
+          }
+          return f.fetcher(input, init)
+        },
+        getToken: async () => jwt({ scp: "Policy.Read.All" }),
+        services: () => ({ services: ["intune", "entra"] }),
+        recordCopyHold: intent => queue.recordHold(intent, key),
+        prepareCopy,
+      })
+      const scope = { excluded: INTUNE_TYPES.filter(type => !["DeviceCategories", "AuthorizationPolicy"].includes(type.folder)).map(type => type.folder) }
+      const job = await engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope }))
+      expect(job.status, job.exception).toBe("Completed")
+      expect(prepareCopy).not.toHaveBeenCalled()
+      expect(publish).not.toHaveBeenCalled()
+      expect(recordedBeforeWrite).toBe(true)
+      f.refuse(0)
+      const folder = job.backupFolder!, other = (await f.read(folder)).CompanionBackup
+      await new CopyQueue(db).releaseHolds(TENANT, () => [key], publish)
+      expect(await f.read(folder, COPY_READY)).toEqual(await f.read(folder, COPY_HOLD))
+      expect(await writer.readJson(other + "/" + COPY_READY)).toBeNull()
+      expect(db.prepare("SELECT 1 FROM staging_holds").get()).toBeUndefined()
     } finally { db.close() }
   })
 
