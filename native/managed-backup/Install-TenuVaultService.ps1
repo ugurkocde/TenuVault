@@ -395,6 +395,7 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     $attempt = [DateTime]::UtcNow.ToString('o')
     $version = $null
     try {
+        Assert-ServiceRecovery (Join-Path $env:ProgramData $name) $existing
         $candidate = Join-Path $install 'TenuVault.exe'
         Assert-ProtectedPath $candidate
         $publisher = Get-UpdateSignature -LiteralPath $candidate
@@ -613,6 +614,102 @@ function Set-ServiceStartMode([string]$Mode) {
         throw "Cannot set $name start mode to $Mode."
     }
 }
+function Write-ServiceRecovery([string]$Snapshot, $Entries, $Registration, $Acl) {
+    $record = @{ Files=$Entries; WasRunning=($Registration.State -eq 'Running') }
+    if ($Registration) {
+        $record.StartMode = Get-ServiceStartMode $Registration
+        $record.Image = $Registration.PathName
+        $record.BackupsAcl = $Acl.Sddl
+    }
+    [IO.File]::WriteAllText((Join-Path $Snapshot 'rollback.json'),($record | ConvertTo-Json -Depth 4))
+}
+function Complete-ServiceRecovery([string]$Snapshot) {
+    # Atomically retire the guard before cleanup, which can fail or be interrupted.
+    Invoke-ServiceFile { [IO.File]::Move((Join-Path $Snapshot 'rollback.json'),(Join-Path $Snapshot 'rollback.complete.json')) }
+}
+function Get-ServiceRecoveryCommands {
+    @'
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $snapshot -Parent
+$name = Split-Path $root -Leaf
+$r = Get-Content -LiteralPath "$snapshot\rollback.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($r.Files.Count -ne 7) { throw 'Incomplete file list.' }
+foreach ($file in $r.Files) {
+    if ($file.Absent) {
+        if (Test-Path -LiteralPath $file.Path) { throw "Set aside $($file.Path)." }
+    } elseif ((Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -cne $file.Hash) {
+        throw "Check $($file.Path)."
+    }
+}
+$service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+if ($service) {
+    if (!$r.Image -or $service.State -ne 'Stopped' -or $service.StartMode -ne 'Disabled') { throw 'Remove a failed installation or stop and disable the service first.' }
+    $result = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=[string]$r.Image}
+    if ($result.ReturnValue -ne 0) { throw 'Registration change failed.' }
+    $acl = Get-Acl -LiteralPath "$root\Backups"
+    $acl.SetSecurityDescriptorSddlForm($r.BackupsAcl)
+    Set-Acl -LiteralPath "$root\Backups" -AclObject $acl
+    if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $r.Image -or (Get-Acl -LiteralPath "$root\Backups").Sddl -cne $r.BackupsAcl) { throw 'Check registration and permissions.' }
+    & sc.exe config $name start= $r.StartMode
+    if ($LASTEXITCODE) { throw 'Start mode change failed.' }
+}
+Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName 'rollback.complete.json'
+if ($service -and $r.WasRunning) { Start-Service -Name $name }
+'@
+}
+function Get-ServiceRecoverySteps([string]$Snapshot) {
+    $quoted = $Snapshot.Replace("'","''")
+    return "Keep $Snapshot and failed-* folders. Check the service state. Stop and disable it if registered. Remove a failed installation with -Remove. Set aside differing live files and files marked Absent before restoring originals from Saved. Verify each Path against Hash with SHA256. Recover missing originals from backup. Only after verifying the complete set and the recorded registration, run in elevated PowerShell:`n`$snapshot = '$quoted'`n$(Get-ServiceRecoveryCommands)"
+}
+function Assert-ServiceRecovery([string]$Root, $Registration) {
+    if (!(Test-Path -LiteralPath $Root -ErrorAction Stop)) { return }
+    $directory = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected service directory $Root." }
+    foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory -Force -ErrorAction Stop) {
+        if ($folder.Name -notmatch '^(switch|install)-') { continue }
+        $snapshot = $folder.FullName
+        if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected snapshot link at $snapshot." }
+        $manifest = Join-Path $snapshot 'rollback.json'
+        # Completed snapshots and snapshots from older installers have no pending manifest.
+        if (!(Test-Path -LiteralPath $manifest -ErrorAction Stop)) { continue }
+        try {
+            if ((Get-Item -LiteralPath $manifest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link.' }
+            $record = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop
+            $files = @(Get-ServiceDataFiles)
+            if ($record.Files -isnot [array] -or $record.Files.Count -ne $files.Count -or $record.WasRunning -isnot [bool]) { throw 'Incomplete file list or service state.' }
+            $switching = $folder.Name -like 'switch-*'
+            if ($switching) {
+                if ($record.BackupsAcl -isnot [string] -or !$record.BackupsAcl -or $record.StartMode -notin @('auto','delayed-auto','demand','disabled')) { throw 'Incomplete registration.' }
+                $null = Get-AccessRegistration $record.Image
+            } elseif ($record.WasRunning -or $record.Image -or $record.StartMode -or $record.BackupsAcl) { throw 'Unexpected installation registration.' }
+            for ($i=0; $i -lt $files.Count; $i++) {
+                $entry = $record.Files[$i]
+                if ($entry.Path -isnot [string] -or $entry.Saved -isnot [string] -or
+                    $entry.Path -ne (Join-Path $Root $files[$i]) -or $entry.Saved -ne (Join-Path $snapshot $files[$i]) -or
+                    ($null -ne $entry.Absent -and $entry.Absent -isnot [bool]) -or
+                    ($entry.Absent -and ($entry.Hash -or $entry.PSObject.Properties['Length'])) -or
+                    (!$entry.Absent -and ($entry.Hash -isnot [string] -or $entry.Hash -notmatch '^[0-9a-f]{64}$' -or
+                    !$entry.PSObject.Properties['Length'] -or ($entry.Length -isnot [int] -and $entry.Length -isnot [long]) -or $entry.Length -lt 0))) {
+                    throw 'Invalid file entry.'
+                }
+            }
+        } catch { throw "Damaged recovery manifest at $manifest. Keep the service stopped and disabled. Restore the manifest from a trusted copy before retrying. $_" }
+        try {
+            foreach ($entry in $record.Files) {
+                if ($entry.Absent) {
+                    if (Test-Path -LiteralPath $entry.Path -ErrorAction Stop) { throw "Unexpected file $($entry.Path)." }
+                } else {
+                    if ([IO.File]::GetAttributes($entry.Path) -band [IO.FileAttributes]'Directory,ReparsePoint') { throw 'Unexpected service file.' }
+                    Assert-ServiceCopy $entry $entry.Path
+                }
+            }
+            if ($Registration -and (!$switching -or $Registration.PathName -cne $record.Image -or
+                (Get-ServiceStartMode $Registration) -ne $record.StartMode -or
+                (Get-Acl -LiteralPath (Join-Path $Root 'Backups')).Sddl -cne $record.BackupsAcl)) { throw 'Service configuration differs.' }
+        } catch { throw "Unfinished service recovery. $_ $(Get-ServiceRecoverySteps $snapshot)" }
+        Complete-ServiceRecovery $snapshot
+    }
+}
 function Set-RoleAccess([string]$Administrator) {
     $registration = Get-AccessRegistration $existing.PathName
     if ($registration.Roles -ne [bool]$ResetAccess) { throw 'Use -EnableRoles for operators, or -ResetAccess for an existing roles service.' }
@@ -634,10 +731,9 @@ function Set-RoleAccess([string]$Administrator) {
         $oldAcl = Get-Acl -LiteralPath $history
         Wait-ServiceWorkers $bin
         $saved = Save-ServiceData $root $snapshot
-        # Moves consume the snapshot. Record which files belong in the live directory even after a reboot.
-        $recovery = @{ StartMode=$startMode; Image=$existing.PathName; BackupsAcl=$oldAcl.Sddl; Files=$saved }
-        [IO.File]::WriteAllText((Join-Path $snapshot 'rollback.json'),($recovery | ConvertTo-Json -Depth 4))
+        Write-ServiceRecovery $snapshot $saved $existing $oldAcl
         $entries = $saved
+        Set-ServiceStartMode disabled
         $acl = Get-Acl -LiteralPath $history
         foreach ($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
             if ($rule.IdentityReference.Value -eq $registration.Operator -and $rule.AccessControlType -eq 'Allow') {
@@ -649,6 +745,7 @@ function Set-RoleAccess([string]$Administrator) {
         Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)
         $image = $registration.Base + ' roles'
         Set-ServiceImage $image
+        Set-ServiceStartMode $startMode
         Start-CheckedService
         Assert-RoleAccess $image $history $registration.Operator
     } catch {
@@ -656,8 +753,8 @@ function Set-RoleAccess([string]$Administrator) {
         $disabled = $false
         try {
             if ($entries) {
-                Set-ServiceStartMode disabled
                 $disabled = $true
+                Set-ServiceStartMode disabled
                 Stop-Service -Name $name
                 Wait-ServiceWorkers $bin
                 Set-Acl -LiteralPath $history -AclObject $oldAcl
@@ -669,11 +766,12 @@ function Set-RoleAccess([string]$Administrator) {
                 Restore-ServiceData $entries
                 Set-ServiceStartMode $startMode
                 $disabled = $false
+                Complete-ServiceRecovery $snapshot
             }
             if ($wasRunning) { Start-CheckedService }
         } catch {
             if ($disabled) {
-                throw "$failure Rollback failed. $name remains Disabled. Keep $snapshot and failed-* folders. Use $snapshot\rollback.json to restore Image and BackupsAcl. For each file verify SHA256 at Path or restore it from Saved and verify. Move Absent files aside. If any original is missing, recover it from backup. Only then run sc.exe config $name start= $startMode and start the service if previously running. $_"
+                throw "$failure Rollback failed. $name may be Disabled. Confirm it is stopped and disabled before recovery. $_ $(Get-ServiceRecoverySteps $snapshot)"
             }
             throw "$failure Rollback failed. Keep the snapshot at $snapshot. $_"
         }
@@ -681,6 +779,7 @@ function Set-RoleAccess([string]$Administrator) {
         if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
     }
+    Complete-ServiceRecovery $snapshot
     Remove-ServiceSnapshot $snapshot
 }
 
@@ -724,6 +823,7 @@ function Install-OrRemoveService {
         Write-Output "Kept encrypted data in $root."
         return
     }
+    Assert-ServiceRecovery $root $existing
     if ($EnableRoles -or $ResetAccess) {
         $administrator = Resolve-OperatorGroupSid $AdministratorGroup
         Assert-OperatorGroup $administrator
@@ -779,12 +879,13 @@ function Install-OrRemoveService {
         Copy-ServiceFiles $bin
         Wait-ServiceWorkers $bin
         $entries = Save-ServiceData $root $snapshot
+        Write-ServiceRecovery $snapshot $entries $null $null
         $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
         if ($EnableRoles) { $line += ' roles' }
         # Omit the password for the virtual service account.
         $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
             Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
-            StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+            StartMode='Disabled'; DesktopInteract=$false; StartName="NT SERVICE\$name"
         }
         if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
         $registered = $true
@@ -809,6 +910,7 @@ function Install-OrRemoveService {
         if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' ([bool]$savedRoles) }
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot configure service recovery.' }
+        Set-ServiceStartMode auto
         Start-CheckedService
         if ($EnableRoles) { Assert-RoleAccess $line $history $sid }
         Register-UpdateTask
@@ -820,13 +922,15 @@ function Install-OrRemoveService {
                 Remove-Registration
                 Wait-ServiceWorkers $bin
                 Restore-ServiceData $entries
+                Complete-ServiceRecovery $snapshot
             }
             Remove-ServiceFiles
-        } catch { throw "$failure Installation rollback failed. Keep the snapshot at $snapshot. $_" }
+        } catch { throw "$failure Installation rollback failed. $_ $(Get-ServiceRecoverySteps $snapshot)" }
         if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
         if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
     }
+    Complete-ServiceRecovery $snapshot
     Remove-ServiceSnapshot $snapshot
     if ($savedRoles) { Write-Output "Recorded an access reset adding $AdministratorGroup as Administrator. Existing assignments were retained." }
     Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."

@@ -110,6 +110,8 @@ foreach ($bad in @('0.7','0.07.0','0.7.0-01','0.7.0-nightly..1','0.7.0+')) {
 }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
+$originalProgramData = $env:ProgramData
+$env:ProgramData = $root
 $install = Join-Path $root 'desktop'
 $service = Join-Path $root 'service'
 $source = Join-Path $install 'TenuVault.Service.exe'
@@ -211,7 +213,7 @@ try {
     $updateAll = $false
     Test-Update $first $first 'updated'
     Write-Output 'PASS publisher continuity, SemVer ordering, staged version checks, rollback, update status and manual downgrade'
-} finally { Remove-Item -LiteralPath $root -Recurse -Force }
+} finally { $env:ProgramData = $originalProgramData; Remove-Item -LiteralPath $root -Recurse -Force }
 
 $line = '"C:\Program Files\TenuVault.Service.exe" service ' + $id + ' S-1-5-21-10-20-30-1027'
 foreach ($suffix in @('',' roles')) {
@@ -263,6 +265,7 @@ $existing = @{ PathName=$original; State='Running'; StartMode='Auto'; DelayedAut
 function Set-ServiceStartMode($Mode) { $state.Mode = $Mode; $state.Modes += $Mode }
 function Stop-Service { $state.Running = $false; $state.Stops++ }
 function Start-CheckedService {
+    if ($state.Mode -ne 'delayed-auto') { throw 'Start mode was not restored before startup' }
     if ($state.Image -ne $original -or ($ResetAccess -and $state.Stops -eq 1)) {
         [IO.File]::WriteAllText("$root/managed.sqlite",'migrated')
         [IO.File]::WriteAllText("$root/managed.sqlite-wal",'created')
@@ -292,6 +295,7 @@ function Set-AccessDeployment($Path) {
     if ($fault -eq 'disk') { throw [IO.IOException]::new('disk full') }
 }
 function Wait-ServiceWorkers {}
+if ($fault -in @('yes','start')) { function Remove-ServiceSnapshot { Write-Warning 'Cleanup blocked' } }
 if ($fault -eq 'space') { function Assert-SnapshotSpace { throw 'disk full' } }
 function Move-ServiceFile($Source,$Destination) {
     if ($state.Mode -ne 'disabled') { throw 'Moved files while service enabled' }
@@ -359,17 +363,25 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip'
                 [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite-wal") -ne 'created') { throw 'Lost failed worker queue' }
         }
         if ($case -eq 'space' -and ($state.Stops -or $failure -notlike '*disk full*')) { throw 'Preflight stopped the service' }
-        $modes = if ($retained) { 'disabled' } elseif ($case -in @('disk','start','reset','mode','acl')) { 'disabled,delayed-auto' } else { '' }
+        $modes = if ($retained) { 'disabled,delayed-auto,disabled' }
+            elseif ($case -eq 'disk') { 'disabled,disabled,delayed-auto' }
+            elseif ($case -in @('start','reset','mode','acl')) { 'disabled,delayed-auto,disabled,delayed-auto' }
+            elseif ($success) { 'disabled,delayed-auto' } else { '' }
         if (($state.Modes -join ',') -ne $modes) { throw "$case incorrect start mode changes: $($state.Modes)" }
         if ($unchanged -and $state.Stops) { throw "$case stopped service" }
         if ($case -in @('skip','copy','short','hash') -and $state.Changes) { throw "$case changed access before snapshot" }
         $saved = Get-ChildItem -LiteralPath $root -Directory -Filter 'switch-*'
+        if ($case -in @('yes','start')) {
+            if (!(Test-Path "$($saved.FullName)/rollback.complete.json")) { throw "$case left unfinished recovery after cleanup failure" }
+            Assert-ServiceRecovery $root $null
+            $saved = $null
+        }
         if ($retained) {
             if (!$saved -or !$failure.Contains($saved.FullName) -or $state.Running) { throw "$case lost recovery location: $failure" }
             if ([IO.File]::ReadAllText("$($saved.FullName)/managed.sqlite") -ne 'database') { throw 'Lost database' }
-            if ($failure -notlike '*remains Disabled*rollback.json*start= delayed-auto*') { throw "Missing recovery instructions: $failure" }
+            if ($failure -notlike '*may be Disabled*rollback.json*start= $r.StartMode*') { throw "Missing recovery instructions: $failure" }
             $recovery = Get-Content "$($saved.FullName)/rollback.json" -Raw | ConvertFrom-Json
-            if ($recovery.StartMode -ne 'delayed-auto' -or $recovery.Files.Count -ne 7) { throw 'Missing recovery manifest' }
+            if (!$recovery.WasRunning -or $recovery.StartMode -ne 'delayed-auto' -or $recovery.Files.Count -ne 7) { throw 'Missing recovery manifest' }
             if ($case -eq 'restore' -and [IO.File]::ReadAllText("$root/state.bin") -ne 'key') { throw 'Lost restored key' }
         } elseif ($saved -or !$state.Running -or $state.Read -eq $success -or ($state.Image -ne $original) -ne $success) {
             throw "$case incorrect service state: $failure"
@@ -383,6 +395,85 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip'
         }
     } finally { Remove-Item -LiteralPath $root -Recurse -Force }
 }
+$guide = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../docs-site/src/content/docs/getting-started/service-roles.md'))
+if (!$guide.Replace("`r","").Contains((Get-ServiceRecoveryCommands).Replace("`r",""))) { throw 'Recovery commands differ from the guide' }
+$null = [scriptblock]::Create((Get-ServiceRecoveryCommands))
+
+# Exit the switch at each mutation without entering its rollback handler.
+foreach ($point in @('Set-Acl -LiteralPath $history -AclObject $acl','Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)','Set-ServiceImage $image')) {
+    [void][IO.Directory]::CreateDirectory("$root/Backups")
+    try {
+        $state = @{ Image=$line; Mode='delayed-auto'; Modes=@(); Read=$true; Running=$true; Stops=0; Changes=0 }
+        foreach ($file in $files.Keys) { [IO.File]::WriteAllText("$root/$file",$files[$file]) }
+        $vars = @{ params=@{TenantId=$id; AdministratorGroup='Administrators'; EnableRoles=$true}; original=$line; state=$state; fault='crash'; root=$root; preference='High' }
+        Invoke-InstallerPromptTest ($command.Replace("        $point","        $point; return")) $vars 1
+        $saved = Get-ChildItem $root -Directory -Filter 'switch-*'
+        if ($state.Mode -ne 'disabled' -or $state.Running -or !(Test-Path "$($saved.FullName)/rollback.json")) { throw "Unsafe crash at $point" }
+    } finally { Remove-Item -LiteralPath $root -Recurse -Force }
+}
+
+& {
+    $oldData = $env:ProgramData
+    $env:ProgramData = $root
+    $TenantId = $id
+    $data = Join-Path $root "TenuVaultBackup-$id"
+    $registration = @{ State='Running'; StartMode='Auto'; PathName=$line }
+    function Get-CimInstance { $registration }
+    function Remove-Registration { $test.Removed = $true }
+    function Remove-ServiceFiles {}
+    function Get-TenantServices {}
+    function Get-ScheduledTask {}
+    function Write-UpdateResult {}
+    function Assert-RefusedRecovery($Operation,$Expected) {
+        try { & $Operation; throw 'Recovery guard did not refuse' }
+        catch { if (!$_.Exception.Message.Contains($snapshot) -or $_.Exception.Message -notlike $Expected) { throw } }
+    }
+    try {
+        [void][IO.Directory]::CreateDirectory($data)
+        foreach ($type in @('switch','install')) {
+            $test = @{ Removed=$false }
+            $snapshot = Join-Path $data "$type-test"
+            $database = Join-Path $data 'managed.sqlite'
+            [IO.File]::WriteAllText($database,'original')
+            $entries = Save-ServiceData $data $snapshot
+            $registration = if ($type -eq 'switch') { @{ State='Running'; StartMode='Auto'; PathName=$line } }
+            Write-ServiceRecovery $snapshot $entries $registration @{Sddl='original'}
+            [IO.File]::Delete($database)
+            $registration = @{ StartMode='Disabled' }
+            foreach ($UpdateAll in @($true,$false)) { Assert-RefusedRecovery { Invoke-TenantUpdate $id } '*Unfinished service recovery*' }
+            foreach ($ResetAccess in @($true,$false)) {
+                $EnableRoles = !$ResetAccess
+                Assert-RefusedRecovery { Install-OrRemoveService } '*Unfinished service recovery*'
+            }
+            $EnableRoles = $false
+            $Remove = $true
+            $null = Install-OrRemoveService
+            if (!$test.Removed -or !(Test-Path "$snapshot/rollback.json")) { throw 'Removal lost pending recovery' }
+            $Remove = $false
+            $registration = $null
+            Assert-RefusedRecovery { Install-OrRemoveService } '*Unfinished service recovery*'
+            [IO.File]::WriteAllText($database,'different')
+            Assert-RefusedRecovery { Install-OrRemoveService } '*Unfinished service recovery*'
+            [IO.File]::WriteAllText($database,'original')
+            Assert-ServiceRecovery $data $null
+            if (!(Test-Path "$snapshot/rollback.complete.json")) { throw 'Manual recovery did not retire manifest' }
+            [IO.File]::WriteAllText($database,'later')
+            Assert-ServiceRecovery $data $null
+        }
+        $snapshot = Join-Path $data 'switch-old'
+        $null = Save-ServiceData $data $snapshot
+        Assert-ServiceRecovery $data $null
+        foreach ($broken in @('{','{}','{"Files":[],"WasRunning":false}')) {
+            [IO.File]::WriteAllText("$snapshot/rollback.json",$broken)
+            Assert-RefusedRecovery { Install-OrRemoveService } '*Damaged recovery manifest*'
+        }
+    } finally {
+        $env:ProgramData = $oldData
+        Remove-Item -LiteralPath $root -Recurse -Force
+    }
+}
+Write-Output 'PASS switch crash points, recovery after removal, update guards, completed, legacy and damaged snapshots'
+
 # A failed first install has no previous key or database to restore.
 try {
     [void][IO.Directory]::CreateDirectory($root)

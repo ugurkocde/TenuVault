@@ -545,6 +545,24 @@ function Test-RoleProfiles {
                 Start-Service -Name $name
                 if ((Get-HelperMode) -eq 'roles') { throw 'Injected health failure' }
             }
+            # Exercise removal and reinstall against an isolated, unregistered installation snapshot.
+            & {
+                $probe = [Guid]::NewGuid()
+                $folder = Join-Path $env:ProgramData "TenuVaultBackup-$probe"
+                $pending = Join-Path $folder ('install-' + [Guid]::NewGuid())
+                [void](New-Item $folder -ItemType Directory)
+                try {
+                    [IO.File]::WriteAllText("$folder\managed.sqlite",'original')
+                    $files = Save-ServiceData $folder $pending
+                    Write-ServiceRecovery $pending $files $null $null
+                    [IO.File]::Delete("$folder\managed.sqlite")
+                    & $installer -TenantId $probe -Remove -Confirm:$false
+                    $blocked = $false
+                    try { & $installer -TenantId $probe -OperatorGroup Administrators -Confirm:$false }
+                    catch { $blocked = $_.Exception.Message -like '*Unfinished service recovery*' -and $_.Exception.Message.Contains($pending) }
+                    if (!$blocked -or !(Test-Path "$pending\rollback.json")) { throw 'Reinstallation bypassed pending recovery' }
+                } finally { Remove-Item -LiteralPath $folder -Recurse -Force }
+            }
             $mode = Get-ServiceStartMode $existing
             function Move-ServiceFile($Source,$Destination) {
                 $file = Split-Path $Source -Leaf
@@ -558,15 +576,20 @@ function Test-RoleProfiles {
                 $failure = $null
                 try { & { $bin = $serviceBin; Set-RoleAccess 'S-1-5-32-544' } } catch { $failure = $_.Exception.Message }
                 if ($interrupt) {
-                    if ($failure -notlike '*remains Disabled*Injected restore failure*' -or
+                    if ($failure -notlike '*may be Disabled*Injected restore failure*' -or
                         (Get-ServiceStartMode (Get-CimInstance Win32_Service -Filter "Name='$name'")) -ne 'disabled') {
                         throw "Expected a disabled service after interruption: $failure"
                     }
                     $refused = $false
                     try { Start-Service -Name $name -ErrorAction Stop } catch { $refused = $true }
                     if (!$refused -or (Get-Service $name).Status -ne 'Stopped') { throw 'Partial restore could start' }
-                    $snapshot = Get-ChildItem $root -Directory -Filter 'switch-*'
-                    $recovery = Get-Content "$($snapshot.FullName)\rollback.json" -Raw | ConvertFrom-Json
+                    $snapshot = (Get-ChildItem $root -Directory -Filter 'switch-*').FullName
+                    $blocked = $false
+                    try { & $installer -TenantId $id -Update -Confirm:$false }
+                    catch { $blocked = $_.Exception.Message -like '*Unfinished service recovery*' -and $_.Exception.Message.Contains($snapshot) }
+                    if (!$blocked) { throw 'Update bypassed pending recovery' }
+                    $recovery = Get-Content "$snapshot\rollback.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+                    if (!$recovery.WasRunning) { throw 'Missing original running state' }
                     foreach ($entry in $recovery.Files) {
                         if ($entry.Absent) {
                             if (Test-Path -LiteralPath $entry.Path) { throw "Unexpected file $($entry.Path)" }
@@ -578,9 +601,11 @@ function Test-RoleProfiles {
                         }
                         Assert-ServiceCopy $entry $entry.Path
                     }
-                    Set-ServiceStartMode $recovery.StartMode
-                    Remove-ServiceSnapshot $snapshot.FullName
-                    Start-CheckedService
+                    # Execute the same PowerShell commands printed for the administrator.
+                    & ([scriptblock]::Create((Get-ServiceRecoveryCommands)))
+                    if (!(Test-Path "$snapshot\rollback.complete.json")) { throw 'Recovery did not retire the manifest' }
+                    Assert-ServiceRecovery $root $existing
+                    Remove-ServiceSnapshot $snapshot
                 } elseif ($failure -ne 'Injected health failure') { throw "Unexpected rollback: $failure" }
                 $kept = @(Get-ChildItem $root -Directory -Filter 'failed-*' | Where-Object { $_.FullName -notin $prior })
                 if ($kept.Count -ne 1) { throw 'Expected one new failed worker directory' }

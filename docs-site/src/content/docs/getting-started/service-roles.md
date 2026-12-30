@@ -311,12 +311,48 @@ The installer names a `switch-…`, `install-…` or `failed-…` folder under `
 
 - **Failed worker state** — A `failed-…` folder preserves changes made during a startup that was rolled back. Check for new queued copies before removing it. Keep this generation separate from the pre-change snapshot.
 - **Cleanup warning after success** — Check the service mode, access and backup history. Once the file lock clears, delete only the snapshot folder named in the warning. Leave the live files in place.
-- **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. If a move failed, files may be split between the parent directory and a retained folder. Preserve both locations and verify which files belong together before restarting. For a complete pre-change snapshot, restore `deployment.json`, `service.key`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately.
 - **New data preserved or incomplete snapshot** — The folder may hold the only copy of a newly created key or database. Keep both sets of files and get help identifying the matching set before restarting. Never combine a key and database from different installations.
 
-During a role switch rollback the installer disables the service. If recovery stops there, leave it disabled while you check the `switch-…\rollback.json` file. Compare the service command line and the Backups folder permissions with `Image` and `BackupsAcl`. For each original file, compare the SHA256 hash at `Path` with `Hash`. If it differs or the file is missing, verify the copy at `Saved` before restoring it and check the hash again. Move aside any file marked `Absent`. If neither copy matches, recover the original from a trusted backup. Only after all checks pass, run `sc.exe config TenuVaultBackup-<tenant ID> start= <StartMode>` as an administrator using the recorded start mode.
+### Recover an interrupted switch or installation
 
-After recovery, start the service if it was running and verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.
+A role switch stops the service, saves `rollback.json` in the `switch-…` folder and disables startup before changing permissions, deployment or registration. The installer restores the start mode just before the checked start. A new installation creates a disabled service and uses an `install-…` folder. A rollback also prevents startup while files are being restored. After an interruption **check the actual service state**, including after a reboot.
+
+1. Stop and disable the service if present and wait for its worker to exit. For a failed new installation, use `-Remove` to remove its registration. This leaves the snapshot intact. Installation, updates (including automatic updates) and access changes refuse an unfinished recovery when the files or registration differ.
+2. Keep the snapshot and any `failed-…` folders. **Set aside differing live files and files marked `Absent` first**, under the same restricted permissions. They may contain the failed worker’s only queue. Recover missing originals from a trusted backup. If the manifest is damaged, restore a trusted copy before continuing. Older snapshots without a manifest require manual verification of the full set.
+3. For each original in `Files`, compare the SHA256 hash at `Path` with `Hash`. Restore missing files from the verified copy at `Saved`. Restore `deployment.json`, `service.key` and `state.bin` before `managed.sqlite` and its saved sidecars. Leave absent sidecars out.
+4. Verify the recorded service command line (`Image`), Backups permissions (`BackupsAcl`) and `StartMode` against your original configuration. Use the actual snapshot path in the first line below. Run the block in elevated Windows PowerShell. It verifies files, restores the existing registration and permissions, marks recovery complete and restarts only if `WasRunning` was true. If the registration was removed, reinstall with the original deployment options after recovery.
+
+```powershell
+$snapshot = 'C:\ProgramData\TenuVaultBackup-<tenant ID>\switch-<snapshot ID>'
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $snapshot -Parent
+$name = Split-Path $root -Leaf
+$r = Get-Content -LiteralPath "$snapshot\rollback.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($r.Files.Count -ne 7) { throw 'Incomplete file list.' }
+foreach ($file in $r.Files) {
+    if ($file.Absent) {
+        if (Test-Path -LiteralPath $file.Path) { throw "Set aside $($file.Path)." }
+    } elseif ((Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -cne $file.Hash) {
+        throw "Check $($file.Path)."
+    }
+}
+$service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+if ($service) {
+    if (!$r.Image -or $service.State -ne 'Stopped' -or $service.StartMode -ne 'Disabled') { throw 'Remove a failed installation or stop and disable the service first.' }
+    $result = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=[string]$r.Image}
+    if ($result.ReturnValue -ne 0) { throw 'Registration change failed.' }
+    $acl = Get-Acl -LiteralPath "$root\Backups"
+    $acl.SetSecurityDescriptorSddlForm($r.BackupsAcl)
+    Set-Acl -LiteralPath "$root\Backups" -AclObject $acl
+    if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $r.Image -or (Get-Acl -LiteralPath "$root\Backups").Sddl -cne $r.BackupsAcl) { throw 'Check registration and permissions.' }
+    & sc.exe config $name start= $r.StartMode
+    if ($LASTEXITCODE) { throw 'Start mode change failed.' }
+}
+Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName 'rollback.complete.json'
+if ($service -and $r.WasRunning) { Start-Service -Name $name }
+```
+
+After recovery, verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.
 
 ## Troubleshoot by message
 
