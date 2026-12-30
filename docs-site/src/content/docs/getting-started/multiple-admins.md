@@ -17,7 +17,7 @@ Everyone signs in with their own account. Choose how you want to share backups.
 
 **Azure settings sync** shares enabled services, optional areas and the saved backup scope across independent Windows and macOS installations. Each profile opts in separately. No shared login or Windows service is required. Sync grants no Windows operator rights and leaves [Windows service](#share-a-schedule-on-one-windows-computer) and [Azure Automation](/backups/cloud/) schedules unchanged.
 
-In [roles mode](#give-each-admin-a-role), only a Windows service Administrator with `config.edit` can read or update the sync document through TenuVault on that computer. The app checks this permission before each storage request. Keep restricted operators out of direct storage roles. The sync file cannot change the Windows service policy, access rules or credentials.
+In [roles mode](#give-each-admin-a-role), only a Windows service Administrator with `config.edit` can read or update the sync document through TenuVault on that computer. The app checks this permission before each storage request. Pause the publisher’s desktop schedule before removing its Administrator role. Without that role, the profile can no longer detect a replacement publisher. Keep restricted operators out of direct storage roles. The sync file cannot change the Windows service policy, access rules or credentials.
 
 1. On each computer, [connect the same tenant](#set-up-a-second-admin) and choose the **same Azure storage account** for backups. Each admin needs Pro or Enterprise for the tenant, a personal Microsoft sign-in and the [storage roles below](#what-the-admins-share).
 2. Choose the profile that will manage the personal desktop schedule and automatic Azure cleanup. Check its time zone and retention. In **Settings** > **Storage and recovery** > **Azure settings sync**, select the tenant and **Compare with Azure**. Expand **Included** and review the types. If no file exists, choose **Publish and start sync**.
@@ -57,7 +57,7 @@ The displayed schedule and cleanup settings belong to the publisher’s desktop 
 
 ### Closed-app backups
 
-Before a closed-app run, TenuVault checks the publisher in Azure for due schedules. The checks share a five-second limit. A different publisher blocks the old profile’s scheduled backup. If the file is missing, the check times out or the admin’s sign-in cannot read it, the saved publisher can still run its backup, but automatic Azure cleanup is skipped for that run. Other profiles stay blocked. A Backup Reader alone cannot check the settings file or delete backups. To resume cleanup, open TenuVault, sign in personally, verify the publisher and run a complete backup with the admin’s sign-in.
+Before a closed-app run, TenuVault checks the publisher in Azure for due schedules. The checks share a five-second limit. A different publisher blocks the old profile’s scheduled backup. If ownership cannot be confirmed for any reason, the saved publisher can still run its backup, but TenuVault skips automatic Azure cleanup for that run. This includes a missing file, a timeout or a sign-in without read access. Other profiles stay blocked. A Backup Reader alone cannot check the settings file or delete backups. To resume cleanup, open TenuVault, sign in personally, verify the publisher and run a complete backup with the admin’s sign-in.
 
 ### If the publisher is unavailable
 
@@ -74,7 +74,9 @@ An offline publisher keeps ownership. Run manual backups or bring the original p
 
 A different publisher ID triggers a warning. A container writer can change that ID. If you did not expect this, check who changed the file before accepting anything. Stop scheduled runs, review storage access and verify the intended publisher and coverage with the other admins. Ask a storage administrator to restore a trusted copy if necessary. Even after restoring the original file, each profile that detected a different publisher must choose **Compare with Azure**, verify both lists and select **Use Azure settings**. Pause any saved personal schedule before joining another publisher.
 
-If the file is missing, comparing cannot recreate it while the profile is joined. Ask the storage administrator to restore the file or follow the replacement steps above. If a restored older revision is refused, check local retention and pause schedules before disconnecting, comparing and rejoining. A missing file leaves the original publisher’s schedule active.
+A missing file leaves the original publisher’s schedule active. Comparing cannot recreate it while the profile is joined. Ask the storage administrator to restore the file or follow the replacement steps above. Restoring an identical copy changes its Azure ETag. TenuVault accepts that copy automatically unless it already detected a different publisher.
+
+For the same publisher, TenuVault refuses an older revision or different contents with the same revision number. Verify the file with the publisher and check who restored it. If the restored version is the one you intend to use, pause schedules, check local retention and disconnect sync on each affected profile. Choose **Compare with Azure**, verify the coverage and select **Use Azure settings** to rejoin. Resume only the publisher’s schedule.
 
 ### Recover from a retired type
 
