@@ -1,5 +1,5 @@
 import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Loader2, Minus, PencilLine, Plus } from "lucide-react"
 import { FilterChips, SearchInput } from "@desktop/components/FilterControls"
 import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
@@ -159,11 +159,11 @@ const CHANGES: Record<Change, { label: UiKey; tone: string; Icon: typeof Plus }>
 interface MemberChanges { added: string[]; removed: string[]; addedCount: number; removedCount: number }
 
 /** A page can show hundreds of changes. Subscribe to account changes only for reviews the admin opens. */
-function GroupReview({ tenant, baseline, id, plan }: { tenant: BackupTenant; baseline: string; id: string; plan: Plan | null }) {
+function GroupReview({ tenant, baseline, id, plan, onBusyChange }: { tenant: BackupTenant; baseline: string; id: string; plan: Plan | null; onBusyChange: (busy: boolean) => void }) {
   const ui = useUiText()
   const [opened, setOpened] = useState(false)
   return opened
-    ? <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen />
+    ? <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen onBusyChange={onBusyChange} />
     : <GatedButton className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>
 }
 
@@ -193,8 +193,16 @@ function GroupMembers({ credentials, backupId, baseline, groupId }: { credential
 }
 
 /** Inventory browsing reads one bounded window and replaces it on navigation. */
-export function LargeComparison({ credentials, tenantName, plan = null, backupId, baseline, baselineByFolder, folders }: { credentials: BackupTenant["credentials"] & { storageAccountName: string }; tenantName?: string; plan?: Plan | null; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[] }) {
+export function LargeComparison({ credentials, tenantName, plan = null, backupId, baseline, baselineByFolder, folders, onBusyChange }: { credentials: BackupTenant["credentials"] & { storageAccountName: string }; tenantName?: string; plan?: Plan | null; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[]; onBusyChange?: (busy: boolean) => void }) {
   const ui = useUiText()
+  const [busyGroups, setBusyGroups] = useState(0)
+  const groupBusyChanged = useCallback((busy: boolean) => setBusyGroups(count => count + (busy ? 1 : -1)), [])
+  const busy = busyGroups > 0
+  useLayoutEffect(() => {
+    if (!busy || !onBusyChange) return
+    onBusyChange(true)
+    return () => onBusyChange(false)
+  }, [busy, onBusyChange])
   const [folder, setFolder] = useState(folders[0] ?? "")
   const [cursor, setCursor] = useState<[number, number]>([0, 0])
   const [page, setPage] = useState<ComparisonPage | null>(null)
@@ -222,7 +230,9 @@ export function LargeComparison({ credentials, tenantName, plan = null, backupId
       <h2 className="text-lg font-medium tracking-tight text-gray-900">{ui("largeInventory.directoryObjects")}</h2>
       <p className="mt-1 text-gray-500">{ui("largeInventory.comparedSeparately")}</p>
     </div>
-    {folders.length > 1 && <FilterChips label={ui("largeInventory.objectType")} value={folder} onChange={value => { setFolder(value); setCursor([0, 0]) }} options={folders.map(value => ({ value, label: typeLabel(value) }))} />}
+    {folders.length > 1 && <fieldset disabled={busy} className="disabled:opacity-50">
+      <FilterChips label={ui("largeInventory.objectType")} value={folder} onChange={value => { setFolder(value); setCursor([0, 0]) }} options={folders.map(value => ({ value, label: typeLabel(value) }))} />
+    </fieldset>}
     {error && <NoticeCard tone="error" summary={uiKnown(error)} />}
     {!page && !error && <p className="flex items-center gap-2 text-gray-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{ui("largeInventory.comparingObjects")}</p>}
     {page && (page.changes.length === 0
@@ -238,15 +248,15 @@ export function LargeComparison({ credentials, tenantName, plan = null, backupId
               {reviewGroup && change.change === "modified" && <Button variant="outline" size="sm" aria-expanded={expanded === change.id} onClick={() => setExpanded(expanded === change.id ? null : change.id)}>{ui("largeInventory.compareMembers")}</Button>}
             </div>
             {reviewGroup && expanded === change.id && <GroupMembers credentials={credentials} backupId={backupId} baseline={selectedBaseline} groupId={change.id} />}
-            {reviewGroup && <GroupReview tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} />}
+            {reviewGroup && <GroupReview tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} onBusyChange={groupBusyChanged} />}
           </li>
         })}
       </ul>)}
     {page && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-gray-500">
       <p>{ui(paged ? "largeInventory.checkedUnchangedOnPage" : "largeInventory.checkedUnchanged", { examined: number(page.examined), unchanged: number(page.unchanged) })}</p>
       {paged && <div className="flex gap-2">
-        <Button variant="outline" size="sm" disabled={!started} onClick={() => setCursor([0, 0])}>{ui("largeInventory.firstPage")}</Button>
-        <Button variant="outline" size="sm" disabled={!page.next} onClick={() => { if (page.next) setCursor(page.next) }}>{ui("common.nextPage")}</Button>
+        <Button variant="outline" size="sm" disabled={busy || !started} onClick={() => setCursor([0, 0])}>{ui("largeInventory.firstPage")}</Button>
+        <Button variant="outline" size="sm" disabled={busy || !page.next} onClick={() => { if (page.next) setCursor(page.next) }}>{ui("common.nextPage")}</Button>
       </div>}
     </div>}
   </section>

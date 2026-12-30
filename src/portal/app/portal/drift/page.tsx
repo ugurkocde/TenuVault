@@ -209,6 +209,8 @@ export default function DriftDetectionPage() {
   const [revertingDrift, setRevertingDrift] = useState<Drift | null>(null)
   const [assignmentReview, setAssignmentReview] = useState<{ drift: Drift; tenantId?: string; storageAccountName?: string; jobId?: string } | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [groupBusy, setGroupBusy] = useState(false)
+  const [restored, setRestored] = useState(() => new Set<Drift>())
   const [pending, setConfirmDialog] = useState<{
     drift: Drift
     tenantId?: string
@@ -582,7 +584,8 @@ export default function DriftDetectionPage() {
           <DialogDescription>{ui("drift.reviewWithAssignments")} · {restoreTenant.name} · {backupTime(assignmentDrift.fromBackupTimestamp, assignmentDrift.fromBackup)}</DialogDescription>
           {backups.some(backup => backup.id === assignmentDrift.fromBackup)
             ? <RestoreWizard tenant={restoreTenant} backups={backups} initialBackupId={assignmentDrift.fromBackup}
-              driftItem={{ path: `${assignmentDrift.fromBackup}/${assignmentDrift.backupFile}`, id: assignmentDrift.configId }}
+              driftItem={{ path: `${assignmentDrift.fromBackup}/${assignmentDrift.backupFile}`, id: assignmentDrift.configId,
+                onRestored: () => setRestored(previous => new Set(previous).add(assignmentDrift)) }}
               plan={plan} community={plan === "community" || plan === null} copyCandidates={[]} canCopyToTenants={false} onRunningChange={setRestoring} />
             : <NoticeCard tone="error" summary={ui("drift.reviewUnavailable")} />}
         </DialogContent>
@@ -741,6 +744,7 @@ export default function DriftDetectionPage() {
           baseline={pair.baseline}
           comparison={pair.comparison}
           busy={running}
+          compareDisabled={groupBusy}
           latest={latestMode ? null : latestPair}
           onLatest={() => {
             if (!latestPair) return
@@ -769,7 +773,7 @@ export default function DriftDetectionPage() {
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
             {ui("drift.theLastDriftScanFinished")}{result ? ` ${ui("drift.theResultBelowIsFrom")}` : ""}{" "}
-            <button type="button" className="font-medium underline" onClick={() => { if (tenantId) void loadDriftResult(tenantId, true) }}>{ui("common.retry")}</button>
+            <button type="button" disabled={groupBusy} className="font-medium underline" onClick={() => { if (tenantId) void loadDriftResult(tenantId, true) }}>{ui("common.retry")}</button>
           </AlertDescription>
         </Alert>
       )}
@@ -827,7 +831,7 @@ export default function DriftDetectionPage() {
             baseline={result.inventoryBackups?.baseline ?? result.baseline.id}
             backupId={result.inventoryBackups?.comparison ?? result.comparison.id}
             baselineByFolder={result.inventoryBackups ? result.inventoryBackups.baselineByFolder : result.baselineByFolder}
-            folders={result.largeFolders} />}
+            folders={result.largeFolders} onBusyChange={setGroupBusy} />}
           <UnknownComparisonTypes folders={result.unknownTypes} legacyReadFailure={result.legacyReadFailure} warnings={result.warnings} />
           {counts.added > 50 && <NoticeCard summary={ui("drift.thisComparisonFoundManyNew")}
             details={ui("drift.olderBackupsMayNotProvide")} />}
@@ -920,6 +924,12 @@ export default function DriftDetectionPage() {
                           <span className="min-w-0 flex-1">
                             <span className="mb-1 flex flex-wrap items-center gap-2">
                               <span className="font-medium text-gray-900">{drift.configName}</span>
+                              {restored.has(drift) && (
+                                <span className="flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">
+                                  <Check className="h-3 w-3" />
+                                  {ui("drift.policyRestoredSuccessfully")}
+                                </span>
+                              )}
                               {drift.lastRevertedAt && !drift.isRevertDrift && (
                                 <span className="flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">
                                   <Check className="h-3 w-3" />
@@ -1018,7 +1028,7 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRevertAction(drift)}
-                                    disabled={!!denied || revertingDrift === drift || !!blockers.revert}
+                                    disabled={!!denied || groupBusy || revertingDrift === drift || !!blockers.revert}
                                     title={denied || uiKnown(blockers.revert)}
                                   >
                                     <RefreshCw className="h-4 w-4 mr-1" />
@@ -1034,7 +1044,7 @@ export default function DriftDetectionPage() {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRestoreAction(drift)}
-                                    disabled={!!denied || revertingDrift === drift || !!blockers.copy}
+                                    disabled={!!denied || groupBusy || revertingDrift === drift || !!blockers.copy}
                                     title={denied || uiKnown(blockers.copy)}
                                   >
                                     {revertingDrift === drift ? (

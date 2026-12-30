@@ -94,7 +94,7 @@ interface RestoreWizardProps {
   /** Preselected backup, for example from "Restore" in the backup history. */
   initialBackupId: string | null
   /** From Drift, review only the selected baseline policy in its own tenant. */
-  driftItem?: { path: string; id: string }
+  driftItem?: { path: string; id: string; onRestored?: () => void }
   plan?: LicensePlan | null
   community: boolean
   canCopyToTenants: boolean
@@ -741,11 +741,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
     ...(remapCount > 0 ? [ui("restoreWizard.assignmentsForCountMissingEntra", { count: remapCount })] : []),
   ])
 
-  const loadReview = async () => {
+  const loadReview = async (message = "") => {
     clearReview()
     const load = reviewLoad.current
     const current = () => load === reviewLoad.current
-    setReviewError("")
+    setReviewError(message)
     if (copying || (!driftItem && mode !== "replace" && !assignments)) {
       setReview(Object.fromEntries(selectedPaths.map((path) => [path, { blocker: itemByPath.get(path)?.blocker, snapshot: itemByPath.get(path)?.snapshot }])))
       return
@@ -836,6 +836,10 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
     else reviewLoad.current++
   }
 
+  const reportDriftRestore = (outcome: Outcome) => {
+    if (!driftItem || outcome.path !== driftItem.path || !outcome.success || outcome.partial || outcome.approval || outcome.approvalId) return
+    if (outcome.action === "created" || outcome.action === "updated") driftItem.onRestored?.()
+  }
   const progressId = useRef("")
   const run = async (paths: string[], retry = false) => {
     if (!backupId || !paths.length || needsGroupApproval || (!retry && (changesTenant || hasGroupChanges) && !confirmed)) return
@@ -924,6 +928,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
         setGroupWarnings([...resolutionWarnings])
       }
       const outcomes = mergeOutcomes(previous, completed)
+      if (driftItem) completed.forEach(reportDriftRestore)
       const handled = outcomes.filter((outcome) => outcome.success).length
       const failed = outcomes.filter((outcome) => !outcome.success && !outcome.approval && outcome.action !== "skipped").length
       const skipped = outcomes.filter((outcome) => !outcome.success && outcome.action === "skipped").length
@@ -933,9 +938,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
         message: `${restoreSummary(handled, failed, skipped)}${outcomes.some(item => item.approval) ? ` ${ui("restoreWizard.countAwaitingApproval", { count: outcomes.filter(item => item.approval).length })}` : ""}`, results: outcomes })
     } catch (error) {
       if (error instanceof DriftReviewChanged) {
-        clearReview()
-        setReviewError(error.message)
         setStep("review")
+        void loadReview(error.message)
         return
       }
       showPlanError(error)
@@ -992,6 +996,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, driftItem, pla
     <div className="space-y-6">
       {(runService !== null && runService !== service) ? <p role="status" className="text-sm text-gray-500">{ui("restoreWizard.thisRestoreKeepsTheService")}</p> : serviceNotice && <p role="status" className="text-sm text-gray-500">{serviceNotice}</p>}
       <RestoreApprovals key={tenant.credentials.tenantId} tenant={tenant} enabled={usesApproval || !!result?.results.some(outcome => outcome.approval)} revision={approvalRevision} openRevision={approvalOpenRevision} onOutcome={outcome => {
+        reportDriftRestore(outcome)
         setApprovalRevision(value => value + 1)
         setResult(current => {
           const results = mergeOutcomes(current?.results ?? [], [outcome])
