@@ -287,7 +287,7 @@ export class DesktopCopies {
         await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
       } while (this.releasing.get(tenant))
     } catch {
-      // Unpublished holds remain durable for the next poll.
+      console.warn("[copies] Could not release staging holds. Will retry on the next poll.")
     } finally {
       this.releasing.delete(tenant)
     }

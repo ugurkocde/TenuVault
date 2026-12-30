@@ -89,6 +89,7 @@ it.each(["slow", "failed", "concurrent"])("delivers a healthy folder with a %s h
     },
   })
   const scan = vi.spyOn(CopyQueue.prototype, "releaseHolds")
+  const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
   try {
     await mkdir(join(root, "secondary"))
     copies.configure(tenant, { kind: "folder", root: join(root, "secondary") })
@@ -105,6 +106,7 @@ it.each(["slow", "failed", "concurrent"])("delivers a healthy folder with a %s h
     else await delivery
     expect(copies.status(tenant)).toMatchObject({ pending: 0, lastBackup: backupId })
     if (scenario !== "failed") expect(published).toEqual(["previous"])
+    else expect(warning.mock.calls).toEqual([["[copies] Could not release staging holds. Will retry on the next poll."]])
     resume()
     await vi.waitFor(() => {
       expect(published).toEqual(["previous", jobId])
@@ -112,6 +114,7 @@ it.each(["slow", "failed", "concurrent"])("delivers a healthy folder with a %s h
     })
   } finally {
     resume()
+    warning.mockRestore()
     scan.mockRestore()
     await rm(root, { recursive: true, force: true })
   }

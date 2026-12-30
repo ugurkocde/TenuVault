@@ -1,15 +1,17 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
+import { ACCESS_ERRORS } from "../../src/shared/managed-access"
 import { InventoryDialog, LargeComparison } from "../../src/portal/components/backup/large-inventory"
 const reason = vi.hoisted(() => vi.fn<() => string | undefined>())
-vi.mock("@desktop/lib/tenant-access", () => ({ useTenantAccess: () => ({ reason }) }))
+const access = vi.hoisted(() => ({ available: true, message: "" }))
+vi.mock("@desktop/lib/tenant-access", () => ({ useTenantAccess: () => ({ reason, access }) }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 let container: HTMLDivElement
 const credentials = { tenantId: "tenant", storageAccountName: "store", appId: "client", clientSecret: "placeholder" }
-afterEach(() => { reason.mockReset(); if (root) act(() => root!.unmount()); root = undefined; document.body.innerHTML = ""; vi.unstubAllGlobals() })
+afterEach(() => { access.available = true; access.message = ""; reason.mockReset(); if (root) act(() => root!.unmount()); root = undefined; document.body.innerHTML = ""; vi.unstubAllGlobals() })
 async function render(element: ReturnType<typeof createElement>) {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container)
   await act(async () => { root!.render(element) })
@@ -41,23 +43,41 @@ const groups = [{ folder: "Groups", count: 84 }]
 const dialog = (props = {}) => createElement(InventoryDialog, { credentials, backupId: "backup", timestamp: "2026-12-23T10:26:00Z", types: groups, folder: "Groups", onFolderChange: vi.fn(), onClose: vi.fn(), ...props })
 const shown = () => document.querySelector('[role="dialog"]')?.textContent ?? ""
 const button = (label: string) => [...document.querySelectorAll("button")].find(entry => entry.textContent === label)
-it("disables group review without Entra restore rights and closes an open review when rights change", async () => {
+it.each([true, false])("preserves review during an outage and closes it on denial (service reachable=%s)", async reachable => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ changes: [{ id: "team", change: "modified" }], examined: 1, unchanged: 0, next: null })))
   const comparison = () => createElement(LargeComparison, { credentials, plan: "pro", backupId: "new", baseline: "old", folders: ["Groups"] })
   reason.mockReturnValue("Entra restore required")
   await render(comparison())
   expect(reason).toHaveBeenCalledWith("restore", ["entra"])
-  expect(button("Review this group")).toMatchObject({ disabled: true, title: "Entra restore required" })
+  const review = button("Review this group")!
+  expect(review.disabled).toBe(true)
+  expect(document.getElementById(review.getAttribute("aria-describedby")!)?.textContent).toBe("Entra restore required")
   await act(async () => button("Review this group")!.click())
   expect(button("Preview directory changes")).toBeUndefined()
   reason.mockReturnValue(undefined)
   await act(async () => root!.render(comparison()))
   await act(async () => button("Review this group")!.click())
-  expect(button("Preview directory changes")).toBeDefined()
-  reason.mockReturnValue("Entra restore required")
+  const preview = button("Preview directory changes")!
+  let finish!: (response: Response) => void
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => preview.click())
+  access.available = false
+  reason.mockReturnValue("Service unavailable")
+  await act(async () => root!.render(comparison()))
+  expect(button("Preview directory changes")).toBe(preview)
+  expect(preview.disabled).toBe(true)
+  await act(async () => finish(Response.json({ runId: "review", rows: [], more: false })))
+  expect(preview.matches(":disabled")).toBe(true)
+  access.available = reachable
+  access.message = reachable ? "" : ACCESS_ERRORS.denied
+  reason.mockReturnValue(access.message || "Entra restore required")
   await act(async () => root!.render(comparison()))
   expect(button("Preview directory changes")).toBeUndefined()
   expect(button("Review this group")!.disabled).toBe(true)
+  access.available = false
+  access.message = ""
+  await act(async () => root!.render(comparison()))
+  expect(button("Preview directory changes")).toBeUndefined()
 })
 it("reads members on request and reviews the same group from its own category baseline", async () => {
   const calls: any[] = []
