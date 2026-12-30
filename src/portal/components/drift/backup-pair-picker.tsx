@@ -61,6 +61,7 @@ export function BackupPairPicker({
   onCompare,
   onBackUp,
   busy,
+  compareDisabled,
   latest,
   onLatest,
   actionLabel,
@@ -76,6 +77,7 @@ export function BackupPairPicker({
   /** Starts a backup of the tenant, offered when there are too few backups to choose between. */
   onBackUp?: () => void
   busy: boolean
+  compareDisabled?: boolean
   /** The two newest complete backups, offered when another pair is chosen. */
   latest: { baseline: string; comparison: string } | null
   onLatest?: () => void
@@ -128,7 +130,7 @@ export function BackupPairPicker({
           <span className="text-sm text-gray-500">{ui("drift.comparisonNewer")}</span>
           {select("comparison", ui("drift.comparisonBackup"))}
         </label>
-        <Button size="lg" className="bg-coral-600 text-white hover:bg-coral-700 xl:ml-auto" onClick={onCompare} disabled={busy || loading || problem !== null}>
+        <Button size="lg" className="bg-coral-600 text-white hover:bg-coral-700 xl:ml-auto" onClick={onCompare} disabled={busy || compareDisabled || loading || problem !== null}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <GitCompare className="mr-2 h-4 w-4" />}
           {actionLabel ?? ui("common.compare")}
         </Button>

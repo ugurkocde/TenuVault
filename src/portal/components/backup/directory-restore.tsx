@@ -366,10 +366,15 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
 }
 
 /** A bounded page of explicit approvals, outside restore all and row selection. */
-export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro", autoOpen = false }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null; autoOpen?: boolean }) {
+export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro", autoOpen = false, onBusyChange }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null; autoOpen?: boolean; onBusyChange?: (busy: boolean) => void }) {
   const ui = useUiText()
   const gated = !canUse(plan, "directoryRestore")
   const [open, setOpen] = useState(autoOpen), [busy, setBusy] = useState(false)
+  useLayoutEffect(() => {
+    if (!busy || !onBusyChange) return
+    onBusyChange(true)
+    return () => onBusyChange(false)
+  }, [busy, onBusyChange])
   const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false), [candidateId, setCandidateId] = useState("")
   const [review, setReview] = useState<Review | null>(null), [approvals, setApprovals] = useState<Record<string, string[]>>({}), [message, setMessage] = useState("")
   const [objectStep, setObjectStep] = useState<"done" | "present" | null>(null), [relationshipsDone, setRelationshipsDone] = useState(false), [knownName, setKnownName] = useState("")
