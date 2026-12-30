@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   backups: { backups: [{ id: "backup-older", timestamp: "2026-10-15T10:00:00.000Z", status: "Success", totalPolicies: 1 }], loading: false, error: "" },
   result: {
     jobId: "job",
+    largeFolders: [] as string[],
     lastScan: "2026-10-17T10:05:00.000Z",
     backupsAnalyzed: 3,
     baseline: { id: "backup-old", timestamp: "2026-10-16T10:00:00.000Z" },
@@ -67,7 +68,7 @@ vi.mock("../../src/portal/contexts/BackupProgressContext", () => ({ useBackupPro
 vi.mock("../../src/portal/components/drift/revert-progress-modal", () => ({
   RevertProgressModal: () => null,
 }))
-vi.mock("../../src/portal/components/drift/backup-pair-picker", () => ({ BackupPairPicker: () => null }))
+const originalBackups = state.backups.backups
 let root: Root | undefined
 afterEach(() => {
   act(() => root?.unmount())
@@ -76,27 +77,79 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
   state.result.jobId = "job"
+  state.result.largeFolders = []
+  state.backups.backups = originalBackups
   state.tenant.credentials.tenantId = "11111111-1111-4111-8111-111111111111"
   state.tenant.resources.storageAccountName = "tvlocal-synthetic"
 })
 
-it.each(["replace", "wrong ID", "missing hash", "stale", "copy via menu", "copy via radio"])("reviews one policy with assignments from its category baseline (%s)", async scenario => {
+it("keeps comparison controls disabled until the last group panel finishes or unmounts", async () => {
+  state.result.largeFolders = ["Groups", "Devices"]
+  state.backups.backups = [state.result.comparison, state.result.baseline].map(ref => ({ ...ref, status: "Success", totalPolicies: 1 }))
+  const pending: Array<(response: Response) => void> = []
+  vi.stubGlobal("fetch", async (url: string) => url === "/api/restore-directory"
+    ? new Promise<Response>(resolve => pending.push(resolve))
+    : Response.json({ changes: ["a", "b"].map(id => ({ id, change: "removed" })), examined: 2, unchanged: 0, next: [2, 2] }))
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  const render = () => act(async () => root!.render(createElement(MemoryRouter, null, createElement(DriftDetectionPage))))
+  await render()
+  const buttons = (label: string) => [...document.querySelectorAll("button")].filter(b => b.textContent?.trim() === label)
+  await act(async () => buttons("Next page")[0]!.click())
+  await act(async () => buttons("Review this group").forEach(b => b.click()))
+  const previews = buttons("Preview directory changes")
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(b => b.textContent?.includes("Chosen compliance"))!.click())
+  const controls = ["First page", "Next page", "Compare", "Revert", "Restore previous version as copy"].map(label => buttons(label)[0]!)
+  controls.push(...document.querySelectorAll<HTMLButtonElement>('section button[aria-pressed]'))
+  expect(controls).toHaveLength(7)
+  expect(controls.every(b => !b.matches(":disabled"))).toBe(true)
+  await act(async () => previews.forEach(b => b.click()))
+  expect(pending).toHaveLength(2)
+  expect.soft(buttons("Compare")[0]!.querySelector(".animate-spin")).toBeNull()
+  expect.soft(buttons("Back up now")[0]!.disabled).toBe(false)
+  for (const label of ["Baseline backup", "Comparison backup", "Swap baseline and comparison"]) {
+    expect.soft(document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.disabled).toBe(false)
+  }
+  const review = { resource: { id: "a", name: "Team", type: "group" }, privilege: "member", scope: "tenant/group/a",
+    approvals: ["directory-item"], notices: [], changes: [{ property: "present", before: false, after: true }] }
+  await act(async () => pending.shift()!(Response.json({ runId: "a", rows: [{ key: "member", review }] })))
+  expect(controls.every(b => b.matches(":disabled"))).toBe(true)
+  await act(async () => document.querySelector<HTMLInputElement>('section input[type="checkbox"]')!.click())
+  await act(async () => buttons("Execute approved changes or resume page")[0]!.click())
+  await act(async () => pending.shift()!(Response.json({ runId: "b", rows: [] })))
+  expect(buttons("Cancel directory restore")).toHaveLength(1)
+  expect(controls.every(b => b.matches(":disabled"))).toBe(true)
+  await act(async () => pending.shift()!(Response.json({ status: "complete" })))
+  expect(controls.every(b => !b.matches(":disabled"))).toBe(true)
+  await act(async () => previews[0]!.click())
+  expect(buttons("Compare")[0]!.disabled).toBe(true)
+  state.result.largeFolders = []
+  await render()
+  expect(buttons("Compare")[0]!.disabled).toBe(false)
+})
+
+it.each(["replace", "wrong ID", "missing hash", "stale", "stale reload failure", "copy via menu", "copy via radio", "approval", "unrelated approval", "failed", "unchanged"])("reviews one policy with assignments from its category baseline (%s)", async scenario => {
   const path = "backup-older/CompliancePolicies/item.json"
   const copy = scenario.startsWith("copy")
+  const approval = scenario.endsWith("approval")
+  const stale = scenario.startsWith("stale")
   const source = { path, sourceId: "CompliancePolicies-0", sourceHash: "a".repeat(64) }
   const requests: any[] = []
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body))
     if (body.approvalAction === "detect") return Response.json({ enabled: false })
-    if (body.approvalAction === "list") return Response.json({ records: [] })
+    if (body.approvalAction === "list") return Response.json({ records: approval ? [{ id: "request", label: "Policy", status: "approved", operation: "update", stepNumber: 1, totalSteps: 1, canComplete: true }] : [] })
+    if (body.approvalAction === "complete") return Response.json({ outcome: { path: scenario === "approval" ? path : "another.json", success: true, action: "updated" } })
     requests.push({ api: String(input), ...body })
+    if (scenario === "stale reload failure" && requests.length === 4) return Response.json({ error: "Preview unavailable" }, { status: 500 })
     if (String(input) === "/api/restore-preview") return Response.json({
       items: [{ path, folder: "CompliancePolicies", name: "Chosen compliance", live: body.live ? "missing" : undefined,
         driftReview: { ...source, ...(body.live && scenario !== "missing hash" ? { liveHash: null } : {}) }, snapshot: {
         id: scenario === "wrong ID" ? "another" : "CompliancePolicies-0", assignments: [{ target: { groupId: "group" } }],
       } }],
     })
-    if (scenario === "stale") return Response.json({ code: "DRIFT_REVIEW_CHANGED" }, { status: 409 })
+    if (stale && requests.length === 3) return Response.json({ code: "DRIFT_REVIEW_CHANGED" }, { status: 409 })
+    if (approval || scenario === "failed") return Response.json({ details: { results: [{ path, success: false, approval }] } })
+    if (scenario === "unchanged") return Response.json({ details: { results: [{ path, success: true, action: "unchanged" }] } })
     return Response.json({ success: true, details: { restoredCount: 1, results: [{ path, success: true, action: "created" }] } })
   })
   const container = document.body.appendChild(document.createElement("div"))
@@ -135,14 +188,34 @@ it.each(["replace", "wrong ID", "missing hash", "stale", "copy via menu", "copy 
   expect(action.disabled).toBe(true)
   await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
   await act(async () => action.click())
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(stale ? 4 : 3)
   expect(requests[2]).toMatchObject({ api: "/api/restore-backup", mode: copy ? "copy" : "replace", assignments: true, restoreType: "selective",
     driftReview: copy ? source : { ...source, liveHash: null }, selectedPolicies: [copy ? { path } : { path, reviewedTarget: null }] })
   if (copy) expect(requests[2].confirmAssignedCopy).toBe(true)
-  if (scenario === "stale") {
+  const badge = "Policy Restored Successfully!"
+  if (approval) {
+    expect(row.textContent).not.toContain(badge)
+    await click("Waiting for approval")
+    await click("Complete")
+  }
+  if (stale) {
+    expect(row.textContent).not.toContain(badge)
+    expect(requests[3]).toEqual(requests[1])
+    if (scenario === "stale reload failure") {
+      expect(dialog.textContent).toContain("Preview unavailable")
+      expect(dialog.textContent).not.toContain("No changes were made.")
+      return
+    }
     expect(dialog.textContent).toContain("No changes were made. Review the restore again.")
     expect(dialog.textContent).not.toContain("outcome is unknown")
+    const confirm = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    expect(confirm.checked).toBe(false)
+    await act(async () => confirm.click())
+    await click("Restore 1 item")
+    expect(requests[4]?.api).toBe("/api/restore-backup")
   }
+  expect(row.textContent?.includes(badge)).toBe(!["unrelated approval", "failed", "unchanged"].includes(scenario))
+  expect([...container.querySelectorAll("button")].find(b => b.textContent?.includes("Unrelated configuration"))!.textContent).not.toContain(badge)
 })
 
 it.each(["distinct", "duplicate", "changed scan", "changed tenant", "changed storage"])("binds confirmation to the selected drift and context (%s)", async (scenario) => {
