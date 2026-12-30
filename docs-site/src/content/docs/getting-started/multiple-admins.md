@@ -13,6 +13,42 @@ Everyone signs in with their own account. Choose how you want to share backups.
 | [Windows service in operators mode](#share-a-schedule-on-one-windows-computer) | Everyone in one trusted Windows group can manage the service and export its recovery key. Backups run even when everyone signs out. |
 | [Windows service with roles](#give-each-admin-a-role) | People on one host need different rights to view, run, restore or audit backups. The service can read storage for them. |
 
+## Sync backup choices between computers
+
+**Azure settings sync** shares enabled services, optional areas and the saved backup scope across independent Windows and macOS installations. Each profile opts in separately. No shared login or Windows service is required. Sync grants no Windows operator rights and leaves [Windows service](#share-a-schedule-on-one-windows-computer) and [Azure Automation](/backups/cloud/) schedules unchanged.
+
+In [roles mode](#give-each-admin-a-role), only a Windows service Administrator with `config.edit` can read or update the sync document through TenuVault on that computer. The app checks this permission before each storage request. Keep restricted operators out of direct storage roles. The sync file cannot change the Windows service policy, access rules or credentials.
+
+1. On each computer, [connect the same tenant](#set-up-a-second-admin) and choose the **same Azure storage account** for backups. Each admin needs Pro or Enterprise for the tenant, a personal Microsoft sign-in and the [storage roles below](#what-the-admins-share).
+2. Choose the profile that will manage the personal desktop schedule and automatic Azure cleanup. Check its time zone and retention. In **Settings** > **Storage and recovery** > **Azure settings sync**, select the tenant and **Compare with Azure**. Expand **Included** and review the types. If no file exists, choose **Publish and start sync**.
+3. On the other computer, [pause the personal schedule](/backups/schedules/) for this tenant. Open **Azure settings sync**, choose **Compare with Azure**, review both lists and select **Use Azure settings**. Check **Settings** > **Services and permissions** for any missing access.
+
+The profile that first publishes the file owns the desktop schedule and automatic cleanup. Other profiles display its saved schedule and retention and can run manual backups. They never take over automatically, even if the publisher goes offline.
+
+The displayed schedule and cleanup settings belong to the publisher’s desktop profile. The Windows service has its own schedule and retention. Check **Shared administration** and Azure Automation separately. Those jobs and any independent desktop can still run or remove expired backups.
+
+### If the publisher is unavailable
+
+There is no ownership transfer. If the computer is off, use manual backups or bring the original profile back online. To switch to an independent desktop, first retire the old schedule or prevent that computer from accessing storage again. Check the replacement profile’s retention before you disconnect it from sync. Then enable its personal schedule and confirm the next backup in History. The Azure file still names the original publisher. Rejoining as a follower requires pausing the replacement schedule first.
+
+If TenuVault reports a damaged local sync record, it blocks scheduled runs and automatic Azure cleanup. Check retention, disconnect, then compare and rejoin before running backups. A missing record looks like a profile that never joined. After a reset or reinstall, check sync before scheduling backups or starting cleanup.
+
+### Verify with a Windows PC and a Mac
+
+Use a test tenant with Intune enabled and **Everything except apps** selected on both computers.
+
+1. On the publishing PC, open **Backup & Restore** > **Schedule** > **What to back up**. Select **Edit**, choose **Everything** and save.
+2. In **Azure settings sync**, select **Refresh** on the PC, then on the Mac. Check that both show the same new revision.
+3. Reopen **Schedule** on the Mac. Confirm **Everything** is selected and the personal schedule is disabled. Restore the original scope on the PC and refresh both profiles. On the Mac, compare the new Apps exclusion and choose **Use Azure settings**.
+
+This checks settings without starting a backup. Check **Backup History** for completed runs.
+
+### Review changes and disconnect
+
+Any synced profile can update the shared choices. TenuVault checks at startup, after sleep and every minute while running. Removing exclusions can expand coverage automatically. On every receiving computer, review changes to services, optional areas or new exclusions before applying them. Anyone who can write to the container can change the file. Verify unexpected changes with the publishing admin. If both sides changed, compare them before choosing **Use Azure settings** to replace local choices or **Replace shared scope with mine** to update Azure. TenuVault rechecks the revision and Azure ETag. If the file changed during review, compare again. A failed read leaves local choices intact.
+
+Check local retention before selecting **Disconnect**. This profile can resume automatic cleanup and delete shared Azure backups earlier than the publisher would. Disconnect keeps local choices, the Azure file and other profiles’ connections. It neither transfers ownership nor pauses the publisher’s schedule. If you switch admin accounts or app registrations, disconnect and join again.
+
 ## Share a schedule on one Windows computer
 
 An all-users installation keeps settings and sign-ins in separate Windows profiles. Give each operator an individual Windows account. No shared local login is required. Pro and Enterprise operators can manage one tenant schedule from those profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
@@ -192,6 +228,8 @@ To set up the second admin by hand instead:
 
 ## Who is trusted
 
+The settings file is readable JSON at `tenant-metadata/<tenant-id>/backup-settings.json`. Its writers can change future backup coverage. Limit write access to trusted administrators.
+
 Treat write access to backup containers as privileged. An admin may restore configuration from those files, including replacing live policies and restoring supported assignments. Backups in Azure are not encrypted by TenuVault: Azure encrypts them at rest, and your role assignments decide who can read and change them. They can include plain-text secrets. Microsoft masks encrypted OMA-URI values for the read-only Backup Reader. Backups it makes lack those values, even in Azure.
 
 * Grant the blob data roles on the storage account only to the group of admins who need that storage access.
@@ -203,9 +241,9 @@ These settings apply when desktops access storage directly.
 
 | | What it means |
 | --- | --- |
-| Settings | Each profile keeps its own settings. To copy them, use [Import and export](/settings/#import-and-export). |
-| Schedules | Each computer has its own [schedule](/backups/schedules/). To avoid duplicate backups, enable only one schedule for the tenant or use the [shared Windows service](#share-a-schedule-on-one-windows-computer) and pause personal schedules. |
-| Retention | Each computer has its own **Keep backups for** setting. Agree on the same [retention period](/backups/storage/#retention) because a shorter period can remove Azure backups for everyone. |
+| Settings | [Azure settings sync](#sync-backup-choices-between-computers) applies backup choices only. Service access levels, notification destinations and secondary copy locations stay local. For a one-time transfer, use [Import and export](/settings/#import-and-export). |
+| Schedules | Only the publisher can enable a [personal schedule](/backups/schedules/) among synced profiles. Check other profiles, the Windows service and Azure Automation for duplicate runs. |
+| Retention | Each profile keeps its own **Keep backups for** setting. Joined profiles skip automatic cleanup. Coordinate [retention](/backups/storage/#retention) with any profiles outside sync. |
 | Backup Reader | A Backup Reader certificate belongs to one computer. See [Backup Reader for scheduled backups](/backups/backup-reader/). |
 | Sign-in | Each admin's sign-in and token cache stay on their computer. |
 | Recovery key | Needed to open encrypted local backups, encrypted secondary copies and older encrypted Azure backups on another device. Readable JSON copies and current Azure backups need no TenuVault recovery key. See [Encryption and recovery key](/security/encryption/). |

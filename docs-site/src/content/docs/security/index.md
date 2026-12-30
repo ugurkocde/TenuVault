@@ -5,6 +5,8 @@ description: How TenuVault accesses your tenant, where your data goes, and what 
 
 TenuVault Desktop connects directly to Microsoft and the storage you choose. It runs backups and restores without an AI account. Optional features such as alerts, feedback and [Local MCP](/mcp/) can share information with destinations you choose. Review the [network connections and data flows](/security/data-flows/) before enabling them.
 
+[Azure settings sync](/getting-started/multiple-admins/#sync-backup-choices-between-computers) stores readable JSON in your Azure account, including backup scope and the publisher’s personal schedule and retention. Grant **Storage Blob Data Contributor** and account **Reader** only to trusted admins who need direct access. Writers can change future coverage. In Windows roles mode, TenuVault also requires `config.edit`. The file contains no credentials, keys, role assignments, notification settings or service policy. The service runs independently. Desktop ownership never transfers automatically.
+
 ## At a glance
 
 | Question | Answer |
