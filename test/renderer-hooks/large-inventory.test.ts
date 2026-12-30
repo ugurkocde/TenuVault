@@ -1,13 +1,17 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
+import { ACCESS_ERRORS } from "../../src/shared/managed-access"
 import { InventoryDialog, LargeComparison } from "../../src/portal/components/backup/large-inventory"
+const reason = vi.hoisted(() => vi.fn<() => string | undefined>())
+const access = vi.hoisted(() => ({ available: true, message: "" }))
+vi.mock("@desktop/lib/tenant-access", () => ({ useTenantAccess: () => ({ reason, access }) }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 let container: HTMLDivElement
 const credentials = { tenantId: "tenant", storageAccountName: "store", appId: "client", clientSecret: "placeholder" }
-afterEach(() => { if (root) act(() => root!.unmount()); root = undefined; document.body.innerHTML = ""; vi.unstubAllGlobals() })
+afterEach(() => { access.available = true; access.message = ""; reason.mockReset(); if (root) act(() => root!.unmount()); root = undefined; document.body.innerHTML = ""; vi.unstubAllGlobals() })
 async function render(element: ReturnType<typeof createElement>) {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container)
   await act(async () => { root!.render(element) })
@@ -39,6 +43,80 @@ const groups = [{ folder: "Groups", count: 84 }]
 const dialog = (props = {}) => createElement(InventoryDialog, { credentials, backupId: "backup", timestamp: "2026-12-23T10:26:00Z", types: groups, folder: "Groups", onFolderChange: vi.fn(), onClose: vi.fn(), ...props })
 const shown = () => document.querySelector('[role="dialog"]')?.textContent ?? ""
 const button = (label: string) => [...document.querySelectorAll("button")].find(entry => entry.textContent === label)
+it.each([true, false])("preserves review during an outage and closes it on denial (service reachable=%s)", async reachable => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ changes: [{ id: "team", change: "modified" }], examined: 1, unchanged: 0, next: null })))
+  const comparison = () => createElement(LargeComparison, { credentials, plan: "pro", backupId: "new", baseline: "old", folders: ["Groups"] })
+  reason.mockReturnValue("Entra restore required")
+  await render(comparison())
+  expect(reason).toHaveBeenCalledWith("restore", ["entra"])
+  const review = button("Review this group")!
+  expect(review.disabled).toBe(true)
+  expect(document.getElementById(review.getAttribute("aria-describedby")!)?.textContent).toBe("Entra restore required")
+  await act(async () => button("Review this group")!.click())
+  expect(button("Preview directory changes")).toBeUndefined()
+  reason.mockReturnValue(undefined)
+  await act(async () => root!.render(comparison()))
+  await act(async () => button("Review this group")!.click())
+  const preview = button("Preview directory changes")!
+  let finish!: (response: Response) => void
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await act(async () => preview.click())
+  access.available = false
+  reason.mockReturnValue("Service unavailable")
+  await act(async () => root!.render(comparison()))
+  expect(button("Preview directory changes")).toBe(preview)
+  expect(preview.disabled).toBe(true)
+  await act(async () => finish(Response.json({ runId: "review", rows: [], more: false })))
+  expect(preview.matches(":disabled")).toBe(true)
+  access.available = reachable
+  access.message = reachable ? "" : ACCESS_ERRORS.denied
+  reason.mockReturnValue(access.message || "Entra restore required")
+  await act(async () => root!.render(comparison()))
+  expect(button("Preview directory changes")).toBeUndefined()
+  expect(button("Review this group")!.disabled).toBe(true)
+  access.available = false
+  access.message = ""
+  await act(async () => root!.render(comparison()))
+  expect(button("Preview directory changes")).toBeUndefined()
+})
+it.each([
+  [{ cancelled: true }, "Directory restore cancelled"],
+  [{ status: "partial", outcomes: [{ key: "member", state: "applied", targetId: "member-id" }] }, "member-id"],
+] as const)("keeps Cancel and then a read-only result after losing group restore access (%j)", async (result, expected) => {
+  let finish!: (response: Response) => void
+  let acknowledge!: (response: Response) => void
+  const actions: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    const { action } = JSON.parse(init.body)
+    if (!action) return Response.json({ changes: [{ id: "team", change: "modified" }], examined: 1, unchanged: 0 })
+    actions.push(action)
+    if (action === "restore") return new Promise<Response>(resolve => { finish = resolve })
+    if (action === "cancel") return new Promise<Response>(resolve => { acknowledge = resolve })
+    return Response.json({ runId: "run", fingerprint: "bound", rows: [{ key: "member", review: {
+      principal: { id: "p", name: "Member", type: "user" }, resource: { id: "team", name: "Team", type: "group" },
+      privilege: "member", scope: "tenant/group/team", approvals: [], notices: [], changes: [{ property: "present", before: false, after: true }],
+    } }] })
+  }))
+  const comparison = () => createElement(LargeComparison, { credentials, plan: "pro", backupId: "new", baseline: "old", folders: ["Groups"] })
+  await render(comparison())
+  await act(async () => button("Review this group")!.click())
+  await act(async () => button("Preview directory changes")!.click())
+  await act(async () => button("Execute approved changes or resume page")!.click())
+  reason.mockReturnValue("Entra restore required")
+  await act(async () => root!.render(comparison()))
+  await act(async () => button("Cancel directory restore")!.click())
+  expect(actions).toEqual(["preview", "restore", "cancel"])
+  await act(async () => finish(Response.json(result)))
+  await act(async () => acknowledge(Response.json({ cancelled: true })))
+  expect(button("Cancel directory restore")).toBeUndefined()
+  expect(container.textContent).toContain(expected)
+  expect(button("Preview directory changes")).toBeUndefined()
+  expect(button("Execute approved changes or resume page")).toBeUndefined()
+  expect(button("Review this group")).toBeUndefined()
+  await act(async () => button("Close")!.click())
+  expect(container.textContent).not.toContain(expected)
+  expect(button("Review this group")!.disabled).toBe(true)
+})
 it("reads members on request and reviews the same group from its own category baseline", async () => {
   const calls: any[] = []
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {

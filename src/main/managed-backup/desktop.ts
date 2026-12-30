@@ -74,10 +74,11 @@ export class DesktopCopies {
   private outbox?: CopyQueue
   private reading = new Set<string>()
   private delivering = new Map<string, Promise<void>>()
+  private releasing = new Map<string, boolean>()
   constructor(private options: Options) {}
 
   close() {
-    if (this.delivering.size) throw new Error("Wait for active work to finish and try again.")
+    if (this.delivering.size || this.releasing.size) throw new Error("Wait for active work to finish and try again.")
     this.database?.close()
     this.database = undefined
     this.outbox = undefined
@@ -263,7 +264,7 @@ export class DesktopCopies {
 
   async deliver(tenant: string, retry = false, destinationId?: string): Promise<void> {
     // A previous run may have staged every destination before access changed.
-    await this.releaseReadyHolds(tenant)
+    void this.releaseReadyHolds(tenant.toLowerCase())
     await this.options.authorize?.(tenant)
     try {
       await this.deliverAuthorized(tenant, retry, destinationId)
@@ -273,7 +274,23 @@ export class DesktopCopies {
   }
 
   private async releaseReadyHolds(tenant: string) {
-    if (this.options.release) await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+    if (!this.options.release) return
+    // A delivery can finish staging while an earlier publish is still in flight.
+    // Coalesce overlapping requests and recheck the queue's readiness predicate.
+    if (this.releasing.has(tenant)) {
+      this.releasing.set(tenant, true)
+      return
+    }
+    try {
+      do {
+        this.releasing.set(tenant, false)
+        await this.queue.releaseHolds(tenant, () => this.options.keys.existingKeyring(), this.options.release)
+      } while (this.releasing.get(tenant))
+    } catch {
+      console.warn("[copies] Could not release staging holds. Will retry on the next poll.")
+    } finally {
+      this.releasing.delete(tenant)
+    }
   }
 
   private async deliverAuthorized(tenant: string, retry: boolean, destinationId?: string) {
@@ -289,7 +306,7 @@ export class DesktopCopies {
       this.delivering.set(config.id, task)
       return task
     }))
-    await this.releaseReadyHolds(tenant)
+    void this.releaseReadyHolds(tenant.toLowerCase())
     for (const result of results) if (result.status === "rejected") throw result.reason
   }
 

@@ -1,5 +1,5 @@
 import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Loader2, Minus, PencilLine, Plus } from "lucide-react"
 import { FilterChips, SearchInput } from "@desktop/components/FilterControls"
 import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
@@ -9,9 +9,11 @@ import { backupDate } from "~/lib/backup-job-display"
 import { cn } from "~/lib/utils"
 import { typeForFolder } from "../../../shared/intune/registry"
 import { LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS } from "../../../shared/large-backup"
+import { ACCESS_ERRORS } from "../../../shared/managed-access"
 import type { Plan } from "../../../shared/plans"
 import type { BackupTenant } from "./types"
 import { DirectoryRestore } from "./directory-restore"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { GatedButton } from "@desktop/components/PlanGate"
 
 interface SavedObject { id: string; name?: string }
@@ -159,12 +161,27 @@ const CHANGES: Record<Change, { label: UiKey; tone: string; Icon: typeof Plus }>
 interface MemberChanges { added: string[]; removed: string[]; addedCount: number; removedCount: number }
 
 /** A page can show hundreds of changes. Subscribe to account changes only for reviews the admin opens. */
-function GroupReview({ tenant, baseline, id, plan, onBusyChange }: { tenant: BackupTenant; baseline: string; id: string; plan: Plan | null; onBusyChange: (busy: boolean) => void }) {
+function GroupReview({ tenant, baseline, id, plan, denied, unavailable, onBusyChange }: { denied?: string; unavailable: boolean; tenant: BackupTenant; baseline: string; id: string; plan: Plan | null; onBusyChange: (busy: boolean) => void }) {
   const ui = useUiText()
   const [opened, setOpened] = useState(false)
-  return opened
-    ? <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen onBusyChange={onBusyChange} />
-    : <GatedButton className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>
+  const description = useId()
+  const [activity, setActivity] = useState<"idle" | "busy" | "restore">("idle")
+  const [keepResult, setKeepResult] = useState(false)
+  const busy = activity !== "idle"
+  const lostAccess = !!denied && !unavailable
+  useLayoutEffect(() => { if (lostAccess && activity === "restore") setKeepResult(true) }, [lostAccess, activity])
+  const close = lostAccess && !busy && !keepResult
+  useEffect(() => { if (close) setOpened(false) }, [close])
+  const reportBusy = useCallback((value: boolean, restoring: boolean) => { setActivity(restoring ? "restore" : value ? "busy" : "idle"); onBusyChange(value) }, [onBusyChange])
+  return <>
+    {denied && <p id={description} className="ml-11 text-sm text-muted-foreground">{denied}</p>}
+    {opened && !close
+      ? <fieldset disabled={unavailable && !busy && !keepResult} className="min-w-0">
+        <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen active={!keepResult} resultOnly={keepResult && !busy} onBusyChange={reportBusy} />
+        {keepResult && !busy && <Button className="ml-11" size="sm" variant="outline" onClick={() => { setKeepResult(false); setOpened(false) }}>{ui("common.close")}</Button>}
+      </fieldset>
+      : <GatedButton disabled={!!denied} aria-describedby={denied ? description : undefined} className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>}
+  </>
 }
 
 /** Member IDs are read on demand and kept only while this group is open. */
@@ -211,6 +228,9 @@ export function LargeComparison({ credentials, tenantName, plan = null, backupId
   const selectedBaseline = baselineByFolder?.[folder] ?? baseline
   const connection = JSON.stringify(credentials)
   const tenant = credentials.tenantId
+  const { access, reason } = useTenantAccess(tenant)
+  const restoreDenied = reason("restore", ["entra"])
+  const unavailable = access?.available === false && access.message !== ACCESS_ERRORS.denied
   const storage = credentials.storageAccountName
   useEffect(() => { setFolder(folders[0] ?? ""); setCursor([0, 0]); setPage(null) }, [tenant, storage, backupId, baseline, folders.join(",")])
   useEffect(() => {
@@ -248,7 +268,7 @@ export function LargeComparison({ credentials, tenantName, plan = null, backupId
               {reviewGroup && change.change === "modified" && <Button variant="outline" size="sm" aria-expanded={expanded === change.id} onClick={() => setExpanded(expanded === change.id ? null : change.id)}>{ui("largeInventory.compareMembers")}</Button>}
             </div>
             {reviewGroup && expanded === change.id && <GroupMembers credentials={credentials} backupId={backupId} baseline={selectedBaseline} groupId={change.id} />}
-            {reviewGroup && <GroupReview tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} onBusyChange={groupBusyChanged} />}
+            {reviewGroup && <GroupReview denied={restoreDenied} unavailable={unavailable} tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} onBusyChange={groupBusyChanged} />}
           </li>
         })}
       </ul>)}

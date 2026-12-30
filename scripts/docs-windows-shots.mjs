@@ -34,7 +34,7 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
     const m = globalThis.__marketingMock
     const { tenantId } = m.accounts[0]
     m.sharedHistory = () => { m.backups[tenantId] = m.backups[tenantId].map(projection.sharedHistoryRow) }
-    const version = app.getVersion()
+    const version = '0.7.1-nightly.20261229080000'
     const { names, snapshot, activity } = ${JSON.stringify({names, snapshot, activity})}
     const backup = m.backups[tenantId].find(b => b.type === 'scheduled' && b.status === 'Completed')
     m.revision = 3
@@ -181,8 +181,15 @@ export async function captureWindows({ main, send, evaluate, go, click, assertTe
   await assertText('Save shared settings')
   await assertText('Last successful backup')
   await size(1600, 1540)
-  await evaluate(`${card}.scrollIntoView({block:'center', behavior:'instant'})`)
+  // Keep the entire top margin below the sticky Windows title bar.
+  await evaluate(`(() => {
+    const c = ${card}, band = document.querySelector('.tv-window-drag-band')
+    const top = (band?.getBoundingClientRect().height ?? 32) + 18
+    window.scrollBy({top:c.getBoundingClientRect().top - top, behavior:'instant'})
+    if (c.getBoundingClientRect().top - 16 < (band?.getBoundingClientRect().bottom ?? 0)) throw Error('Shared status is behind the title bar')
+  })()`)
   await crop('shared-status')
+  await evaluate(`${card}.scrollIntoView({block:'center', behavior:'instant'})`)
   const checkCopies = async () => {
     const labels = await evaluate(`[...${card}.querySelectorAll('label')].filter(l => l.querySelector('input:checked')).map(l => l.innerText)`)
     for (const name of ['D:\\Backup copies', 'contoso-backups/archive']) {

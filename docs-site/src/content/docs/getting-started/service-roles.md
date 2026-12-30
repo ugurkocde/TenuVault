@@ -311,10 +311,63 @@ The installer names a `switch-…`, `install-…` or `failed-…` folder under `
 
 - **Failed worker state** — A `failed-…` folder preserves changes made during a startup that was rolled back. Check for new queued copies before removing it. Keep this generation separate from the pre-change snapshot.
 - **Cleanup warning after success** — Check the service mode, access and backup history. Once the file lock clears, delete only the snapshot folder named in the warning. Leave the live files in place.
-- **Rollback failure** — Stop the tenant’s service and wait for its worker to exit. Preserve the current files separately under the same restricted permissions. If a move failed, files may be split between the parent directory and a retained folder. Preserve both locations and verify which files belong together before restarting. For a complete pre-change snapshot, restore `deployment.json`, `service.key`, `state.bin`, `managed.sqlite` and its saved sidecars together to the parent directory. Move aside any live `-wal`, `-shm` or `-journal` files absent from that snapshot. Check the previous service registration and Backups folder permissions separately. The snapshot does not contain them.
 - **New data preserved or incomplete snapshot** — The folder may hold the only copy of a newly created key or database. Keep both sets of files and get help identifying the matching set before restarting. Never combine a key and database from different installations.
 
-After recovery, start the service and verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.
+### Recover an interrupted switch or installation
+
+A role switch stops and disables the service before writing `rollback.json` or changing permissions, deployment or registration. A new installation creates a disabled service. The installer renames the manifest to `rollback.started.json` when all changes are in place, before enabling startup. If a checked start fails, it disables and stops the service and restores the pending marker before touching any live data. A verified rollback also retires the pending marker before enabling startup.
+
+**If the service is running and healthy, keep the current state.** Check the mode, permissions, history, latest backup and queue. Leave the live database and keys in place. A `rollback.started.json` or `rollback.complete.json` file does not block future changes. If an earlier installer left a stale `rollback.json` beside a verified healthy service, use the actual snapshot path and run only this command block in elevated PowerShell.
+
+```powershell
+$snapshot = 'C:\ProgramData\TenuVaultBackup-<tenant ID>\switch-<snapshot ID>'
+Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName 'rollback.complete.json' -ErrorAction Stop
+```
+
+**If startup is disabled with a started or completed manifest, or a `switch-…` folder without a manifest**, verify the installed configuration, permissions and files before enabling startup. A switch can stop after disabling startup but before publishing `rollback.json`. A leftover `rollback.tmp` is ignored. Compare live files with saved copies and check the original start mode in the matching trusted manifest (`StartMode`) or the host’s configuration records. The installer defaults to automatic. Use `sc.exe config <service-name> start= <mode>` with `auto`, `delayed-auto`, `demand` (manual) or `disabled` as appropriate. Start the service only if it should be running. Do not replace working data with an older snapshot. If the state is unclear, keep all copies and seek help before making changes.
+
+**If the pending manifest is damaged**, restore a trusted copy if available. Otherwise, compare SHA256 hashes of the live deployment, key, state, database and sidecars with the saved copies. Preserve any differences under the same restricted permissions. Only after verifying the entire set and the registration independently, move the damaged manifest aside under those permissions. If you cannot establish which files belong together, seek help before proceeding.
+
+**Only for a confirmed partial installation or rollback with a pending manifest**, follow these steps.
+
+1. Stop and disable the service if present and wait for its worker to exit. For a failed new installation, use `-Remove` to remove its registration. This leaves the snapshot intact. Installation, updates (including automatic updates) and access changes refuse an unfinished recovery when the files or registration differ.
+2. Keep the snapshot and any `failed-…` folders. **Set aside differing live files and files marked `Absent` first**, under the same restricted permissions. They may contain the failed worker’s only queue. Recover missing originals from a trusted backup. Older snapshots without a manifest require manual verification of the full set.
+3. For each original in `Files`, compare the SHA256 hash at `Path` with `Hash`. Restore missing files from the verified copy at `Saved`. Restore `deployment.json`, `service.key` and `state.bin` before `managed.sqlite` and its saved sidecars. Leave absent sidecars out.
+4. Verify the recorded service command line (`Image`), Backups permissions (`BackupsAcl`) and `StartMode` against your original configuration. Use the actual snapshot path in the first line below. Run the block in elevated Windows PowerShell. It verifies files, restores the existing registration and permissions, marks recovery complete and restarts only if `WasRunning` was true. If the registration was removed, reinstall with the original deployment options after recovery.
+
+```powershell
+$snapshot = 'C:\ProgramData\TenuVaultBackup-<tenant ID>\switch-<snapshot ID>'
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $snapshot -Parent
+$name = Split-Path $root -Leaf
+$r = Get-Content -LiteralPath "$snapshot\rollback.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($r.Files.Count -ne 7) { throw 'Incomplete file list.' }
+foreach ($file in $r.Files) {
+    if ($file.Absent) {
+        if (Test-Path -LiteralPath $file.Path) { throw "Set aside $($file.Path)." }
+    } elseif ((Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -cne $file.Hash) {
+        throw "Check $($file.Path)."
+    }
+}
+$service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+if ($service) {
+    if (!$r.Image -or $service.State -ne 'Stopped' -or $service.StartMode -ne 'Disabled') { throw 'Remove a failed installation or stop and disable the service first.' }
+    $result = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=[string]$r.Image}
+    if ($result.ReturnValue -ne 0) { throw 'Registration change failed.' }
+    $acl = Get-Acl -LiteralPath "$root\Backups"
+    $acl.SetSecurityDescriptorSddlForm($r.BackupsAcl)
+    Set-Acl -LiteralPath "$root\Backups" -AclObject $acl
+    if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $r.Image -or (Get-Acl -LiteralPath "$root\Backups").Sddl -cne $r.BackupsAcl) { throw 'Check registration and permissions.' }
+}
+Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName 'rollback.complete.json'
+if ($service) {
+    & sc.exe config $name start= $r.StartMode
+    if ($LASTEXITCODE) { throw 'Start mode change failed.' }
+    if ($r.WasRunning) { Start-Service -Name $name }
+}
+```
+
+After recovery, verify the mode, assignments and access to an existing backup. Delete the retained folder and temporary recovery copies once you have verified recovery.
 
 ## Troubleshoot by message
 
