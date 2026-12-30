@@ -51,7 +51,7 @@ const stableDetails = [ 'operationId', 'runId', 'backupId', 'backupFolder', 'ori
 const fixedActions = new Set([
   'Desktop operation', 'Change desktop access', 'Windows service activity', 'Accept audit gap', 'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused', 'Write failed',
   'Export tenant documentation', 'Export period evidence', 'Export scheduled documentation',
-  'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
+  'Sync Azure backup settings', 'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
   'Activate license', 'Replace license', 'Remove license', 'Change license sharing', 'Change retention',
   'Change storage', 'Change schedule', 'Change sign-in method', 'Change app sign-in',
   'Start backup', 'Download backup', 'Complete backup', 'Restore backup in place', 'Restore backup as policy copies',

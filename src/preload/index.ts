@@ -129,7 +129,7 @@ const bridge: TenuVaultPreloadBridge = {
     verifyAzureStorage: (tenantId, clientId, storageAccountName, wizardId) =>
       invoke("backups:verifyAzureStorage", tenantId, clientId, storageAccountName, wizardId),
     scope: (tenantId) => invoke("backups:scope", tenantId),
-    setScope: (tenantId, scope) => invoke("backups:setScope", tenantId, scope),
+    setScope: (tenantId, scope, scopeVersion) => invoke("backups:setScope", tenantId, scope, scopeVersion),
     failedAttempts: (tenantId) => invoke("backups:failedAttempts", tenantId),
     liveRuns: (tenantId) => invoke("backups:liveRuns", tenantId),
     onFinished: (listener) => subscribe("backups:finished", listener),
@@ -235,6 +235,7 @@ const bridge: TenuVaultPreloadBridge = {
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
   settingsTransfer: {
+    azure: (tenant, request) => invoke("settings:azure", tenant, request),
     joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),
     import: (appearance) => invoke("settings:import", appearance),

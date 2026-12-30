@@ -64,7 +64,7 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
   }
 }
 
-type Change = "Remove Backup Reader" | "Change desktop access" | "Change MCP settings" | "Start tenant trial" | "Release license" | "Change shared schedule and retention" | "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
+type Change = "Sync Azure backup settings" | "Remove Backup Reader" | "Change desktop access" | "Change MCP settings" | "Start tenant trial" | "Release license" | "Change shared schedule and retention" | "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
   "Change retention" | "Change schedule" | "Change storage" | "Change sign-in method" | "Change app sign-in"
 
 export async function auditChange<T>(ids: string[], action: Change, run: () => T | Promise<T>,

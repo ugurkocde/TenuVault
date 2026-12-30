@@ -274,7 +274,7 @@ export class AccessGate {
         shared ? status?.workloads ?? WORKLOADS : channel === "documentation:preview" ? requestWorkloads(first as Body) :
         channel === "documentation:configure" ? requestWorkloads(second as Body) : undefined
       await this.check(id, rule === "schedule.edit" && can(status?.rights, "config.edit") ? "config.edit" : rule, scopes,
-        channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index", true)
+        channel === "settings:azure" || channel.includes("export") || channel === "backups:runManaged" || channel === "backups:managed" && (second as Body)?.action === "index", true)
     }
   }
 

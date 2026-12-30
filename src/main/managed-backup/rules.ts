@@ -12,7 +12,7 @@ add("delegated", `api backups:importArchive settings:apply documentation:save do
   mcp:resolveAction mcp:refreshActionGates`)
 add("config.edit", `backupReader:deliverAudit backupReader:prepare backupReader:verify backupReader:cancelRenewal
   backupReader:exportCertificate backupReader:exportScript backupReader:remove services:setEnabled
-  services:setArea services:setAccess services:confirmAddition backups:setScope backups:chooseFolder
+  services:setArea services:setAccess services:confirmAddition settings:azure backups:setScope backups:chooseFolder
   auth:appMetadataRemoval`)
 add("status", `backupReader:status health:report health:check health:acknowledge backups:inventoryProblem backups:scope
   backups:retention services:status settings:joinManaged backups:managed schedules:refusals

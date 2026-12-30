@@ -70,6 +70,7 @@ function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () =>
     RefusalLog, LATE_SLOT_MS: 60_000, emitLateBackup: async () => {},
     appStore: { get: () => null, set: vi.fn() },
     mainWindow: null,
+    azureSettings: { follower: vi.fn(() => false) },
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
     azureBackupBlocker: () => undefined,
@@ -106,7 +107,7 @@ function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () =>
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),
   ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean, slot?: string) => Promise<ScheduledRunResult>
-  return { run, start, engine, dispatch }
+  return { run, start, engine, dispatch, follower: dependencies.azureSettings.follower }
 }
 
 function windowFixture(loading = false) {
@@ -643,4 +644,23 @@ it("records and notifies a service refusal once per scheduled slot across restar
   expect(new FailedAttemptLog(store).list(tenant.tenantId)).toHaveLength(2)
   expect(notifications.created).toHaveLength(2)
   expect(token).not.toHaveBeenCalled()
+})
+
+it("checks for a join while a due slot waits for entitlement", async () => {
+  const fixture = unattendedFixture(async () => { throw new Error("unexpected token") })
+  fixture.follower.mockReturnValueOnce(false).mockReturnValue(true)
+  const result = await fixture.run(tenant.tenantId, "scheduled")
+  expect(fixture.start).not.toHaveBeenCalled()
+  expect(result.message).toContain("Another profile")
+})
+
+it("does not restart a cancelled manual job as a scheduled follower", async () => {
+  const { run, start, engine, follower } = unattendedFixture(() => new Promise<string>(() => {}))
+  const manual = engine.start({ tenantId: tenant.tenantId, clientId: "app", storageAccountName: localStorageAccountName(tenant.tenantId), trigger: "manual" })
+  const scheduled = run(tenant.tenantId, "scheduled")
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+  follower.mockReturnValue(true)
+  engine.cancel(manual.id)
+  expect((await scheduled).status).toBe("Cancelled")
+  expect(start).toHaveBeenCalledTimes(2)
 })
