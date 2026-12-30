@@ -3409,7 +3409,9 @@
       "anotherProfileManagesTheSchedule": "Another profile manages the schedule for this tenant in Azure.",
       "anotherProfileManagesThisSchedule": "Another profile manages this schedule. Review Azure settings sync in Storage and recovery.",
       "backupChoicesChangedCloseThis": "Backup choices changed. Close this editor, reopen it and review the current scope.",
-      "thisProfilesSyncRecordIsDamaged": "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery."
+      "thisProfilesSyncRecordIsDamaged": "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery.",
+      "theAzureSettingsFileNames": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file.",
+      "couldNotConfirmAzureSettings": "Could not confirm Azure settings ownership"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -14906,8 +14908,9 @@
     "title": "Azure settings sync",
     "damaged": "This profile’s sync record is damaged. Desktop scheduling and Azure cleanup are blocked. Check local retention, then disconnect and rejoin before running backups.",
     "authority": "These are the publisher’s personal desktop settings. The Windows service has its own schedule and retention. If the publishing computer is offline, nobody takes over automatically. To run independently, first retire the old schedule, check local retention and disconnect this profile. Ownership stays with the publisher.",
-    "replaced": "Another profile took over this schedule. Pause the personal schedule and review Azure settings sync.",
-    "update": "Update the app to understand these backup choices. Sync is paused and your local choices are unchanged.",
-    "republish": "The previous Azure file is missing. Publishing makes this profile responsible for scheduling and cleanup. First retire the previous publisher and check retention."
+    "replaced": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file. Pause your schedule, compare the choices and select Use Azure settings after verification.",
+    "update": "Update the app to recognize these backup choices. If a type was retired, ask the publisher to remove it from the shared file. Local choices are unchanged.",
+    "republish": "The previous Azure file is missing. Publishing makes this profile responsible for scheduling and cleanup. First retire the previous publisher and check retention.",
+    "missing": "The Azure settings file is missing. Ask the publisher to restore the file or coordinate a new publication. Check retention before disconnecting to republish."
   }
 }

@@ -1050,7 +1050,8 @@ async function bootstrap(): Promise<void> {
     // Whose sign-in the run reads with is noted as it starts, so its outcomes are credited to that sign-in.
     // Noted as the job is queued, with the tokens it captured, so a reader renewed during the wait is not credited.
     onQueued: (job, request) => {
-      if (azureSettings.follower(job.tenantId, job.storageAccountName)) followerRuns.add(job.id)
+      if (azureSettings.follower(job.tenantId, job.storageAccountName) ||
+        (headless && request?.trigger === "scheduled" && azureSettings.holdClosedAppCleanup(job.tenantId, job.storageAccountName))) followerRuns.add(job.id)
       if (!job.retryOf) {
         health.runStarted(job, request)
         try {
@@ -1765,9 +1766,9 @@ async function bootstrap(): Promise<void> {
     const blockedSchedule = () => {
       const problem = azureSettings.localStatus(tenantId).problem
       const message = problem === "damaged" ? "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery."
-        : problem === "replaced" ? "Another profile took over this schedule. Pause the personal schedule and review Azure settings sync."
+        : problem === "replaced" ? "The Azure settings file names a different publisher. If you did not expect this, check who changed the file."
           : "Another profile manages the schedule for this tenant in Azure."
-      if ((problem === "damaged" || problem === "replaced") && failedAttempts.record({ tenantId, trigger, slot, message, accessRefused: true })) {
+      if (failedAttempts.record({ tenantId, trigger, slot, message, accessRefused: true })) {
         notifyFailure(tenantId, profile.name, message, trigger)
       }
       return { status: "Failed" as const, message }
@@ -2246,7 +2247,11 @@ async function bootstrap(): Promise<void> {
   const azureSettings: AzureSettings = new AzureSettings({
     store: appStore, modules: moduleSettings, scopes, fetch: bridgedFetch,
     canRefresh: tenant => gate.canEditConfig(tenant, false),
-    replaced: tenant => { for (const id of engine.liveRuns(tenant)) followerRuns.add(id) },
+    replaced: tenant => {
+      for (const id of engine.liveRuns(tenant)) followerRuns.add(id)
+      notifyAndOpen(tenantProfile(tenant)?.name ?? say("This tenant"),
+        say("The Azure settings file names a different publisher. If you did not expect this, check who changed the file."))
+    },
     authorize: tenant => gate.check(tenant, "config.edit", undefined, true),
     connection: tenant => {
       const profile = tenantProfile(tenant)
@@ -4047,8 +4052,11 @@ async function bootstrap(): Promise<void> {
       schedulesReady,
       tick: async () => {
         await initialReconciliation
-        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()
-        else logScheduledRun?.("No enabled closed-app schedules")
+        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) {
+          const due = scheduler.stored().filter(schedule => scheduler.isDue(schedule)).map(schedule => schedule.tenantId)
+          await azureSettings.refreshDue(due).catch(() => logScheduledRun?.("Could not confirm Azure settings ownership"))
+          await scheduler.tick()
+        } else logScheduledRun?.("No enabled closed-app schedules")
       },
       drain: async () => {
         await scheduler.drain()

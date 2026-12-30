@@ -3409,7 +3409,9 @@
       "anotherProfileManagesTheSchedule": "Bu kiracının Azure zamanlamasını başka bir profil yönetiyor.",
       "anotherProfileManagesThisSchedule": "Bu zamanlamayı başka bir profil yönetiyor. Depolama ve kurtarma bölümünde Azure ayarları eşitlemesini inceleyin.",
       "backupChoicesChangedCloseThis": "Yedekleme seçimleri değişti. Bu düzenleyiciyi kapatıp yeniden açın ve geçerli kapsamı gözden geçirin.",
-      "thisProfilesSyncRecordIsDamaged": "Bu profilin eşitleme kaydı bozuk. Depolama ve kurtarma bölümünde Azure ayarları eşitlemesini kontrol edin."
+      "thisProfilesSyncRecordIsDamaged": "Bu profilin eşitleme kaydı bozuk. Depolama ve kurtarma bölümünde Azure ayarları eşitlemesini kontrol edin.",
+      "theAzureSettingsFileNames": "Azure ayarları dosyasında farklı bir yayımlayan profil belirtiliyor. Bunu beklemiyorsanız dosyayı kimin değiştirdiğini kontrol edin.",
+      "couldNotConfirmAzureSettings": "Azure ayarlarının sahibi doğrulanamadı"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -14906,8 +14908,9 @@
     "title": "Azure ayarlarını eşitleme",
     "damaged": "Bu profilin eşitleme kaydı bozuk. Masaüstü zamanlaması ve Azure temizliği engellendi. Yerel saklama süresini kontrol edin, bağlantıyı kesin ve yedek almadan önce yeniden katılın.",
     "authority": "Bunlar yayımlayan profilin kişisel masaüstü ayarlarıdır. Windows hizmetinin kendi zamanlaması ve saklama süresi vardır. Yayımlayan bilgisayar çevrimdışıysa kimse otomatik olarak devralmaz. Bağımsız çalışmak için önce eski zamanlamayı devre dışı bırakın, yerel saklama süresini kontrol edin ve bu profilin bağlantısını kesin. Sahip değişmez.",
-    "replaced": "Bu zamanlamayı başka bir profil devraldı. Kişisel zamanlamayı duraklatın ve Azure ayarları eşitlemesini inceleyin.",
-    "update": "Bu yedekleme seçeneklerini tanımak için uygulamayı güncelleyin. Eşitleme duraklatıldı ve yerel seçimleriniz korundu.",
-    "republish": "Önceki Azure dosyası eksik. Yayımlarsanız zamanlamayı ve temizliği bu profil yönetir. Önce eski profili devre dışı bırakın ve saklama süresini kontrol edin."
+    "replaced": "Azure ayarları dosyasında farklı bir yayımlayan profil belirtiliyor. Bunu beklemiyorsanız dosyayı kimin değiştirdiğini kontrol edin. Zamanlamanızı duraklatın, seçenekleri karşılaştırın ve doğruladıktan sonra Azure ayarlarını kullanın.",
+    "update": "Bu yedekleme seçeneklerini tanımak için uygulamayı güncelleyin. Bir tür kullanımdan kaldırıldıysa yayımlayan kişiden bu türü paylaşılan dosyadan kaldırmasını isteyin. Yerel seçimleriniz korundu.",
+    "republish": "Önceki Azure dosyası eksik. Yayımlarsanız zamanlamayı ve temizliği bu profil yönetir. Önce eski profili devre dışı bırakın ve saklama süresini kontrol edin.",
+    "missing": "Azure ayarları dosyası eksik. Yayımlayan kişiden dosyayı geri yüklemesini isteyin veya yeniden yayımlamayı birlikte planlayın. Yeniden yayımlamak için bağlantıyı kesmeden önce saklama süresini kontrol edin."
   }
 }

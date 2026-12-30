@@ -24,7 +24,7 @@ export function suggestedSchedule(tenantId: string, plan: Plan | null): Schedule
 export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: string; plan: Plan | null; local: boolean }) {
   const ui = useUiText()
   const [schedule, setSchedule] = useState<string | null>(null)
-  const [syncNotice, setSyncNotice] = useState<"member" | "damaged">()
+  const [syncNotice, setSyncNotice] = useState<"member" | "damaged" | "replaced">()
   const [scheduling, setScheduling] = useState(false)
   const [scheduleError, setScheduleError] = useState("")
   const [recoverySaved, setRecoverySaved] = useState<boolean | null>(null)
@@ -42,7 +42,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     setSyncNotice(undefined)
     if (!local) {
       void bridge.settingsTransfer?.azureStatus?.(tenantId).then(status => {
-        if (active && status.enabled && !status.owner) setSyncNotice(status.problem === "damaged" ? "damaged" : "member")
+        if (active && status.enabled && !status.owner) setSyncNotice(status.problem === "damaged" || status.problem === "replaced" ? status.problem : "member")
       }).catch(() => undefined)
     }
     if (local) {
@@ -85,7 +85,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
   return (
     <section aria-label={ui("onboarding.nextSteps")} className="space-y-2">
       <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
-        {syncNotice ? <p role="status">{ui(syncNotice === "damaged" ? "azureSync.damaged" : "azureSync.member")}</p> : schedule
+        {syncNotice ? <p role="status">{ui(syncNotice === "damaged" ? "azureSync.damaged" : syncNotice === "replaced" ? "azureSync.replaced" : "azureSync.member")}</p> : schedule
           ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.automaticBackupsAreOnSchedule", { schedule })}</p>
           : <button type="button" className={onboardingLink} onClick={() => void turnOn()} title={reason("backup.run")} disabled={!!reason("backup.run") || scheduling || plan === null}>
               {scheduling ? ui("onboarding.turningOnBackups") : suggestion.frequency === "daily" ? ui("common.turnOnDailyBackups") : ui("onboarding.turnOnWeeklyBackups")}

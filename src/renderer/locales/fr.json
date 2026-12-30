@@ -3409,7 +3409,9 @@
       "anotherProfileManagesTheSchedule": "Un autre profil gère la planification de ce locataire dans Azure.",
       "anotherProfileManagesThisSchedule": "Un autre profil gère cette planification. Vérifiez la synchronisation des paramètres Azure dans Stockage et récupération.",
       "backupChoicesChangedCloseThis": "Les choix de sauvegarde ont changé. Fermez cet éditeur, rouvrez-le et vérifiez le périmètre actuel.",
-      "thisProfilesSyncRecordIsDamaged": "L’enregistrement de synchronisation de ce profil est endommagé. Vérifiez la synchronisation des paramètres Azure dans Stockage et récupération."
+      "thisProfilesSyncRecordIsDamaged": "L’enregistrement de synchronisation de ce profil est endommagé. Vérifiez la synchronisation des paramètres Azure dans Stockage et récupération.",
+      "theAzureSettingsFileNames": "Le fichier de paramètres Azure indique un autre profil de publication. Si ce changement est inattendu, vérifiez qui a modifié le fichier.",
+      "couldNotConfirmAzureSettings": "Impossible de confirmer le propriétaire des paramètres Azure"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Une affectation d'appareil inclut ce PC.",
@@ -14906,8 +14908,9 @@
     "title": "Synchronisation des paramètres Azure",
     "damaged": "L’enregistrement de synchronisation de ce profil est endommagé. La planification du bureau et le nettoyage Azure sont bloqués. Vérifiez la rétention locale, déconnectez ce profil et rejoignez à nouveau la synchronisation avant toute sauvegarde.",
     "authority": "Ces paramètres personnels concernent le bureau du profil qui les a publiés. Le service Windows a sa propre planification et sa propre rétention. Si l’ordinateur de publication est hors ligne, personne ne prend automatiquement le relais. Pour fonctionner séparément, désactivez d’abord l’ancienne planification, vérifiez la rétention locale et déconnectez ce profil. Le propriétaire reste le même.",
-    "replaced": "Un autre profil a repris cette planification. Suspendez la planification personnelle et vérifiez la synchronisation des paramètres Azure.",
-    "update": "Mettez à jour l’application pour reconnaître ces choix de sauvegarde. La synchronisation est suspendue et vos choix locaux sont conservés.",
-    "republish": "Le fichier Azure précédent est introuvable. En publiant, ce profil prend en charge la planification et le nettoyage. Désactivez d’abord l’ancien profil et vérifiez la rétention."
+    "replaced": "Le fichier de paramètres Azure indique un autre profil de publication. Si ce changement est inattendu, vérifiez qui a modifié le fichier. Suspendez votre planification, comparez les choix et, après vérification, utilisez les paramètres Azure.",
+    "update": "Mettez à jour l’application pour reconnaître ces choix de sauvegarde. Si un type a été retiré, demandez à la personne qui a publié le fichier partagé de le supprimer de ce fichier. Vos choix locaux sont conservés.",
+    "republish": "Le fichier Azure précédent est introuvable. En publiant, ce profil prend en charge la planification et le nettoyage. Désactivez d’abord l’ancien profil et vérifiez la rétention.",
+    "missing": "Le fichier de paramètres Azure est introuvable. Demandez à la personne qui l’a publié de le restaurer ou organisez une nouvelle publication. Vérifiez la rétention avant de déconnecter le profil pour republier."
   }
 }

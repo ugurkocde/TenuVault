@@ -674,9 +674,9 @@ it.each(["damaged", "replaced", undefined])("reports blocked sync schedules once
   const before = notifications.created.length
   for (const retry of [false, true]) {
     const result = await fixture.run(tenant.tenantId, "scheduled", retry, slot)
-    expect(result.message).toContain(problem === "damaged" ? "damaged" : problem === "replaced" ? "took over" : "Another profile")
+    expect(result.message).toContain(problem === "damaged" ? "damaged" : problem === "replaced" ? "different publisher" : "Another profile")
   }
   expect(fixture.start).not.toHaveBeenCalled()
-  expect(fixture.attempts.list(tenant.tenantId)).toHaveLength(problem ? 1 : 0)
-  expect(notifications.created.length - before).toBe(problem ? 1 : 0)
+  expect(fixture.attempts.list(tenant.tenantId)).toHaveLength(1)
+  expect(notifications.created.length - before).toBe(1)
 })

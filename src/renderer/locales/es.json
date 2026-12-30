@@ -3407,9 +3407,11 @@
       "chooseASecondaryDestination": "Elige un destino secundario.",
       "copyServiceHistoryIsUnavailable": "No se puede copiar el historial del servicio en modo de roles. Abra las copias compartidas en Historial.",
       "anotherProfileManagesTheSchedule": "Otro perfil gestiona la programación de este inquilino en Azure.",
-      "anotherProfileManagesThisSchedule": "Otro perfil gestiona esta programación. Revisa la sincronización de la configuración de Azure en Almacenamiento y recuperación.",
-      "backupChoicesChangedCloseThis": "Las opciones de copia de seguridad han cambiado. Cierra este editor, vuelve a abrirlo y revisa el alcance actual.",
-      "thisProfilesSyncRecordIsDamaged": "El registro de sincronización de este perfil está dañado. Revise la sincronización de ajustes de Azure en Almacenamiento y recuperación."
+      "anotherProfileManagesThisSchedule": "Otro perfil gestiona esta programación. Revise la sincronización de ajustes de Azure en Almacenamiento y recuperación.",
+      "backupChoicesChangedCloseThis": "Las opciones de copia de seguridad han cambiado. Cierre este editor, vuelva a abrirlo y revise el alcance actual.",
+      "thisProfilesSyncRecordIsDamaged": "El registro de sincronización de este perfil está dañado. Revise la sincronización de ajustes de Azure en Almacenamiento y recuperación.",
+      "theAzureSettingsFileNames": "El archivo de ajustes de Azure indica otro perfil de publicación. Si no esperaba este cambio, compruebe quién modificó el archivo.",
+      "couldNotConfirmAzureSettings": "No se pudo confirmar la propiedad de los ajustes de Azure"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Una asignación de dispositivos incluye este PC.",
@@ -9486,7 +9488,7 @@
       "typesInTheFileAre": "Esta versión no conoce {{1}} tipos del archivo, por lo que se excluyen.",
       "updatesOnThisComputerAre": "Su organización administra las actualizaciones de este equipo.",
       "whatIsBackedUp": "{{1}}: qué se incluye en la copia de seguridad",
-      "chooseAnAzureSettingsAction": "Elige una acción para la configuración de Azure."
+      "chooseAnAzureSettingsAction": "Elija una acción para los ajustes de Azure."
     },
     "setupDiagnostics": {
       "invalidSetupDiagnosticsEvent": "Evento de diagnóstico de la configuración inicial no válido.",
@@ -14906,8 +14908,9 @@
     "title": "Sincronización de ajustes en Azure",
     "damaged": "El registro de sincronización de este perfil está dañado. La programación de escritorio y la limpieza de Azure están bloqueadas. Revise la retención local, desconecte el perfil y vuelva a unirse antes de hacer copias.",
     "authority": "Estos son los ajustes personales de escritorio de quien publicó la configuración. El servicio de Windows tiene su propia programación y retención. Si el equipo que publicó está sin conexión, nadie toma el relevo automáticamente. Para operar por separado, desactive primero la programación anterior, revise la retención local y desconecte este perfil. El propietario no cambia.",
-    "replaced": "Otro perfil asumió esta programación. Pause la programación personal y revise la sincronización de ajustes de Azure.",
-    "update": "Actualice la aplicación para reconocer estas opciones de copia. La sincronización está en pausa y se mantienen las opciones locales.",
-    "republish": "Falta el archivo anterior de Azure. Al publicar, este perfil asume la programación y la limpieza. Desactive primero el perfil anterior y revise la retención."
+    "replaced": "El archivo de ajustes de Azure indica otro perfil de publicación. Si no esperaba este cambio, compruebe quién modificó el archivo. Pause su programación, compare las opciones y, tras verificarlas, seleccione Usar los ajustes de Azure.",
+    "update": "Actualice la aplicación para reconocer estas opciones de copia. Si se retiró un tipo, pida a quien publicó el archivo compartido que lo quite. Se conservan las opciones locales.",
+    "republish": "Falta el archivo anterior de Azure. Al publicar, este perfil asume la programación y la limpieza. Desactive primero el perfil anterior y revise la retención.",
+    "missing": "Falta el archivo de ajustes de Azure. Pida a quien lo publicó que lo restaure o coordine una nueva publicación. Revise la retención antes de desconectar el perfil para volver a publicar."
   }
 }

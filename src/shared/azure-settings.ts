@@ -26,7 +26,7 @@ export interface AzureSettingsStatus {
   revision?: number
   updated?: string
   policy?: AzureDesktopPolicy
-  problem?: "review" | "access" | "schedule" | "changed" | "invalid" | "busy" | "damaged" | "replaced" | "update"
+  problem?: "review" | "access" | "schedule" | "changed" | "invalid" | "busy" | "damaged" | "replaced" | "update" | "missing"
   preview?: {
     acceptOnly?: boolean
     republish?: boolean

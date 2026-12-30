@@ -77,7 +77,7 @@ function sameCoverage(a: AzureCoverage | undefined, b: AzureCoverage | undefined
   return a && b ? isDeepStrictEqual(sorted(a), sorted(b)) : a === b
 }
 
-function checkedCoverage(input: AzureCoverage): AzureCoverage {
+function recognizedCoverage(input: AzureCoverage): AzureCoverage {
   const scope = normalizeScope(input.scope)
   const services = MODULES.filter(m => !m.switchable || input.selection.services.includes(m.id))
   const selection = {
@@ -85,6 +85,11 @@ function checkedCoverage(input: AzureCoverage): AzureCoverage {
     areas: Object.fromEntries(services.map(m => [m.id,
       m.areas.filter(a => a.optIn && input.selection.areas?.[m.id]?.includes(a.id)).map(a => a.id)])),
   }
+  return { scope, selection }
+}
+
+function checkedCoverage(input: AzureCoverage): AzureCoverage {
+  const { scope, selection } = recognizedCoverage(input)
   if (!sameCoverage(input, { scope, selection })) throw new SyncError("update")
   if (!includedTypes(scope, selection).length) throw new SyncError("invalid")
   return { scope, selection }
@@ -116,6 +121,7 @@ function needsReview(from: AzureCoverage, to: AzureCoverage) {
 
 /** The account and actor come from the connected profile. IPC supplies only a tenant and a reviewed decision. */
 export class AzureSettings {
+  private readonly confirmed = new Set<string>()
   private readonly working = new Set<string>()
   private readonly problems = new Map<string, Problem>()
   constructor(private readonly options: Options) {}
@@ -183,6 +189,32 @@ export class AzureSettings {
     }
   }
 
+  /** All due profiles share one deadline, including token acquisition and service checks.
+   * A closed-app launch reads ownership only. Interactive sync handles edits and reviews. */
+  async refreshDue(tenants: string[]) {
+    this.confirmed.clear()
+    const due = tenants.filter(id => this.localStatus(id).owner)
+    if (!due.length) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.allSettled(due.map(async id => {
+          if (this.options.canRefresh && !await this.options.canRefresh(id)) return
+          if (!controller.signal.aborted) await this.run(id, { action: "refresh" }, controller.signal)
+        })),
+        new Promise<void>(resolve => {
+          timer = setTimeout(() => { controller.abort(); resolve() }, 5_000)
+        }),
+      ])
+    } finally { clearTimeout(timer) }
+  }
+
+  holdClosedAppCleanup(id: string, account: string) {
+    const tenant = id.toLowerCase()
+    return validAccount(account) && this.status(tenant, account).enabled && !this.confirmed.has(key(tenant, account))
+  }
+
   /** Background work does not acquire tokens or contact storage until this profile explicitly joins. */
   async tick(tenants: string[]) {
     for (const tenant of tenants) {
@@ -197,7 +229,7 @@ export class AzureSettings {
     }
   }
 
-  async run(id: string, request: AzureSettingsAction): Promise<AzureSettingsStatus> {
+  async run(id: string, request: AzureSettingsAction, deadline?: AbortSignal): Promise<AzureSettingsStatus> {
     if (!isGuid(id)) throw new Error("Choose a tenant.")
     if (!request || !["status", "review", "refresh", "disconnect", "accept", "publish"].includes(request.action)) {
       throw new Error("Choose an Azure settings action.")
@@ -214,14 +246,16 @@ export class AzureSettings {
         this.disconnect(tenant, account)
         return this.status(tenant, account)
       }
-      return await this.exchange(tenant, connection, request)
+      return await this.exchange(tenant, connection, request, deadline)
     } catch (error) {
-      this.problems.set(tenant, error instanceof SyncError ? error.problem : "access")
-      return this.status(tenant, account)
+      const problem = error instanceof SyncError ? error.problem : "access"
+      this.problems.set(tenant, problem)
+      const status = this.status(tenant, account)
+      return status.problem === "damaged" ? status : { ...status, problem }
     } finally { this.working.delete(tenant) }
   }
 
-  private async exchange(tenant: string, connection: Connection, request: AzureSettingsAction): Promise<AzureSettingsStatus> {
+  private async exchange(tenant: string, connection: Connection, request: AzureSettingsAction, deadline?: AbortSignal): Promise<AzureSettingsStatus> {
     const { account, clientId, homeAccountId } = connection
     const { store, scopes, modules } = this.options
     const name = key(tenant, account)
@@ -232,16 +266,18 @@ export class AzureSettings {
     if (saved && identity !== saved.identity) throw new SyncError("changed")
     const original = store.get(name)
     const check = () => {
+      deadline?.throwIfAborted()
       if (store.get(name) !== original || !isDeepStrictEqual(connection, this.options.connection(tenant))) throw new SyncError("changed")
     }
     const token = await this.options.token(tenant, clientId)
     const url = `https://${account}.blob.core.windows.net/tenant-metadata`
     const path = `/${tenant}/backup-settings.json`
     const send = async (suffix: string, method: "GET" | "PUT", headers?: Record<string, string>, body?: string) => {
+      deadline?.throwIfAborted()
       await this.options.authorize(tenant)
       check()
       return this.options.fetch(url + suffix, {
-        method, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000), body,
+        method, redirect: "error", cache: "no-store", signal: deadline ?? AbortSignal.timeout(15_000), body,
         headers: { Authorization: "Bearer " + token, "x-ms-date": new Date().toUTCString(), "x-ms-version": "2021-12-02", ...headers },
       })
     }
@@ -262,8 +298,8 @@ export class AzureSettings {
       if (saved && !saved.replaced && saved.document.owner !== document.owner) {
         // A new publisher starts a new revision sequence. Stop cleanup even for
         // jobs already in progress, before exposing a review or waiting for idle.
-        this.options.replaced?.(tenant)
         store.set(name, JSON.stringify({ identity, document, etag, replaced: true }))
+        this.options.replaced?.(tenant)
         throw new SyncError("replaced")
       }
       if (!coverage) throw new SyncError("update")
@@ -271,23 +307,29 @@ export class AzureSettings {
     }
     const remote = await read()
     check()
+    if (saved && !remote) throw new SyncError("missing")
     if (saved?.replaced && request.action !== "review" && request.action !== "accept") throw new SyncError("replaced")
-    if (saved && !remote) throw new SyncError("changed")
     if (saved && remote && !saved.replaced) {
-      checkedCoverage(saved.document.coverage)
       const revision = remote.document.revision
       if (revision < saved.document.revision || (revision === saved.document.revision && remote.etag !== saved.etag)) {
         throw new SyncError("changed")
       }
     }
     const owner = !remote || this.own(tenant, account, remote.document)
+    if (deadline) {
+      if (saved && remote && owner) this.confirmed.add(name)
+      return this.status(tenant, account)
+    }
+    // An obsolete baseline cannot establish which side changed. Only a reviewed
+    // acceptance may replace it, even when today's local and remote choices match.
+    const obsolete = !!saved && !saved.replaced && !sameCoverage(saved.document.coverage, recognizedCoverage(saved.document.coverage))
     const local = checkedCoverage({ scope: scopes.get(tenant).scope, selection: modules.selection(tenant) })
     const personal = checkedPolicy(this.options.policy(tenant), tenant)
     const policy = owner ? personal : remote!.document.policy
     const review = digest([identity, account, local, personal, remote?.etag, saved?.etag])
     const preview = (problem?: Problem): AzureSettingsStatus => ({
       ...this.status(tenant, account), owner, problem, revision: remote?.document.revision, updated: remote?.document.updated,
-      preview: { id: review, acceptOnly: saved?.replaced, republish: !remote && !!store.get(name + ".previous"), local, remote: remote?.document.coverage, policy },
+      preview: { id: review, acceptOnly: saved?.replaced || obsolete, republish: !remote && !!store.get(name + ".previous"), local, remote: remote?.document.coverage, policy },
     })
     if (!owner && personal.schedule?.enabled) throw new SyncError("schedule")
     if (request.action === "review") return preview()
@@ -296,7 +338,8 @@ export class AzureSettings {
     const same = sameCoverage(remote?.document.coverage, local)
     const editedHere = !sameCoverage(saved?.document.coverage, local)
     const editedThere = !sameCoverage(saved?.document.coverage, remote?.document.coverage)
-    if (automatic && !same && editedThere && (editedHere || needsReview(local, remote!.document.coverage))) {
+    if (obsolete && request.action === "publish") throw new SyncError("review")
+    if (automatic && (obsolete || (!same && editedThere && (editedHere || needsReview(local, remote!.document.coverage))))) {
       this.problems.set(tenant, "review")
       return preview("review")
     }

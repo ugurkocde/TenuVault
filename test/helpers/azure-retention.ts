@@ -13,7 +13,7 @@ export function desktopRetention(azureSettings: AzureSettings, runStarted: () =>
     copies: { waiting: () => false, configs: () => ids.map(id => ({ id })) }, headless: true,
     health: { runStarted },
   }) as {
-    onQueued(job: { id: string; tenantId: string; storageAccountName: string }): void
+    onQueued(job: { id: string; tenantId: string; storageAccountName: string }, request?: { trigger: "scheduled" }): void
     holdRetention(tenant: string, jobId: string): boolean
   }
   return { hooks, destinations }

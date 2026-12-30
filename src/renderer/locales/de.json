@@ -3409,7 +3409,9 @@
       "anotherProfileManagesTheSchedule": "Ein anderes Profil verwaltet den Zeitplan für diesen Mandanten in Azure.",
       "anotherProfileManagesThisSchedule": "Ein anderes Profil verwaltet diesen Zeitplan. Prüfen Sie die Synchronisierung der Azure-Einstellungen unter „Speicher und Wiederherstellung“.",
       "backupChoicesChangedCloseThis": "Die Sicherungsauswahl hat sich geändert. Schließen Sie diesen Editor, öffnen Sie ihn erneut und prüfen Sie den aktuellen Umfang.",
-      "thisProfilesSyncRecordIsDamaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Prüfen Sie die Azure-Einstellungssynchronisierung unter Speicher und Wiederherstellung."
+      "thisProfilesSyncRecordIsDamaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Prüfen Sie die Azure-Einstellungssynchronisierung unter Speicher und Wiederherstellung.",
+      "theAzureSettingsFileNames": "Die Azure-Einstellungsdatei nennt ein anderes Herausgeberprofil. Falls Sie das nicht erwartet haben, prüfen Sie, wer die Datei geändert hat.",
+      "couldNotConfirmAzureSettings": "Das Herausgeberprofil der Azure-Einstellungen konnte nicht bestätigt werden"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -14906,8 +14908,9 @@
     "title": "Azure-Einstellungen synchronisieren",
     "damaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Desktopzeitplan und Azure-Bereinigung sind gesperrt. Prüfen Sie die lokale Aufbewahrung, trennen Sie die Verbindung und treten Sie vor der nächsten Sicherung erneut bei.",
     "authority": "Dies sind die persönlichen Desktopeinstellungen des veröffentlichenden Profils. Der Windows-Dienst hat einen eigenen Zeitplan und eigene Aufbewahrungsregeln. Ist der veröffentlichende Computer offline, übernimmt niemand automatisch. Für den unabhängigen Betrieb deaktivieren Sie zuerst den alten Zeitplan, prüfen die lokale Aufbewahrung und trennen dieses Profil. Der Besitzer bleibt unverändert.",
-    "replaced": "Ein anderes Profil hat diesen Zeitplan übernommen. Pausieren Sie den persönlichen Zeitplan und prüfen Sie die Azure-Einstellungssynchronisierung.",
-    "update": "Aktualisieren Sie die App für diese Sicherungsoptionen. Die Synchronisierung ist pausiert. Ihre lokale Auswahl bleibt erhalten.",
-    "republish": "Die bisherige Azure-Datei fehlt. Durch die Veröffentlichung übernimmt dieses Profil Zeitplan und Bereinigung. Deaktivieren Sie zuerst das bisherige Profil und prüfen Sie die Aufbewahrung."
+    "replaced": "Die Azure-Einstellungsdatei nennt ein anderes Herausgeberprofil. Falls Sie das nicht erwartet haben, prüfen Sie, wer die Datei geändert hat. Pausieren Sie Ihren Zeitplan, vergleichen Sie die Auswahl und übernehmen Sie nach der Prüfung die Azure-Einstellungen.",
+    "update": "Aktualisieren Sie die App für diese Sicherungsoptionen. Falls ein Typ eingestellt wurde, bitten Sie den Herausgeber, ihn aus der gemeinsamen Datei zu entfernen. Ihre lokale Auswahl bleibt erhalten.",
+    "republish": "Die bisherige Azure-Datei fehlt. Durch die Veröffentlichung übernimmt dieses Profil Zeitplan und Bereinigung. Deaktivieren Sie zuerst das bisherige Profil und prüfen Sie die Aufbewahrung.",
+    "missing": "Die Azure-Einstellungsdatei fehlt. Bitten Sie den Herausgeber um Wiederherstellung oder stimmen Sie eine neue Veröffentlichung ab. Prüfen Sie die Aufbewahrung, bevor Sie die Verbindung dafür trennen."
   }
 }

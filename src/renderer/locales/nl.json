@@ -3409,7 +3409,9 @@
       "anotherProfileManagesTheSchedule": "Een ander profiel beheert het schema voor deze tenant in Azure.",
       "anotherProfileManagesThisSchedule": "Een ander profiel beheert dit schema. Controleer de synchronisatie van Azure-instellingen onder Opslag en herstel.",
       "backupChoicesChangedCloseThis": "De back-upkeuzes zijn gewijzigd. Sluit deze editor, open deze opnieuw en controleer het huidige bereik.",
-      "thisProfilesSyncRecordIsDamaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Controleer de synchronisatie van Azure-instellingen bij Opslag en herstel."
+      "thisProfilesSyncRecordIsDamaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Controleer de synchronisatie van Azure-instellingen bij Opslag en herstel.",
+      "theAzureSettingsFileNames": "Het Azure-instellingenbestand vermeldt een ander publicerend profiel. Controleer wie het bestand heeft gewijzigd als u dit niet verwachtte.",
+      "couldNotConfirmAzureSettings": "Kon het eigendom van de Azure-instellingen niet bevestigen"
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -14906,8 +14908,9 @@
     "title": "Azure-instellingen synchroniseren",
     "damaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Desktopplanning en opschoning in Azure zijn geblokkeerd. Controleer de lokale bewaartermijn, verbreek de verbinding en sluit opnieuw aan voordat u back-ups maakt.",
     "authority": "Dit zijn de persoonlijke desktopinstellingen van het publicerende profiel. De Windows-service heeft een eigen planning en bewaartermijn. Als de publicerende computer offline is, neemt niemand het automatisch over. Schakel voor zelfstandig gebruik eerst de oude planning uit, controleer de lokale bewaartermijn en koppel dit profiel los. De eigenaar blijft dezelfde.",
-    "replaced": "Een ander profiel heeft deze planning overgenomen. Pauzeer de persoonlijke planning en controleer de synchronisatie van Azure-instellingen.",
-    "update": "Werk de app bij om deze back-upkeuzes te herkennen. De synchronisatie is gepauzeerd en uw lokale keuzes blijven behouden.",
-    "republish": "Het vorige Azure-bestand ontbreekt. Na publicatie beheert dit profiel de planning en opschoning. Schakel eerst het vorige profiel uit en controleer de bewaartermijn."
+    "replaced": "Het Azure-instellingenbestand vermeldt een ander publicerend profiel. Controleer wie het bestand heeft gewijzigd als u dit niet verwachtte. Pauzeer uw planning, vergelijk de keuzes en gebruik na controle de Azure-instellingen.",
+    "update": "Werk de app bij om deze back-upkeuzes te herkennen. Als een type is vervallen, vraagt u de uitgever het uit het gedeelde bestand te verwijderen. Uw lokale keuzes blijven behouden.",
+    "republish": "Het vorige Azure-bestand ontbreekt. Na publicatie beheert dit profiel de planning en opschoning. Schakel eerst het vorige profiel uit en controleer de bewaartermijn.",
+    "missing": "Het Azure-instellingenbestand ontbreekt. Vraag de uitgever het te herstellen of spreek af wie opnieuw publiceert. Controleer de bewaartermijn voordat u het profiel loskoppelt om opnieuw te publiceren."
   }
 }
