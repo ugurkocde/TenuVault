@@ -8,13 +8,13 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const scheduleState = vi.hoisted(() => ({ saved: true, current: [] as unknown[], set: vi.fn(async () => []) }))
-const syncStatus = vi.hoisted(() => vi.fn(async () => ({ account: "stcontoso", enabled: false, owner: false })))
+const syncStatus = vi.hoisted(() => vi.fn(async (): Promise<import("../../src/shared/azure-settings").AzureLocalStatus> => ({ account: "stcontoso", enabled: false, owner: false })))
 const licenseStatus = vi.hoisted(() => ({ current: null as unknown }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
     schedules: { set: scheduleState.set },
-    settingsTransfer: { azure: syncStatus },
+    settingsTransfer: { azureStatus: syncStatus },
     app: { info: async () => ({ version: "1.0.0", platform: "darwin", trayIconLoaded: true }) },
     preferences: { get: async () => ({ startAtLogin: false, keepRunningInTray: true, retentionDays: 30, autoUpdate: true, nightlyUpdates: false, autoUpdateManaged: false }), set: async () => ({}) },
     backgroundLaunch: { status: async () => ({ supported: true, installed: false }) },
@@ -161,4 +161,13 @@ it("links a joined Azure profile to the correct settings without offering a seco
   const label = [...document.querySelectorAll("label")].find(item => item.textContent?.includes("Back up Contoso automatically"))
   expect(label?.querySelector("input")?.disabled).toBe(true)
   expect(document.querySelector('a[href$="#azure-settings-sync"]')?.getAttribute("href")).toBe("/portal/settings?section=storage&tenant=tenant#azure-settings-sync")
+})
+
+it("explains a damaged sync record instead of attributing the schedule to another profile", async () => {
+  licenseStatus.current = statusFor("pro")
+  syncStatus.mockResolvedValueOnce({ problem: "damaged", account: "stcontoso", enabled: true, owner: false })
+  const tenant = { name: "Contoso", credentials: { tenantId: "tenant" }, resources: { storageAccountName: "stcontoso" } } as import("~/contexts/TenantContext").Tenant
+  await azureRadio({ tenant })
+  expect(document.body.textContent).toContain("sync record is damaged")
+  expect(document.body.textContent).not.toContain("The publishing profile manages")
 })

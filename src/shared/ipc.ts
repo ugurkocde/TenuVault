@@ -942,6 +942,7 @@ export interface TenuVaultBridge {
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
   settingsTransfer: {
+    azureStatus: (tenant: string) => Promise<import("./azure-settings").AzureLocalStatus>
     azure: (tenant: string, request: import("./azure-settings").AzureSettingsAction) => Promise<import("./azure-settings").AzureSettingsStatus>
     joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */

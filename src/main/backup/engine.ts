@@ -242,6 +242,8 @@ export interface BackupEngineDeps {
   prepareCopy?: (intent: CopyIntent) => void
   copyConfigured?: (job: BackupJob) => boolean | Promise<boolean>
   holdRetention?: (tenant: string, jobId: string) => boolean
+  /** A desktop that loses cleanup ownership must stop even a partially deleted folder. */
+  retentionRevoked?: (jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
   containerPolicyDays?: (tenant: string, account: string, container: string, signal: AbortSignal) => Promise<number | undefined>
@@ -1856,7 +1858,7 @@ export class BackupEngine {
         if (mixed && committedLargeManifest) {
           unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days, tiers)
         }
-        const checkRule = () => { if (retentionRule() !== plannedRule) throw new RetentionSettingsError() }
+        const checkRule = () => { if (this.deps.retentionRevoked?.(job.id) || retentionRule() !== plannedRule) throw new RetentionSettingsError() }
         const beforeDelete = () => {
           checkClock()
           checkRule()
@@ -3613,6 +3615,7 @@ export class BackupEngine {
             if (localStorage) await verifyReplacements(unit.replacements)
             let attempts = 0
             const beforeAttempt = () => {
+              if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
               if (begun || deleted > 0) return
               checkRule()
               if (attempts++ && unit.displacing?.length) throw new DeleteDeferredError()
@@ -3808,7 +3811,9 @@ export class BackupEngine {
 
   private async clearUntrustedTime(job: BackupJob, storage: BlobWriter, folder: string, signal: AbortSignal): Promise<"cleared" | "protected" | "failed"> {
     try {
-      await storage.delete(untrustedTimeMarker(folder))
+      await storage.delete(untrustedTimeMarker(folder), undefined, undefined, undefined, () => {
+        if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
+      })
       return "cleared"
     } catch (error) {
       signal.throwIfAborted()

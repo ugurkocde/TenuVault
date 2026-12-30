@@ -3408,7 +3408,8 @@
       "copyServiceHistoryIsUnavailable": "Copy service history is unavailable in roles mode. Open shared backups in History.",
       "anotherProfileManagesTheSchedule": "Another profile manages the schedule for this tenant in Azure.",
       "anotherProfileManagesThisSchedule": "Another profile manages this schedule. Review Azure settings sync in Storage and recovery.",
-      "backupChoicesChangedCloseThis": "Backup choices changed. Close this editor, reopen it and review the current scope."
+      "backupChoicesChangedCloseThis": "Backup choices changed. Close this editor, reopen it and review the current scope.",
+      "thisProfilesSyncRecordIsDamaged": "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -14904,6 +14905,9 @@
     "schedule": "Pause this profile’s personal schedule before joining.",
     "title": "Azure settings sync",
     "damaged": "This profile’s sync record is damaged. Desktop scheduling and Azure cleanup are blocked. Check local retention, then disconnect and rejoin before running backups.",
-    "authority": "These are the publisher’s personal desktop settings. The Windows service has its own schedule and retention. If the publishing computer is offline, nobody takes over automatically. To run independently, first retire the old schedule, check local retention and disconnect this profile. Ownership stays with the publisher."
+    "authority": "These are the publisher’s personal desktop settings. The Windows service has its own schedule and retention. If the publishing computer is offline, nobody takes over automatically. To run independently, first retire the old schedule, check local retention and disconnect this profile. Ownership stays with the publisher.",
+    "replaced": "Another profile took over this schedule. Pause the personal schedule and review Azure settings sync.",
+    "update": "Update the app to understand these backup choices. Sync is paused and your local choices are unchanged.",
+    "republish": "The previous Azure file is missing. Publishing makes this profile responsible for scheduling and cleanup. First retire the previous publisher and check retention."
   }
 }

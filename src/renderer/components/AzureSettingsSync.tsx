@@ -14,6 +14,7 @@ import { retentionTierSummary } from "../lib/retention-text"
 import { describeRecurrence } from "../lib/schedules"
 
 const problems = {
+  replaced: uiSource("azureSync.replaced"), update: uiSource("azureSync.update"),
   damaged: uiSource("azureSync.damaged"),
   access: uiSource("azureSync.access"), review: uiSource("azureSync.review"), invalid: uiSource("azureSync.invalid"),
   changed: uiSource("azureSync.changed"), busy: uiSource("azureSync.busy"), schedule: uiSource("azureSync.schedule"),
@@ -53,13 +54,26 @@ function TenantSync({ tenant, active }: { tenant: string; active: boolean }) {
   }, [tenant])
   useEffect(() => {
     if (!active || denied) return
-    void run({ action: "status" })
-  }, [active, denied, run])
+    let current = true
+    void bridge.settingsTransfer.azureStatus(tenant).then(local => {
+      if (!current) return
+      if (local.enabled && !local.problem) void run({ action: "status" })
+      else setStatus(local)
+    }).catch(() => { if (current) setStatus({ account: "", enabled: false, owner: false, problem: "access" }) })
+    return () => { current = false }
+  }, [active, denied, run, tenant])
   useEffect(() => {
     if (!active || denied || busy || !status?.enabled || status.preview) return
-    const timer = setInterval(() => void run({ action: "status" }), 15_000)
-    return () => clearInterval(timer)
-  }, [active, busy, denied, run, status])
+    let current = true
+    const timer = setInterval(() => {
+      void bridge.settingsTransfer.azureStatus(tenant).then(local => {
+        if (!current) return
+        if (!local.enabled || local.owner !== status.owner || local.account !== status.account || local.problem) setStatus(local)
+        else if (status.problem) void run({ action: "status" })
+      }).catch(() => undefined)
+    }, 15_000)
+    return () => { current = false; clearInterval(timer) }
+  }, [active, busy, denied, run, status, tenant])
   if (denied) return <p role="status">{denied}</p>
   if (!status) return <p role="status">{ui("common.loading")}</p>
   const { preview, enabled } = status
@@ -81,12 +95,13 @@ function TenantSync({ tenant, active }: { tenant: string; active: boolean }) {
         <Coverage label={ui("settings.onThisComputer")} value={preview.local} compare={preview.remote} />
         {preview.remote && <Coverage label={ui("settings.azureStorageAccount", { account: status.account })} value={preview.remote} compare={preview.local} />}
       </div>
+      {preview.republish && <p role="alert" className="font-medium">{ui("azureSync.republish")}</p>}
       <p>{ui("azureSync.consent")}</p>
     </>}
     <div className="flex flex-wrap gap-2">
       {preview ? <>
         {preview.remote && <Button size="sm" onClick={() => void run({ action: "accept", review: preview.id })}>{ui("azureSync.accept")}</Button>}
-        {(!preview.remote || enabled) && <Button variant={preview.remote ? "outline" : "default"} size="sm" onClick={() => void run({ action: "publish", review: preview.id })}>
+        {(!preview.remote || enabled && !preview.acceptOnly) && <Button variant={preview.remote ? "outline" : "default"} size="sm" onClick={() => void run({ action: "publish", review: preview.id })}>
           {preview.remote ? ui("azureSync.replace") : ui("azureSync.publish")}</Button>}
         <Button size="sm" variant="ghost" onClick={() => void run({ action: "status" })}>{ui("common.cancel")}</Button>
       </> : <>

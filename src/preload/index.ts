@@ -235,6 +235,7 @@ const bridge: TenuVaultPreloadBridge = {
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
   settingsTransfer: {
+    azureStatus: tenant => invoke("settings:azureStatus", tenant),
     azure: (tenant, request) => invoke("settings:azure", tenant, request),
     joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),

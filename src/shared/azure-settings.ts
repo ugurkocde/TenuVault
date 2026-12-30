@@ -26,11 +26,15 @@ export interface AzureSettingsStatus {
   revision?: number
   updated?: string
   policy?: AzureDesktopPolicy
-  problem?: "review" | "access" | "schedule" | "changed" | "invalid" | "busy" | "damaged"
+  problem?: "review" | "access" | "schedule" | "changed" | "invalid" | "busy" | "damaged" | "replaced" | "update"
   preview?: {
+    acceptOnly?: boolean
+    republish?: boolean
     id: string
     local: AzureCoverage
     remote?: AzureCoverage
     policy: AzureDesktopPolicy
   }
 }
+
+export type AzureLocalStatus = Pick<AzureSettingsStatus, "account" | "enabled" | "owner" | "problem">

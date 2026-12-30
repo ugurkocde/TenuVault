@@ -4,8 +4,11 @@ import { runInNewContext } from "node:vm"
 import { expect, it, vi } from "vitest"
 import { BackupScopes } from "../src/main/backup/scopes"
 import { ModuleSettings } from "../src/main/services/settings"
+import { AccessGate } from "../src/main/managed-backup/gate"
+import { effectiveRights, WORKLOADS } from "../src/shared/managed-access"
 import { AzureSettings } from "../src/main/settings-transfer/azure"
 import type { AzureDesktopPolicy } from "../src/shared/azure-settings"
+import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { includedTypes, normalizeScope } from "../src/shared/intune/scope"
 import { memoryStore } from "./helpers"
 
@@ -34,19 +37,20 @@ function blob() {
     }
     return value ? new Response(value, { headers: { etag } }) : new Response(null, { status: 404, headers: { "x-ms-error-code": "BlobNotFound" } })
   })
-  return { fetch, read: () => JSON.parse(value), replace(text: string) { value = text; tag++ }, race() { race = true },
+  return { fetch, reset() { value = ""; tag = 0 }, read: () => JSON.parse(value), replace(text: string) { value = text; tag++ }, race() { race = true },
     duringWrite(fn: () => void) { beforeWrite = fn }, offline() { offline = true } }
 }
 
-function profile(remote: ReturnType<typeof blob>, admin: string) {
-  const store = memoryStore()
+function profile(remote: ReturnType<typeof blob>, admin: string, store = memoryStore(), gate?: AccessGate) {
   const modules = new ModuleSettings(store)
   const scopes = new BackupScopes(store)
   const policy: AzureDesktopPolicy = { retentionDays: 60, retentionMonths: 6, retentionYears: 2, schedule: null }
   const login = { clientId, account: "teststore", homeAccountId: admin }
   const token = vi.fn(async () => "delegated")
   const allowed = { value: true }
+  const replaced = vi.fn()
   const sync = new AzureSettings({
+    replaced, canRefresh: gate && (id => gate.canEditConfig(id, false)),
     authorize: async () => { if (!allowed.value) throw new Error("denied") },
     store, modules, scopes, connection: () => ({ ...login }), token, fetch: remote.fetch,
     changed: vi.fn(), policy: () => policy, busy: () => false, audit: (_, run) => run(),
@@ -54,7 +58,7 @@ function profile(remote: ReturnType<typeof blob>, admin: string) {
   const review = async () => (await sync.run(tenant, { action: "review" })).preview!.id
   const choose = async (action: "accept" | "publish") => sync.run(tenant, { action, review: await review() })
   const refresh = () => sync.run(tenant, { action: "refresh" })
-  return { allowed, sync, modules, scopes, token, policy, login, choose, refresh, review, store }
+  return { allowed, replaced, sync, modules, scopes, token, policy, login, choose, refresh, review, store }
 }
 
 it("keeps opted-out profiles offline, binds the tenant, and publishes only the approved settings", async () => {
@@ -177,7 +181,7 @@ it("blocks cross-tenant, unexpected, oversized, rolled back, missing and unreada
   await user.choose("publish")
   const doc = remote.read()
   for (const bad of [{ ...doc, tenant: clientId }, { ...doc, token: "PRIVATE" }, { ...doc, owner: "unknown" },
-    { ...doc, coverage: { ...doc.coverage, scope: { excluded: ["UnknownType"] } } }]) {
+    { ...doc, coverage: { ...doc.coverage, scope: { excluded: [null] } } }]) {
     remote.replace(JSON.stringify(bad))
     expect(await user.refresh()).toMatchObject({ problem: "invalid" })
   }
@@ -256,4 +260,111 @@ it("rechecks access before a conditional update and its verification read", asyn
   remote.duringWrite(() => { user.allowed.value = false })
   expect(await user.refresh()).toMatchObject({ problem: "access", revision: 1 })
   expect(remote.fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "PUT"])
+})
+
+it("retires the old owner only after seeing a valid new publisher and persists the hold until review", async () => {
+  const remote = blob()
+  const a = profile(remote, "A"), b = profile(remote, "B")
+  await a.choose("publish")
+  await b.choose("accept")
+  const original = remote.read()
+  remote.replace(JSON.stringify({ ...original, owner: clientId, extra: true }))
+  expect(await a.refresh()).toMatchObject({ problem: "invalid", owner: true })
+  remote.replace("")
+  expect(await a.refresh()).toMatchObject({ problem: "changed", owner: true })
+  expect(a.replaced).not.toHaveBeenCalled()
+  await b.sync.run(tenant, { action: "disconnect" })
+  const review = await b.sync.run(tenant, { action: "review" })
+  expect(review.preview?.republish).toBe(true)
+  // The missing blob starts a fresh ETag sequence.
+  remote.reset()
+  expect(await b.choose("publish")).toMatchObject({ owner: true, revision: 1 })
+  a.policy.schedule = { tenantId: tenant, enabled: true, frequency: "daily", time: "07:00" }
+  expect(await a.refresh()).toMatchObject({ problem: "replaced", owner: false })
+  expect(a.replaced).toHaveBeenCalledWith(tenant)
+  const restart = profile(remote, "A", a.store)
+  expect(restart.sync.localStatus(tenant)).toEqual({ enabled: true, account: "teststore", owner: false, problem: "replaced" })
+  expect(restart.sync.follower(tenant, "teststore")).toBe(true)
+  expect(await restart.refresh()).toMatchObject({ problem: "replaced" })
+  expect(await restart.choose("accept")).toMatchObject({ owner: false, enabled: true, problem: undefined })
+  expect((await b.refresh()).owner).toBe(true)
+})
+
+it("keeps ownership and the wire selection across reordering and retirement of an excluded type", async () => {
+  const remote = blob()
+  const a = profile(remote, "A"), b = profile(remote, "B")
+  a.scopes.set(tenant, { excluded: ["Apps", "DeviceConfigurations"] })
+  await a.choose("publish")
+  await b.choose("accept")
+  const snapshot = remote.read()
+  const types = [...INTUNE_TYPES]
+  try {
+    INTUNE_TYPES.reverse()
+    for (const user of [a, b]) expect(await user.refresh()).toMatchObject({ revision: 1, problem: undefined })
+    INTUNE_TYPES.splice(INTUNE_TYPES.findIndex(type => type.folder === "Apps"), 1)
+    for (const user of [a, b]) {
+      expect(user.sync.follower(tenant, "teststore")).toBe(user === b)
+      expect(await user.refresh()).toMatchObject({ problem: "update", owner: user === a })
+    }
+    expect(remote.read()).toEqual(snapshot)
+  } finally { INTUNE_TYPES.splice(0, INTUNE_TYPES.length, ...types) }
+  expect((await a.refresh()).problem).toBeUndefined()
+})
+
+it("does not overwrite unfamiliar exclusions, areas or services when two versions edit the same file", async () => {
+  const remote = blob()
+  const a = profile(remote, "A"), b = profile(remote, "B")
+  await a.choose("publish")
+  await b.choose("accept")
+  a.scopes.set(tenant, { excluded: [] })
+  const original = remote.read()
+  for (const field of ["scope", "area", "service"]) {
+    const next = structuredClone(original)
+    next.revision++
+    if (field === "scope") next.coverage.scope.excluded.push("NewIntuneType")
+    if (field === "area") next.coverage.selection.areas.intune.push("newArea")
+    if (field === "service") {
+      next.coverage.selection.services.push("newService")
+      next.coverage.selection.areas.newService = []
+    }
+    remote.replace(JSON.stringify(next))
+    for (const user of [a, b]) {
+      expect(await user.refresh()).toMatchObject({ problem: "update", owner: user === a })
+      expect(await user.sync.run(tenant, { action: "publish", review: "old" })).toMatchObject({ problem: "update" })
+      expect(user.scopes.get(tenant).scope.excluded).toEqual(user === a ? [] : ["Apps"])
+    }
+    expect(remote.read()).toEqual(next)
+  }
+})
+
+it("keeps local status and denied background checks quiet for a Backup Operator", async () => {
+  const remote = blob()
+  const audit = vi.fn()
+  const mode = vi.fn(async () => "roles" as const)
+  const read = vi.fn(async () => ({
+    mode: "roles", protocolVersion: 2, schemaVersion: 3, serviceVersion: "1.0.0", account: "teststore", workloads: WORKLOADS,
+    revision: 1, savedKey: false, secondaryId: null, pending: 0, stagingPending: false,
+    transferring: false, interrupted: false, running: false,
+    rights: effectiveRights([{ sid: tenant, role: "backupOperator", workloads: WORKLOADS }], [tenant]),
+  } satisfies import("../src/shared/managed-backup").ManagedStatus))
+  const gate = new AccessGate({ enabled: true, mode, read, audit, tenants: () => [tenant], account: () => "teststore",
+    selection: () => ({ services: ["intune"] }), jobTenant: () => undefined })
+  const store = memoryStore()
+  const operator = profile(remote, "B", store, gate)
+  await operator.sync.tick([tenant])
+  expect(mode).not.toHaveBeenCalled()
+  await gate.effective(tenant)
+  await gate.ipc("settings:azureStatus", [tenant])
+  expect(operator.sync.localStatus(tenant)).toMatchObject({ enabled: false })
+  await profile(remote, "A").choose("publish")
+  await profile(remote, "B", store).choose("accept")
+  remote.fetch.mockClear()
+  await gate.ipc("settings:azureStatus", [tenant])
+  expect(operator.sync.localStatus(tenant)).toEqual({ owner: false, enabled: true, account: "teststore", problem: undefined })
+  await operator.sync.tick([tenant])
+  expect(mode).toHaveBeenCalledTimes(1)
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(audit).not.toHaveBeenCalled()
+  expect(operator.token).not.toHaveBeenCalled()
+  expect(remote.fetch).not.toHaveBeenCalled()
 })

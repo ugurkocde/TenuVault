@@ -4,8 +4,8 @@ import { afterEach, expect, it, vi } from "vitest"
 import { AzureSettingsSync } from "../../src/renderer/components/AzureSettingsSync"
 import type { AzureSettingsAction } from "../../src/shared/azure-settings"
 
-const azure = vi.hoisted(() => vi.fn())
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { settingsTransfer: { azure } } }))
+const { azure, azureStatus } = vi.hoisted(() => ({ azure: vi.fn(), azureStatus: vi.fn() }))
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { settingsTransfer: { azure, azureStatus } } }))
 vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => [
   { id: 1, name: "Local", credentials: { tenantId: "local" }, resources: { storageAccountName: "tvlocal-local" } },
   { id: 2, name: "First", credentials: { tenantId: "primary" }, resources: { storageAccountName: "firststore" } },
@@ -17,6 +17,7 @@ afterEach(() => {
   act(() => root.unmount())
   document.body.replaceChildren()
   azure.mockReset()
+  azureStatus.mockReset()
 })
 
 const policy = { schedule: { frequency: "daily", enabled: true, time: "09:30", timeZone: "Europe/Berlin" },
@@ -27,6 +28,7 @@ const button = (text: string) => [...document.querySelectorAll("button")].find(e
 
 it("only checks local status until an Azure profile is chosen and joins the reviewed revision without replacing it", async () => {
   const status = { account: "secondstore", enabled: false, owner: false }
+  azureStatus.mockResolvedValue(status)
   azure.mockImplementation(async (_tenant: string, request: AzureSettingsAction) => {
     if (request.action === "review") return { ...status, preview: { id: "review", local, remote, policy } }
     if (request.action === "accept") return { ...status, enabled: true, revision: 3, updated: "2026-12-01T10:00:00Z", policy }
@@ -36,7 +38,8 @@ it("only checks local status until an Azure profile is chosen and joins the revi
   await act(async () => root.render(createElement(AzureSettingsSync, { active: false, initialTenant: "secondary" })))
   expect(azure).not.toHaveBeenCalled()
   await act(async () => root.render(createElement(AzureSettingsSync, { active: true, initialTenant: "secondary" })))
-  expect(azure).toHaveBeenCalledExactlyOnceWith("secondary", { action: "status" })
+  expect(azureStatus).toHaveBeenCalledExactlyOnceWith("secondary")
+  expect(azure).not.toHaveBeenCalled()
   expect(document.querySelector("select")!.value).toBe("secondary")
   expect(document.querySelectorAll("option")).toHaveLength(2)
   await act(async () => button("Compare with Azure")!.click())
@@ -51,8 +54,8 @@ it("only checks local status until an Azure profile is chosen and joins the revi
 })
 
 it("shows conflicting choices and never sends the displayed values back as write instructions", async () => {
-  azure.mockResolvedValueOnce({ account: "firststore", enabled: true, owner: true, problem: "review" })
-    .mockResolvedValueOnce({ account: "firststore", enabled: true, owner: true, preview: { id: "compare", local, remote, policy } })
+  azureStatus.mockResolvedValue({ account: "firststore", enabled: true, owner: true, problem: "review" })
+  azure.mockResolvedValueOnce({ account: "firststore", enabled: true, owner: true, preview: { id: "compare", local, remote, policy } })
     .mockResolvedValueOnce({ account: "firststore", enabled: true, owner: true, problem: "changed" })
   root = createRoot(document.body.appendChild(document.createElement("main")))
   await act(async () => root.render(createElement(AzureSettingsSync, { active: true })))
@@ -64,7 +67,7 @@ it("shows conflicting choices and never sends the displayed values back as write
 })
 
 it("offers explicit disconnect for a damaged record and distinguishes service retention", async () => {
-  azure.mockResolvedValue({ account: "firststore", enabled: true, owner: false, problem: "damaged" })
+  azureStatus.mockResolvedValue({ account: "firststore", enabled: true, owner: false, problem: "damaged" })
   root = createRoot(document.body.appendChild(document.createElement("main")))
   await act(async () => root.render(createElement(AzureSettingsSync, { active: true })))
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("disconnect and rejoin")

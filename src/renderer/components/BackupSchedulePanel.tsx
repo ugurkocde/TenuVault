@@ -79,14 +79,17 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const denied = useTenantAccess(tenantId).reason("backup.run")
   const cloud = useCloudBackup(tenant, tenantId)
   const [scopeVersion, setScopeVersion] = useState(0)
-  const [joinedProfile, setJoinedProfile] = useState(false)
+  const [syncNotice, setSyncNotice] = useState<"member" | "damaged" | "replaced">()
+  const joinedProfile = !!syncNotice
   const account = tenant?.resources?.storageAccountName
   useEffect(() => {
     let current = true
-    setJoinedProfile(false)
+    setSyncNotice(undefined)
     if (!account || account.startsWith(LOCAL_STORAGE_PREFIX)) return
-    void bridge.settingsTransfer?.azure?.(tenantId, { action: "status" }).then(status => {
-      if (current && status.account === account) setJoinedProfile(status.enabled && !status.owner)
+    void bridge.settingsTransfer?.azureStatus?.(tenantId).then(status => {
+      if (current && status.account === account && status.enabled && !status.owner) {
+        setSyncNotice(status.problem === "damaged" || status.problem === "replaced" ? status.problem : "member")
+      }
     }).catch(() => undefined)
     return () => { current = false }
   }, [tenantId, account])
@@ -261,7 +264,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
-        {joinedProfile && <NoticeCard summary={ui("azureSync.member")}
+        {joinedProfile && <NoticeCard summary={ui(syncNotice === "damaged" ? "azureSync.damaged" : syncNotice === "replaced" ? "azureSync.replaced" : "azureSync.member")}
           action={<Link to={settingsHref("storage") + "&tenant=" + encodeURIComponent(tenantId) + "#azure-settings-sync"} className={noticeActionClass}>{ui("azureSync.title")}</Link>} />}
         {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")}
           action={<Button variant="outline" size="sm" disabled={saving || schedulesLoading || !!schedulesError}

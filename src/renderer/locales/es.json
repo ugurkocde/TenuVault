@@ -3408,7 +3408,8 @@
       "copyServiceHistoryIsUnavailable": "No se puede copiar el historial del servicio en modo de roles. Abra las copias compartidas en Historial.",
       "anotherProfileManagesTheSchedule": "Otro perfil gestiona la programación de este inquilino en Azure.",
       "anotherProfileManagesThisSchedule": "Otro perfil gestiona esta programación. Revisa la sincronización de la configuración de Azure en Almacenamiento y recuperación.",
-      "backupChoicesChangedCloseThis": "Las opciones de copia de seguridad han cambiado. Cierra este editor, vuelve a abrirlo y revisa el alcance actual."
+      "backupChoicesChangedCloseThis": "Las opciones de copia de seguridad han cambiado. Cierra este editor, vuelve a abrirlo y revisa el alcance actual.",
+      "thisProfilesSyncRecordIsDamaged": "El registro de sincronización de este perfil está dañado. Revise la sincronización de ajustes de Azure en Almacenamiento y recuperación."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Una asignación de dispositivos incluye este PC.",
@@ -14904,6 +14905,9 @@
     "schedule": "Pause la programación personal de este perfil antes de unirse.",
     "title": "Sincronización de ajustes en Azure",
     "damaged": "El registro de sincronización de este perfil está dañado. La programación de escritorio y la limpieza de Azure están bloqueadas. Revise la retención local, desconecte el perfil y vuelva a unirse antes de hacer copias.",
-    "authority": "Estos son los ajustes personales de escritorio de quien publicó la configuración. El servicio de Windows tiene su propia programación y retención. Si el equipo que publicó está sin conexión, nadie toma el relevo automáticamente. Para operar por separado, desactive primero la programación anterior, revise la retención local y desconecte este perfil. El propietario no cambia."
+    "authority": "Estos son los ajustes personales de escritorio de quien publicó la configuración. El servicio de Windows tiene su propia programación y retención. Si el equipo que publicó está sin conexión, nadie toma el relevo automáticamente. Para operar por separado, desactive primero la programación anterior, revise la retención local y desconecte este perfil. El propietario no cambia.",
+    "replaced": "Otro perfil asumió esta programación. Pause la programación personal y revise la sincronización de ajustes de Azure.",
+    "update": "Actualice la aplicación para reconocer estas opciones de copia. La sincronización está en pausa y se mantienen las opciones locales.",
+    "republish": "Falta el archivo anterior de Azure. Al publicar, este perfil asume la programación y la limpieza. Desactive primero el perfil anterior y revise la retención."
   }
 }

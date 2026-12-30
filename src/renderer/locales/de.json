@@ -3408,7 +3408,8 @@
       "copyServiceHistoryIsUnavailable": "Das Kopieren des Dienstverlaufs ist im Rollenmodus nicht verfügbar. Öffnen Sie gemeinsame Sicherungen im Verlauf.",
       "anotherProfileManagesTheSchedule": "Ein anderes Profil verwaltet den Zeitplan für diesen Mandanten in Azure.",
       "anotherProfileManagesThisSchedule": "Ein anderes Profil verwaltet diesen Zeitplan. Prüfen Sie die Synchronisierung der Azure-Einstellungen unter „Speicher und Wiederherstellung“.",
-      "backupChoicesChangedCloseThis": "Die Sicherungsauswahl hat sich geändert. Schließen Sie diesen Editor, öffnen Sie ihn erneut und prüfen Sie den aktuellen Umfang."
+      "backupChoicesChangedCloseThis": "Die Sicherungsauswahl hat sich geändert. Schließen Sie diesen Editor, öffnen Sie ihn erneut und prüfen Sie den aktuellen Umfang.",
+      "thisProfilesSyncRecordIsDamaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Prüfen Sie die Azure-Einstellungssynchronisierung unter Speicher und Wiederherstellung."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -14904,6 +14905,9 @@
     "schedule": "Pausieren Sie den persönlichen Zeitplan dieses Profils vor dem Beitritt.",
     "title": "Azure-Einstellungen synchronisieren",
     "damaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Desktopzeitplan und Azure-Bereinigung sind gesperrt. Prüfen Sie die lokale Aufbewahrung, trennen Sie die Verbindung und treten Sie vor der nächsten Sicherung erneut bei.",
-    "authority": "Dies sind die persönlichen Desktopeinstellungen des veröffentlichenden Profils. Der Windows-Dienst hat einen eigenen Zeitplan und eigene Aufbewahrungsregeln. Ist der veröffentlichende Computer offline, übernimmt niemand automatisch. Für den unabhängigen Betrieb deaktivieren Sie zuerst den alten Zeitplan, prüfen die lokale Aufbewahrung und trennen dieses Profil. Der Besitzer bleibt unverändert."
+    "authority": "Dies sind die persönlichen Desktopeinstellungen des veröffentlichenden Profils. Der Windows-Dienst hat einen eigenen Zeitplan und eigene Aufbewahrungsregeln. Ist der veröffentlichende Computer offline, übernimmt niemand automatisch. Für den unabhängigen Betrieb deaktivieren Sie zuerst den alten Zeitplan, prüfen die lokale Aufbewahrung und trennen dieses Profil. Der Besitzer bleibt unverändert.",
+    "replaced": "Ein anderes Profil hat diesen Zeitplan übernommen. Pausieren Sie den persönlichen Zeitplan und prüfen Sie die Azure-Einstellungssynchronisierung.",
+    "update": "Aktualisieren Sie die App für diese Sicherungsoptionen. Die Synchronisierung ist pausiert. Ihre lokale Auswahl bleibt erhalten.",
+    "republish": "Die bisherige Azure-Datei fehlt. Durch die Veröffentlichung übernimmt dieses Profil Zeitplan und Bereinigung. Deaktivieren Sie zuerst das bisherige Profil und prüfen Sie die Aufbewahrung."
   }
 }

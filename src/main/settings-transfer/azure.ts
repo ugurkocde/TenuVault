@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
-import type { AzureCoverage, AzureDesktopPolicy, AzureSettingsAction, AzureSettingsStatus } from "../../shared/azure-settings"
+import type { AzureCoverage, AzureDesktopPolicy, AzureLocalStatus, AzureSettingsAction, AzureSettingsStatus } from "../../shared/azure-settings"
 import { validRetentionTier } from "../../shared/backup-retention"
 import { readJsonCapped } from "../../shared/capped-body"
 import { includedTypes, normalizeScope } from "../../shared/intune/scope"
@@ -22,6 +22,8 @@ interface Options {
   scopes: BackupScopes
   connection(tenant: string): Connection | null
   policy(tenant: string): AzureDesktopPolicy
+  canRefresh?(tenant: string): Promise<boolean>
+  replaced?(tenant: string): void
   authorize(tenant: string): Promise<void>
   token(tenant: string, clientId: string): Promise<string>
   fetch: typeof fetch
@@ -40,7 +42,7 @@ interface Document {
   policy: AzureDesktopPolicy
 }
 interface Snapshot { document: Document; etag: string }
-interface Enrollment extends Snapshot { identity: string }
+interface Enrollment extends Snapshot { identity: string; replaced?: boolean }
 type Problem = NonNullable<AzureSettingsStatus["problem"]>
 class SyncError extends Error {
   constructor(readonly problem: Problem) { super(problem) }
@@ -52,7 +54,29 @@ const validAccount = (account: string) => /^[a-z0-9]{3,24}$/.test(account)
 const validTag = (etag: unknown): etag is string => typeof etag === "string" && /^"[^"\s,]{1,128}"$/.test(etag)
 const maxBytes = 64 * 1024
 
-/** Reject unknown fields and registry versions instead of silently broadening or dropping coverage. */
+// Keep the wire identifiers intact even when this build cannot interpret them. A
+// renamed folder and one introduced by a newer build are indistinguishable here.
+function identifiers<T extends string>(values: readonly T[]): T[] {
+  if (!Array.isArray(values) || values.some(id => typeof id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(id)) ||
+    new Set(values).size !== values.length) throw new SyncError("invalid")
+  return [...values]
+}
+
+function wireCoverage(input: AzureCoverage): AzureCoverage {
+  const services = identifiers(input.selection.services)
+  const areas = Object.fromEntries(services.map(id => [id, identifiers(input.selection.areas![id]!)]))
+  if (!services.length || MODULES.some(m => !m.switchable && !services.includes(m.id))) throw new SyncError("invalid")
+  return { scope: { excluded: identifiers(input.scope.excluded) }, selection: { services, areas } }
+}
+
+function sameCoverage(a: AzureCoverage | undefined, b: AzureCoverage | undefined) {
+  const sorted = (v: AzureCoverage) => ({
+    excluded: [...v.scope.excluded].sort(), services: [...v.selection.services].sort(),
+    areas: Object.fromEntries(Object.entries(v.selection.areas ?? {}).map(([id, ids]) => [id, [...ids].sort()])),
+  })
+  return a && b ? isDeepStrictEqual(sorted(a), sorted(b)) : a === b
+}
+
 function checkedCoverage(input: AzureCoverage): AzureCoverage {
   const scope = normalizeScope(input.scope)
   const services = MODULES.filter(m => !m.switchable || input.selection.services.includes(m.id))
@@ -61,7 +85,8 @@ function checkedCoverage(input: AzureCoverage): AzureCoverage {
     areas: Object.fromEntries(services.map(m => [m.id,
       m.areas.filter(a => a.optIn && input.selection.areas?.[m.id]?.includes(a.id)).map(a => a.id)])),
   }
-  if (!includedTypes(scope, selection).length || !isDeepStrictEqual(input, { scope, selection })) throw new SyncError("invalid")
+  if (!sameCoverage(input, { scope, selection })) throw new SyncError("update")
+  if (!includedTypes(scope, selection).length) throw new SyncError("invalid")
   return { scope, selection }
 }
 
@@ -76,7 +101,7 @@ function checkedPolicy(input: AzureDesktopPolicy, tenant: string): AzureDesktopP
 function checkedDocument(value: unknown, tenant: string, account: string): Document {
   try {
     const { revision, updated, owner, coverage, policy } = value as Document
-    const result: Document = { version: 1, tenant, account, revision, updated, owner, coverage: checkedCoverage(coverage), policy: checkedPolicy(policy, tenant) }
+    const result: Document = { version: 1, tenant, account, revision, updated, owner, coverage: wireCoverage(coverage), policy: checkedPolicy(policy, tenant) }
     if (Number.isSafeInteger(revision) && revision > 0 && isGuid(owner) && new Date(updated).toISOString() === updated &&
       isDeepStrictEqual(JSON.parse(JSON.stringify(result)), value)) return result
   } catch { /* Do not show blob contents, including arbitrary error text. */ }
@@ -99,9 +124,10 @@ export class AzureSettings {
     try {
       const text = this.options.store.get(key(tenant, account))
       if (text === null) return undefined
-      const { identity, etag, document } = JSON.parse(text) as Enrollment
+      const { identity, etag, document, replaced } = JSON.parse(text) as Enrollment
+      if (replaced !== undefined && replaced !== true) throw new SyncError("damaged")
       if (typeof identity === "string" && /^[a-f0-9]{64}$/.test(identity) && validTag(etag)) {
-        return { identity, etag, document: checkedDocument(document, tenant, account) }
+        return { identity, etag, document: checkedDocument(document, tenant, account), replaced }
       }
     } catch { /* Only an absent entry means opted out. */ }
     throw new SyncError("damaged")
@@ -127,14 +153,27 @@ export class AzureSettings {
     return status.enabled && !status.owner
   }
 
+  localStatus(id: string): AzureLocalStatus {
+    if (!isGuid(id)) throw new Error("Choose a tenant.")
+    const tenant = id.toLowerCase()
+    const account = this.options.connection(tenant)?.account
+    if (!account || !validAccount(account)) return { account: "", enabled: false, owner: false }
+    const { enabled, owner, problem } = this.status(tenant, account)
+    return { account, enabled, owner, problem }
+  }
+
   private disconnect(tenant: string, account: string) {
-    this.options.store.delete(key(tenant.toLowerCase(), account))
+    const name = key(tenant.toLowerCase(), account)
+    this.options.store.set(name + ".previous", "yes")
+    this.options.store.delete(name)
     this.problems.delete(tenant.toLowerCase())
   }
 
   private status(tenant: string, account: string): AzureSettingsStatus {
     try {
-      const current = this.saved(tenant, account)?.document
+      const saved = this.saved(tenant, account)
+      const current = saved?.document
+      if (saved?.replaced) return { account, enabled: true, owner: false, problem: "replaced" }
       return {
         account, enabled: !!current, owner: !!current && this.own(tenant, account, current),
         revision: current?.revision, updated: current?.updated, policy: current?.policy, problem: this.problems.get(tenant),
@@ -150,9 +189,11 @@ export class AzureSettings {
       if (!isGuid(tenant)) continue
       const id = tenant.toLowerCase()
       const account = this.options.connection(id)?.account
-      if (account && validAccount(account) && this.status(id, account).enabled && !this.working.has(id)) {
-        await this.run(id, { action: "refresh" })
-      }
+      if (!account || !validAccount(account) || this.working.has(id)) continue
+      const status = this.status(id, account)
+      if (!status.enabled || status.problem === "damaged" || status.problem === "replaced") continue
+      if (this.options.canRefresh && !await this.options.canRefresh(id).catch(() => false)) continue
+      await this.run(id, { action: "refresh" })
     }
   }
 
@@ -211,12 +252,34 @@ export class AzureSettings {
       if (response.status !== 200 || !validTag(etag)) throw new SyncError("access")
       const data = await readJsonCapped(response, maxBytes)
       if (data.kind !== "json") throw new SyncError("invalid")
-      return { etag, document: checkedDocument(data.value, tenant, account) }
+      const document = checkedDocument(data.value, tenant, account)
+      let coverage: AzureCoverage | undefined
+      try { coverage = checkedCoverage(document.coverage) }
+      catch (error) {
+        if (!(error instanceof SyncError) || error.problem !== "update") throw error
+      }
+      check()
+      if (saved && !saved.replaced && saved.document.owner !== document.owner) {
+        // A new publisher starts a new revision sequence. Stop cleanup even for
+        // jobs already in progress, before exposing a review or waiting for idle.
+        this.options.replaced?.(tenant)
+        store.set(name, JSON.stringify({ identity, document, etag, replaced: true }))
+        throw new SyncError("replaced")
+      }
+      if (!coverage) throw new SyncError("update")
+      return { etag, document: { ...document, coverage } }
     }
     const remote = await read()
     check()
-    if (saved && (!remote || remote.document.owner !== saved.document.owner || remote.document.revision < saved.document.revision ||
-      (remote.document.revision === saved.document.revision && remote.etag !== saved.etag))) throw new SyncError("changed")
+    if (saved?.replaced && request.action !== "review" && request.action !== "accept") throw new SyncError("replaced")
+    if (saved && !remote) throw new SyncError("changed")
+    if (saved && remote && !saved.replaced) {
+      checkedCoverage(saved.document.coverage)
+      const revision = remote.document.revision
+      if (revision < saved.document.revision || (revision === saved.document.revision && remote.etag !== saved.etag)) {
+        throw new SyncError("changed")
+      }
+    }
     const owner = !remote || this.own(tenant, account, remote.document)
     const local = checkedCoverage({ scope: scopes.get(tenant).scope, selection: modules.selection(tenant) })
     const personal = checkedPolicy(this.options.policy(tenant), tenant)
@@ -224,15 +287,15 @@ export class AzureSettings {
     const review = digest([identity, account, local, personal, remote?.etag, saved?.etag])
     const preview = (problem?: Problem): AzureSettingsStatus => ({
       ...this.status(tenant, account), owner, problem, revision: remote?.document.revision, updated: remote?.document.updated,
-      preview: { id: review, local, remote: remote?.document.coverage, policy },
+      preview: { id: review, acceptOnly: saved?.replaced, republish: !remote && !!store.get(name + ".previous"), local, remote: remote?.document.coverage, policy },
     })
     if (!owner && personal.schedule?.enabled) throw new SyncError("schedule")
     if (request.action === "review") return preview()
     const automatic = request.action === "refresh"
     if (!automatic && (!("review" in request) || request.review !== review)) throw new SyncError("changed")
-    const same = isDeepStrictEqual(remote?.document.coverage, local)
-    const editedHere = !isDeepStrictEqual(saved?.document.coverage, local)
-    const editedThere = !isDeepStrictEqual(saved?.document.coverage, remote?.document.coverage)
+    const same = sameCoverage(remote?.document.coverage, local)
+    const editedHere = !sameCoverage(saved?.document.coverage, local)
+    const editedThere = !sameCoverage(saved?.document.coverage, remote?.document.coverage)
     if (automatic && !same && editedThere && (editedHere || needsReview(local, remote!.document.coverage))) {
       this.problems.set(tenant, "review")
       return preview("review")
@@ -250,7 +313,7 @@ export class AzureSettings {
       let next = remote
       if (publish) {
         const profile = name + ".profile"
-        if (!remote && !isGuid(store.get(profile))) store.set(profile, randomUUID())
+        if (!remote) store.set(profile, randomUUID())
         const document: Document = {
           version: 1, tenant, account, revision: (remote?.document.revision ?? 0) + 1,
           updated: new Date().toISOString(), owner: remote?.document.owner ?? store.get(profile)!,

@@ -14,7 +14,7 @@ add("config.edit", `backupReader:deliverAudit backupReader:prepare backupReader:
   backupReader:exportCertificate backupReader:exportScript backupReader:remove services:setEnabled
   services:setArea services:setAccess services:confirmAddition settings:azure backups:setScope backups:chooseFolder
   auth:appMetadataRemoval`)
-add("status", `backupReader:status health:report health:check health:acknowledge backups:inventoryProblem backups:scope
+add("status", `settings:azureStatus backupReader:status health:report health:check health:acknowledge backups:inventoryProblem backups:scope
   backups:retention services:status settings:joinManaged backups:managed schedules:refusals
   backups:failedAttempts backups:liveRuns appSources:deviceStatus appSources:deviceSignInStatus
   appSources:restoreProgress appSources:captureProgress documentation:schedule`)

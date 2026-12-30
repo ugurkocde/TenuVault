@@ -38,6 +38,7 @@ function azure(options: {
   limits?: RetentionLimits
   prepareCopy?: (intent: { jobId: string }) => void
   onQueued?: (job: { id: string; tenantId: string; storageAccountName: string }) => void
+  retentionRevoked?: (jobId: string) => boolean
   holdRetention?: (tenant: string, jobId: string) => boolean
   governedRetention?: (id: string, account: string) => Promise<number | undefined>
   sharedRetention?: (days: number) => Promise<number>
@@ -92,6 +93,7 @@ function azure(options: {
     services: () => ({ services: ["intune", "entra"] }),
     retentionDays: () => settings.days,
     governedRetention: options.governedRetention,
+    retentionRevoked: options.retentionRevoked,
     prepareCopy: options.prepareCopy, onQueued: options.onQueued, holdRetention: options.holdRetention,
     retentionTiers: () => settings.tiers ?? {},
     ...(options.sharedRetention && { sharedRetention: async (_tenant, _account, days) => options.sharedRetention!(days) }),
@@ -682,4 +684,35 @@ it.each(["disconnect", "damaged"])("protects queued follower backups with three 
   expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
   expect(f.files(older.ordinary)).toBe(2)
   expect(f.files(older.large)).toBe(3)
+})
+
+it("stops cleanup if a different publisher is discovered after the retention review starts", async () => {
+  let held = false
+  const f = azure({
+    retentionRevoked: () => held,
+    governedRetention: async () => 30,
+    override: (method, name) => {
+      if (method === "GET" && name.startsWith("list backup-")) held = true
+      return undefined
+    },
+  })
+  const older = f.seed("2026-09-10T02:00:00Z")
+  f.seed("2026-09-25T02:00:00Z")
+  await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+  expect(held).toBe(true)
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
+  expect(f.files(older.ordinary)).toBe(2)
+})
+
+it("keeps the manifest when the publisher changes after the first payload deletion", async () => {
+  let revoked = false
+  const f = azure({
+    retentionRevoked: () => revoked,
+    override: method => { if (method === "DELETE") revoked = true; return undefined },
+  })
+  const older = f.seed("2026-09-10T02:00:00Z")
+  f.seed("2026-09-25T02:00:00Z")
+  await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+  expect(f.calls.filter(call => call.startsWith("DELETE "))).toHaveLength(1)
+  expect(f.saved.has(f.key(older.ordinary + "/metadata.json"))).toBe(true)
 })

@@ -977,6 +977,7 @@ async function bootstrap(): Promise<void> {
       if (expected) copies.prepare(run, expected)
     },
     holdRetention: (tenant, job) => followerRuns.has(job) || copies.waiting(tenant, job),
+    retentionRevoked: job => followerRuns.has(job),
     sharedRetention: async (tenant, account, days) => {
       const shared = await sharedRetentionDays(tenant, account, days)
       return shared.paused ? 0 : shared.days
@@ -1761,9 +1762,17 @@ async function bootstrap(): Promise<void> {
       return { status: "Failed" as const, message }
     }
     const follows = () => trigger === "scheduled" && azureSettings.follower(tenantId, profile.storageAccountName)
-    if (follows()) {
-      return { status: "Failed" as const, message: "Another profile manages the schedule for this tenant in Azure." }
+    const blockedSchedule = () => {
+      const problem = azureSettings.localStatus(tenantId).problem
+      const message = problem === "damaged" ? "This profile’s sync record is damaged. Check Azure settings sync in Storage and recovery."
+        : problem === "replaced" ? "Another profile took over this schedule. Pause the personal schedule and review Azure settings sync."
+          : "Another profile manages the schedule for this tenant in Azure."
+      if ((problem === "damaged" || problem === "replaced") && failedAttempts.record({ tenantId, trigger, slot, message, accessRefused: true })) {
+        notifyFailure(tenantId, profile.name, message, trigger)
+      }
+      return { status: "Failed" as const, message }
     }
+    if (follows()) return blockedSchedule()
     if (connections.needsSignInMethod(tenantId) || !profile.clientId) {
       const message = `${START_NOW_REMOVED_REASON} Choose a sign-in method.`
       failedAttempts.record({ tenantId, trigger, slot, message })
@@ -1788,7 +1797,7 @@ async function bootstrap(): Promise<void> {
       return { status: "Failed" as const, message: refused }
     }
     // A paused schedule may have joined sync while the entitlement check was pending.
-    if (follows()) return { status: "Failed" as const, message: "Another profile manages the schedule for this tenant in Azure." }
+    if (follows()) return blockedSchedule()
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
     if (trigger === "scheduled" && slot && !afterFailure && Date.now() - Date.parse(slot) > LATE_SLOT_MS) {
@@ -2236,6 +2245,8 @@ async function bootstrap(): Promise<void> {
   })
   const azureSettings: AzureSettings = new AzureSettings({
     store: appStore, modules: moduleSettings, scopes, fetch: bridgedFetch,
+    canRefresh: tenant => gate.canEditConfig(tenant, false),
+    replaced: tenant => { for (const id of engine.liveRuns(tenant)) followerRuns.add(id) },
     authorize: tenant => gate.check(tenant, "config.edit", undefined, true),
     connection: tenant => {
       const profile = tenantProfile(tenant)
@@ -2252,7 +2263,7 @@ async function bootstrap(): Promise<void> {
     token: async (tenant, clientId) => {
       if (!allows(await license.requireEntitlement(tenant), "azureStorage")) throw new PlanRequired("azureStorage")
       // Background refresh bypasses IPC, so recheck the Windows role before requesting a storage token.
-      await gate.check(tenant, "config.edit", undefined, true)
+      if (!await gate.canEditConfig(tenant)) throw new Error(ACCESS_ERRORS.denied)
       // Scheduled Backup Readers cannot write settings. Silent failures never open a prompt in the background.
       return (await auth.getAccessToken(tenant, clientId, RESOURCE_SCOPES.storage)).accessToken
     },
@@ -2263,6 +2274,7 @@ async function bootstrap(): Promise<void> {
       return auditChange([tenant], "Sync Azure backup settings", change)
     },
   })
+  handleTrusted("settings:azureStatus", (_event, tenant: string) => azureSettings.localStatus(tenant))
   handleTrusted("settings:azure", (_event, tenant: string, request: AzureSettingsAction) => azureSettings.run(tenant, request))
   // Settings files are built, read and applied here; the renderer only chooses which items to apply.
   const settingsTransfer = new SettingsTransfer({

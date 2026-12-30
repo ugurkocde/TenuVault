@@ -70,7 +70,8 @@ function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () =>
     RefusalLog, LATE_SLOT_MS: 60_000, emitLateBackup: async () => {},
     appStore: { get: () => null, set: vi.fn() },
     mainWindow: null,
-    azureSettings: { follower: vi.fn(() => false) },
+    failedAttempts: attempts,
+    azureSettings: { follower: vi.fn(() => false), localStatus: vi.fn((): { problem?: string } => ({})) },
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
     azureBackupBlocker: () => undefined,
@@ -107,7 +108,7 @@ function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () =>
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),
   ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean, slot?: string) => Promise<ScheduledRunResult>
-  return { run, start, engine, dispatch, follower: dependencies.azureSettings.follower }
+  return { run, start, engine, dispatch, attempts, localStatus: dependencies.azureSettings.localStatus, follower: dependencies.azureSettings.follower }
 }
 
 function windowFixture(loading = false) {
@@ -663,4 +664,19 @@ it("does not restart a cancelled manual job as a scheduled follower", async () =
   engine.cancel(manual.id)
   expect((await scheduled).status).toBe("Cancelled")
   expect(start).toHaveBeenCalledTimes(2)
+})
+
+it.each(["damaged", "replaced", undefined])("reports blocked sync schedules once per slot (%s)", async problem => {
+  const slot = new Date().toISOString()
+  const fixture = unattendedFixture(async () => "unused")
+  fixture.follower.mockReturnValue(true)
+  fixture.localStatus.mockReturnValue({ problem })
+  const before = notifications.created.length
+  for (const retry of [false, true]) {
+    const result = await fixture.run(tenant.tenantId, "scheduled", retry, slot)
+    expect(result.message).toContain(problem === "damaged" ? "damaged" : problem === "replaced" ? "took over" : "Another profile")
+  }
+  expect(fixture.start).not.toHaveBeenCalled()
+  expect(fixture.attempts.list(tenant.tenantId)).toHaveLength(problem ? 1 : 0)
+  expect(notifications.created.length - before).toBe(problem ? 1 : 0)
 })

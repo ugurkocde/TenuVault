@@ -41,7 +41,7 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     }).catch(() => undefined)
     setSyncNotice(undefined)
     if (!local) {
-      void bridge.settingsTransfer?.azure?.(tenantId, { action: "status" }).then(status => {
+      void bridge.settingsTransfer?.azureStatus?.(tenantId).then(status => {
         if (active && status.enabled && !status.owner) setSyncNotice(status.problem === "damaged" ? "damaged" : "member")
       }).catch(() => undefined)
     }
