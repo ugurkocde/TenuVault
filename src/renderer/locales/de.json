@@ -14908,7 +14908,7 @@
     "review": "Die Sicherungsauswahl weicht ab. Vergleichen Sie beide Versionen und wählen Sie eine aus.",
     "schedule": "Pausieren Sie den persönlichen Zeitplan dieses Profils vor dem Beitritt.",
     "title": "Azure-Einstellungen synchronisieren",
-    "damaged": "Der Synchronisierungseintrag dieses Profils ist beschädigt. Desktopzeitplan und Azure-Bereinigung sind gesperrt. Prüfen Sie die lokale Aufbewahrung, trennen Sie die Verbindung und treten Sie vor der nächsten Sicherung erneut bei.",
+    "damaged": "Der Synchronisierungseintrag ist beschädigt. Zeitplan und Azure-Bereinigung sind gesperrt. Prüfen Sie die Aufbewahrung, trennen Sie die Verbindung und treten Sie erneut bei. Prüfen Sie als Herausgeber, ob Sie den Zeitplan noch verwalten.",
     "authority": "Dies sind die persönlichen Desktopeinstellungen des veröffentlichenden Profils. Der Windows-Dienst hat einen eigenen Zeitplan und eigene Aufbewahrungsregeln. Ist der veröffentlichende Computer offline, übernimmt niemand automatisch. Für den unabhängigen Betrieb deaktivieren Sie zuerst den alten Zeitplan, prüfen die lokale Aufbewahrung und trennen dieses Profil. Der Besitzer bleibt unverändert.",
     "replaced": "Die Azure-Einstellungsdatei nennt ein anderes Herausgeberprofil. Falls Sie das nicht erwartet haben, prüfen Sie, wer die Datei geändert hat. Pausieren Sie Ihren Zeitplan, vergleichen Sie die Auswahl und übernehmen Sie nach der Prüfung die Azure-Einstellungen.",
     "update": "Aktualisieren Sie die App für diese Sicherungsoptionen. Falls ein Typ eingestellt wurde, bitten Sie den Herausgeber, ihn aus der gemeinsamen Datei zu entfernen. Ihre lokale Auswahl bleibt erhalten.",

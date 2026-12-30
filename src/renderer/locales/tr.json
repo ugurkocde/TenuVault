@@ -14908,7 +14908,7 @@
     "review": "Yedekleme seçenekleri farklı. İki sürümü karşılaştırıp hangisini tutacağınızı seçin.",
     "schedule": "Katılmadan önce bu profilin kişisel zamanlamasını duraklatın.",
     "title": "Azure ayarlarını eşitleme",
-    "damaged": "Bu profilin eşitleme kaydı bozuk. Masaüstü zamanlaması ve Azure temizliği engellendi. Yerel saklama süresini kontrol edin, bağlantıyı kesin ve yedek almadan önce yeniden katılın.",
+    "damaged": "Eşitleme kaydı bozuk. Zamanlama ve Azure temizliği engellendi. Saklama süresini kontrol edin, bağlantıyı kesin ve yeniden katılın. Ayarları siz yayımladıysanız zamanlamayı hâlâ yönettiğinizi doğrulayın.",
     "authority": "Bunlar yayımlayan profilin kişisel masaüstü ayarlarıdır. Windows hizmetinin kendi zamanlaması ve saklama süresi vardır. Yayımlayan bilgisayar çevrimdışıysa kimse otomatik olarak devralmaz. Bağımsız çalışmak için önce eski zamanlamayı devre dışı bırakın, yerel saklama süresini kontrol edin ve bu profilin bağlantısını kesin. Sahip değişmez.",
     "replaced": "Azure ayarları dosyasında farklı bir yayımlayan profil belirtiliyor. Bunu beklemiyorsanız dosyayı kimin değiştirdiğini kontrol edin. Zamanlamanızı duraklatın, seçenekleri karşılaştırın ve doğruladıktan sonra Azure ayarlarını kullanın.",
     "update": "Bu yedekleme seçeneklerini tanımak için uygulamayı güncelleyin. Bir tür kullanımdan kaldırıldıysa yayımlayan kişiden bu türü paylaşılan dosyadan kaldırmasını isteyin. Yerel seçimleriniz korundu.",

@@ -1825,9 +1825,10 @@ export class BackupEngine {
     }
     if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
+    } else if (held === "follower" && complete && tokens.mode === "delegated") {
+      this.write(job, "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.", "info")
     } else if (held && complete && days > 0) {
       if (held === "unconfirmed") this.write(job, "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.", "info")
-      else if (held === "follower") this.write(job, "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.", "info")
       else if (held === "unknown") this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
       else this.write(job, "Older backups were kept while secondary copies await staging.", "info")
     } else if (deletesAllowed && complete && days > 0) {

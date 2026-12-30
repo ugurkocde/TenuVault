@@ -89,7 +89,13 @@ If the shared file still contains a retired identifier, use this procedure.
 3. Have the storage administrator archive and remove only `tenant-metadata/<tenant-id>/backup-settings.json`. On the same publisher, choose **Compare with Azure**, verify the included types and select **Publish and start sync**.
 4. Refresh every other profile, verify the new publisher and select **Compare with Azure** and **Use Azure settings**. Resume only the chosen publisher’s schedule.
 
-If TenuVault reports a damaged local sync record, it blocks scheduled runs and automatic Azure cleanup. Check retention, disconnect, then compare and rejoin before running backups. A missing record looks like a profile that never joined. After a reset or reinstall, check sync before scheduling backups or starting cleanup.
+### Recover from a damaged local sync record
+
+TenuVault blocks scheduled runs and automatic Azure cleanup when the local sync record is damaged. Pause the desktop schedule, check local retention, disconnect sync, then compare and rejoin before running backups.
+
+If this profile was the publisher, check that it still manages the schedule. A lost profile ID can make it rejoin as a follower of its old ID. In that case, leave the schedule paused and [replace the lost publisher](#if-the-publisher-is-unavailable).
+
+A missing record looks like a profile that never joined. After a reset or reinstall, check sync before scheduling backups or starting cleanup.
 
 <figure class="docs-screenshot" data-focus="4 46 92 16">
   <a href="/images/screenshots/azure-sync-damaged.webp" aria-label="Open full-size screenshot of the damaged sync record warning and Disconnect button">

@@ -14908,7 +14908,7 @@
     "review": "Les choix de sauvegarde diffèrent. Comparez les versions et choisissez celle à conserver.",
     "schedule": "Suspendez la planification personnelle de ce profil avant de rejoindre le partage.",
     "title": "Synchronisation des paramètres Azure",
-    "damaged": "L’enregistrement de synchronisation de ce profil est endommagé. La planification du bureau et le nettoyage Azure sont bloqués. Vérifiez la rétention locale, déconnectez ce profil et rejoignez à nouveau la synchronisation avant toute sauvegarde.",
+    "damaged": "L’enregistrement de synchronisation est endommagé. La planification et le nettoyage Azure sont bloqués. Vérifiez la rétention, déconnectez ce profil puis rejoignez la synchronisation. Si vous avez publié les paramètres, vérifiez que vous gérez toujours la planification.",
     "authority": "Ces paramètres personnels concernent le bureau du profil qui les a publiés. Le service Windows a sa propre planification et sa propre rétention. Si l’ordinateur de publication est hors ligne, personne ne prend automatiquement le relais. Pour fonctionner séparément, désactivez d’abord l’ancienne planification, vérifiez la rétention locale et déconnectez ce profil. Le propriétaire reste le même.",
     "replaced": "Le fichier de paramètres Azure indique un autre profil de publication. Si ce changement est inattendu, vérifiez qui a modifié le fichier. Suspendez votre planification, comparez les choix et, après vérification, utilisez les paramètres Azure.",
     "update": "Mettez à jour l’application pour reconnaître ces choix de sauvegarde. Si un type a été retiré, demandez à la personne qui a publié le fichier partagé de le supprimer de ce fichier. Vos choix locaux sont conservés.",

@@ -14908,7 +14908,7 @@
     "review": "The backup choices differ. Compare both versions and choose which one to keep.",
     "schedule": "Pause this profile’s personal schedule before joining.",
     "title": "Azure settings sync",
-    "damaged": "This profile’s sync record is damaged. Desktop scheduling and Azure cleanup are blocked. Check local retention, then disconnect and rejoin before running backups.",
+    "damaged": "This profile’s sync record is damaged. Scheduling and Azure cleanup are blocked. Check retention, disconnect and rejoin. If you published, verify you still manage the schedule.",
     "authority": "These are the publisher’s personal desktop settings. The Windows service has its own schedule and retention. If the publishing computer is offline, nobody takes over automatically. To run independently, first retire the old schedule, check local retention and disconnect this profile. Ownership stays with the publisher.",
     "replaced": "The Azure settings file names a different publisher. If you did not expect this, check who changed the file. Pause your schedule, compare the choices and select Use Azure settings after verification.",
     "update": "Update the app to recognize these backup choices. If a type was retired, ask the publisher to remove it from the shared file. Local choices are unchanged.",

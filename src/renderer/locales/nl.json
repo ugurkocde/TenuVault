@@ -14908,7 +14908,7 @@
     "review": "De back-upkeuzes verschillen. Vergelijk beide versies en kies welke u wilt behouden.",
     "schedule": "Pauzeer het persoonlijke schema van dit profiel voordat u deelneemt.",
     "title": "Azure-instellingen synchroniseren",
-    "damaged": "De synchronisatiegegevens van dit profiel zijn beschadigd. Desktopplanning en opschoning in Azure zijn geblokkeerd. Controleer de lokale bewaartermijn, verbreek de verbinding en sluit opnieuw aan voordat u back-ups maakt.",
+    "damaged": "Het synchronisatierecord is beschadigd. Planning en opschoning in Azure zijn geblokkeerd. Controleer de bewaartermijn, verbreek de verbinding en sluit opnieuw aan. Hebt u de instellingen gepubliceerd? Controleer of u het schema nog beheert.",
     "authority": "Dit zijn de persoonlijke desktopinstellingen van het publicerende profiel. De Windows-service heeft een eigen planning en bewaartermijn. Als de publicerende computer offline is, neemt niemand het automatisch over. Schakel voor zelfstandig gebruik eerst de oude planning uit, controleer de lokale bewaartermijn en koppel dit profiel los. De eigenaar blijft dezelfde.",
     "replaced": "Het Azure-instellingenbestand vermeldt een ander publicerend profiel. Controleer wie het bestand heeft gewijzigd als u dit niet verwachtte. Pauzeer uw planning, vergelijk de keuzes en gebruik na controle de Azure-instellingen.",
     "update": "Werk de app bij om deze back-upkeuzes te herkennen. Als een type is vervallen, vraagt u de uitgever het uit het gedeelde bestand te verwijderen. Uw lokale keuzes blijven behouden.",

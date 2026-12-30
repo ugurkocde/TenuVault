@@ -34,6 +34,7 @@ let undo: () => void
 /** Both backup containers of an Azure account in memory, and engines that back up two small types to it. */
 function azure(options: {
   days?: number
+  retentionDays?: BackupEngineDeps["retentionDays"]
   tiers?: RetentionPolicy
   limits?: RetentionLimits
   prepareCopy?: (intent: { jobId: string }) => void
@@ -92,7 +93,7 @@ function azure(options: {
     fetch,
     getToken: async () => { registerStorageToken("token", TENANT); return jwt({ scp: "Policy.Read.All" }) },
     services: () => ({ services: ["intune", "entra"] }),
-    retentionDays: () => settings.days,
+    retentionDays: options.retentionDays ?? (() => settings.days),
     unattendedTokens: () => options.reader ? { mode: "app-only", graph: async () => jwt({ roles: ["Policy.Read.All"] }), storage: async () => "token" } : null,
     governedRetention: options.governedRetention,
     retentionRevoked: options.retentionRevoked,
@@ -649,7 +650,7 @@ it.each([true, false])("respects desktop follower status before governed cleanup
   expect(f.files(older.ordinary)).toBe(follower ? 2 : 0)
 })
 
-it.each(["disconnect", "damaged"])("protects queued follower backups with three copy destinations (%s)", async scenario => {
+it.each(["joined", "disconnect", "damaged"])("protects queued follower backups with three copy destinations (%s)", async scenario => {
   const store = memoryStore()
   const modules = new ModuleSettings(store), scopes = new BackupScopes(store)
   const policy = { schedule: null, retentionDays: 30, retentionMonths: 0, retentionYears: 0 }
@@ -673,7 +674,11 @@ it.each(["disconnect", "damaged"])("protects queued follower backups with three 
   }, ids)
   const governedRetention = vi.fn(async () => 30)
   const staged = vi.fn()
-  const f = azure({ days: 30, tiers: { retentionMonths: 1 }, governedRetention, ...hooks,
+  const main = readFileSync("src/main/index.ts", "utf8")
+  const retentionDays = runInNewContext(main.match(/retentionDays: (tenant => azureSettings\.follower[\s\S]*?),\n    retentionTiers:/)![1]!, {
+    azureSettings, tenantProfile: () => ({ storageAccountName: "contoso" }), backupAccess: { retentionDays: () => 30 },
+  })
+  const f = azure({ retentionDays, tiers: { retentionMonths: 1 }, governedRetention, ...hooks,
     prepareCopy: intent => staged(destinations.get(intent.jobId)),
   })
   const older = f.seed("2026-09-10T02:00:00Z", "mixed")
@@ -681,7 +686,11 @@ it.each(["disconnect", "damaged"])("protects queued follower backups with three 
   const job = await f.run("2026-11-20T12:00:00Z")
   expect(destinations.get(job.id)).toEqual(ids)
   expect(staged).toHaveBeenCalledExactlyOnceWith(ids)
-  expect(azureSettings.follower(TENANT, "contoso")).toBe(scenario === "damaged")
+  expect(azureSettings.follower(TENANT, "contoso")).toBe(scenario !== "disconnect")
+  expect(retentionDays(TENANT)).toBe(scenario === "disconnect" ? 30 : 0)
+  const reason = "this profile does not manage Azure cleanup"
+  expect(job.log.filter(line => line.includes(reason))).toHaveLength(1)
+  expect(job.results?.notices.filter(notice => notice.message.includes(reason))).toHaveLength(1)
   expect(governedRetention).not.toHaveBeenCalled()
   expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
   expect(f.files(older.ordinary)).toBe(2)
@@ -731,4 +740,9 @@ it.each([
   expect(job.results?.notices).toContainEqual({ level: "info", message: expect.stringContaining(message) })
   if (hold !== true) expect(logOf(job)).not.toContain("secondary copies await staging")
   expect(f.calls.filter(call => call.startsWith("DELETE "))).toEqual([])
+})
+
+it("does not label a profile that keeps every backup as a follower", async () => {
+  const job = await azure({ days: 0 }).run("2026-11-20T12:00:00Z", ["DeviceCategories"])
+  expect(logOf(job)).not.toContain("this profile does not manage Azure cleanup")
 })

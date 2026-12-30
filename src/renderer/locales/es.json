@@ -14908,7 +14908,7 @@
     "review": "Las opciones de copia difieren. Compare las versiones y elija cuál conservar.",
     "schedule": "Pause la programación personal de este perfil antes de unirse.",
     "title": "Sincronización de ajustes en Azure",
-    "damaged": "El registro de sincronización de este perfil está dañado. La programación de escritorio y la limpieza de Azure están bloqueadas. Revise la retención local, desconecte el perfil y vuelva a unirse antes de hacer copias.",
+    "damaged": "El registro de sincronización está dañado. La programación y la limpieza de Azure están bloqueadas. Revise la retención, desconéctese y vuelva a unirse. Si publicó los ajustes, compruebe que aún gestiona la programación.",
     "authority": "Estos son los ajustes personales de escritorio de quien publicó la configuración. El servicio de Windows tiene su propia programación y retención. Si el equipo que publicó está sin conexión, nadie toma el relevo automáticamente. Para operar por separado, desactive primero la programación anterior, revise la retención local y desconecte este perfil. El propietario no cambia.",
     "replaced": "El archivo de ajustes de Azure indica otro perfil de publicación. Si no esperaba este cambio, compruebe quién modificó el archivo. Pause su programación, compare las opciones y, tras verificarlas, seleccione Usar los ajustes de Azure.",
     "update": "Actualice la aplicación para reconocer estas opciones de copia. Si se retiró un tipo, pida a quien publicó el archivo compartido que lo quite. Se conservan las opciones locales.",
