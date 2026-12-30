@@ -259,7 +259,8 @@ $confirmation = $confirmation.Substring(0,$confirmation.IndexOf('if (!$Remove) {
 $functions = $text.Substring($text.IndexOf('function Get-AccessRegistration'),$text.IndexOf('function Install-OrRemoveService') - $text.IndexOf('function Get-AccessRegistration'))
 $fixture = @'
 $name = 'Fixture'
-$existing = @{ PathName=$original; State='Running' }
+$existing = @{ PathName=$original; State='Running'; StartMode='Auto'; DelayedAutoStart=$true }
+function Set-ServiceStartMode($Mode) { $state.Mode = $Mode; $state.Modes += $Mode }
 function Stop-Service { $state.Running = $false; $state.Stops++ }
 function Start-CheckedService {
     if ($state.Image -ne $original -or ($ResetAccess -and $state.Stops -eq 1)) {
@@ -293,7 +294,11 @@ function Set-AccessDeployment($Path) {
 function Wait-ServiceWorkers {}
 if ($fault -eq 'space') { function Assert-SnapshotSpace { throw 'disk full' } }
 function Move-ServiceFile($Source,$Destination) {
-    if ($fault -eq 'restore' -and $Source -like '*switch-*') { throw 'restore failed' }
+    if ($state.Mode -ne 'disabled') { throw 'Moved files while service enabled' }
+    if ($Source -like '*switch-*managed.sqlite') {
+        if (![IO.File]::Exists("$root/service.key") -or ![IO.File]::Exists("$root/state.bin")) { throw 'Database before keys' }
+        if ($fault -eq 'restore') { throw 'restore failed' }
+    }
     [IO.File]::Move($Source,$Destination)
 }
 function Copy-ServiceFile($LiteralPath,$Destination,[switch]$Force) {
@@ -334,7 +339,7 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip'
         if ($case -eq 'whatif') { $params.WhatIf=$true }
         $preference = if ($case -in @('low','silent')) { 'Low' } else { 'High' }
         $expected = if ($case -in @('silent','whatif')) { 0 } else { 1 }
-        $state = @{ Image=$original; Read=$true; Running=$true; Stops=0; Changes=0 }
+        $state = @{ Image=$original; Mode='delayed-auto'; Modes=@(); Read=$true; Running=$true; Stops=0; Changes=0 }
         $files = @{'service.key'='protected';'state.bin'='key';'deployment.json'='config';'managed.sqlite'='database';'managed.sqlite-shm'='shm'}
         foreach ($file in $files.Keys) { [IO.File]::WriteAllText("$root/$file",$files[$file]) }
         $vars = @{ params=$params; original=$original; state=$state; fault=$case; root=$root; preference=$preference }
@@ -354,13 +359,18 @@ foreach ($case in @('yes','no','explicit','silent','low','whatif','space','skip'
                 [IO.File]::ReadAllText("$($attempt.FullName)/managed.sqlite-wal") -ne 'created') { throw 'Lost failed worker queue' }
         }
         if ($case -eq 'space' -and ($state.Stops -or $failure -notlike '*disk full*')) { throw 'Preflight stopped the service' }
+        $modes = if ($retained) { 'disabled' } elseif ($case -in @('disk','start','reset','mode','acl')) { 'disabled,delayed-auto' } else { '' }
+        if (($state.Modes -join ',') -ne $modes) { throw "$case incorrect start mode changes: $($state.Modes)" }
         if ($unchanged -and $state.Stops) { throw "$case stopped service" }
         if ($case -in @('skip','copy','short','hash') -and $state.Changes) { throw "$case changed access before snapshot" }
         $saved = Get-ChildItem -LiteralPath $root -Directory -Filter 'switch-*'
         if ($retained) {
             if (!$saved -or !$failure.Contains($saved.FullName) -or $state.Running) { throw "$case lost recovery location: $failure" }
             if ([IO.File]::ReadAllText("$($saved.FullName)/managed.sqlite") -ne 'database') { throw 'Lost database' }
-            if ($case -eq 'restore' -and [IO.File]::ReadAllText("$($saved.FullName)/state.bin") -ne 'key') { throw 'Lost saved key' }
+            if ($failure -notlike '*remains Disabled*rollback.json*start= delayed-auto*') { throw "Missing recovery instructions: $failure" }
+            $recovery = Get-Content "$($saved.FullName)/rollback.json" -Raw | ConvertFrom-Json
+            if ($recovery.StartMode -ne 'delayed-auto' -or $recovery.Files.Count -ne 7) { throw 'Missing recovery manifest' }
+            if ($case -eq 'restore' -and [IO.File]::ReadAllText("$root/state.bin") -ne 'key') { throw 'Lost restored key' }
         } elseif ($saved -or !$state.Running -or $state.Read -eq $success -or ($state.Image -ne $original) -ne $success) {
             throw "$case incorrect service state: $failure"
         }
@@ -469,6 +479,19 @@ Write-Output 'PASS full disk at every snapshot copy and rollback move'
         $lock.Retries = 0
         try { Invoke-ServiceFile { throw [IO.IOException]::new('disk full') }; throw 'Accepted disk failure' }
         catch [IO.IOException] { if ($_.Exception.Message -ne 'disk full' -or $lock.Retries) { throw } }
+        foreach ($errorType in @([IO.IOException]::new('replace',0x80070497),[UnauthorizedAccessException]::new('denied'),
+            [IO.IOException]::new('renamed',0x80070498),[IO.IOException]::new('renamed',0x80070499))) {
+            $lock.Retries = 0
+            if ($errorType.Message -ne 'renamed') {
+                Invoke-ServiceFile { if (!$lock.Retries) { throw $errorType } }
+                if ($lock.Retries -ne 1) { throw 'Transient failure did not retry' }
+            }
+            $lock.Retries = 0
+            try { Invoke-ServiceFile { throw $errorType }; throw 'Accepted permanent failure' }
+            catch { if (![object]::ReferenceEquals($_.Exception.GetBaseException(),$errorType)) { throw } }
+            $expected = if ($errorType.Message -eq 'renamed') { 0 } else { 20 }
+            if ($lock.Retries -ne $expected) { throw "Incorrect retries for $errorType" }
+        }
         $warning = & {
             function Remove-Item { Write-Error 'locked' }
             Remove-ServiceSnapshot $snapshot

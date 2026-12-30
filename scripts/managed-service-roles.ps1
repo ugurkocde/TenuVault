@@ -483,6 +483,7 @@ function Get-SwitchState {
     $service.PathName
     $service.StartName
     $service.StartMode
+    [bool]$service.DelayedAutoStart
     $service.ProcessId
     (Get-Process -Id $service.ProcessId).StartTime.ToUniversalTime().Ticks
     foreach ($path in @($data,"$data\Backups","$data\deployment.json","$data\state.bin")) {
@@ -538,27 +539,74 @@ function Test-RoleProfiles {
             $before = [IO.File]::ReadAllText("$root\deployment.json")
             $acl = (Get-Acl "$root\Backups").Sddl
             function Start-CheckedService {
+                if ($worker['managed.sqlite'] -and (Get-ServiceFileHash "$root\managed.sqlite") -ceq $worker['managed.sqlite']) {
+                    throw 'Restored the failed database'
+                }
                 Start-Service -Name $name
                 if ((Get-HelperMode) -eq 'roles') { throw 'Injected health failure' }
             }
-            $failed = $false
-            try { & { $bin = $serviceBin; Set-RoleAccess 'S-1-5-32-544' } } catch {
-                if ($_.Exception.Message -ne 'Injected health failure') { throw }
-                $failed = $true
+            $mode = Get-ServiceStartMode $existing
+            function Move-ServiceFile($Source,$Destination) {
+                $file = Split-Path $Source -Leaf
+                if ($Destination -like '*\failed-*\*') { $worker[$file] = Get-ServiceFileHash $Source }
+                if ($interrupt -and $Source -like '*\switch-*\managed.sqlite') { throw 'Injected restore failure' }
+                [IO.File]::Move($Source,$Destination)
             }
-            $restored = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
-            if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $existing.PathName -or
-                $restored.revision -ne 1 -or $restored.policy.schedule.time -ne '01:00' -or
-                !$failed -or $restored.schemaVersion -ne 4 -or $restored.mode -ne 'operators' -or
-                (Get-Acl "$root\Backups").Sddl -ne $acl -or [IO.File]::ReadAllText("$root\deployment.json") -cne $before) {
-                throw 'Roles switch rollback failed'
+            foreach ($interrupt in @($false,$true)) {
+                $worker = @{}
+                $prior = @(Get-ChildItem $root -Directory -Filter 'failed-*' | ForEach-Object FullName)
+                $failure = $null
+                try { & { $bin = $serviceBin; Set-RoleAccess 'S-1-5-32-544' } } catch { $failure = $_.Exception.Message }
+                if ($interrupt) {
+                    if ($failure -notlike '*remains Disabled*Injected restore failure*' -or
+                        (Get-ServiceStartMode (Get-CimInstance Win32_Service -Filter "Name='$name'")) -ne 'disabled') {
+                        throw "Expected a disabled service after interruption: $failure"
+                    }
+                    $refused = $false
+                    try { Start-Service -Name $name -ErrorAction Stop } catch { $refused = $true }
+                    if (!$refused -or (Get-Service $name).Status -ne 'Stopped') { throw 'Partial restore could start' }
+                    $snapshot = Get-ChildItem $root -Directory -Filter 'switch-*'
+                    $recovery = Get-Content "$($snapshot.FullName)\rollback.json" -Raw | ConvertFrom-Json
+                    foreach ($entry in $recovery.Files) {
+                        if ($entry.Absent) {
+                            if (Test-Path -LiteralPath $entry.Path) { throw "Unexpected file $($entry.Path)" }
+                            continue
+                        }
+                        if (!(Test-Path -LiteralPath $entry.Path)) {
+                            if ($entry.Path -match '(service\.key|state\.bin)$') { throw 'Database restored before keys' }
+                            [IO.File]::Move($entry.Saved,$entry.Path)
+                        }
+                        Assert-ServiceCopy $entry $entry.Path
+                    }
+                    Set-ServiceStartMode $recovery.StartMode
+                    Remove-ServiceSnapshot $snapshot.FullName
+                    Start-CheckedService
+                } elseif ($failure -ne 'Injected health failure') { throw "Unexpected rollback: $failure" }
+                $kept = @(Get-ChildItem $root -Directory -Filter 'failed-*' | Where-Object { $_.FullName -notin $prior })
+                if ($kept.Count -ne 1) { throw 'Expected one new failed worker directory' }
+                foreach ($file in @('managed.sqlite','service.key','state.bin')) {
+                    if (!$worker[$file] -or (Get-ServiceFileHash (Join-Path $kept[0].FullName $file)) -cne $worker[$file]) {
+                        throw "Lost failed worker $file"
+                    }
+                }
+                $restored = (Invoke-WorkerCheck '{"request":{"action":"read"}}').status
+                $current = Get-CimInstance Win32_Service -Filter "Name='$name'"
+                if ($current.PathName -cne $existing.PathName -or (Get-ServiceStartMode $current) -ne $mode -or
+                    $restored.revision -ne 1 -or $restored.policy.schedule.time -ne '01:00' -or
+                    $restored.schemaVersion -ne 4 -or $restored.mode -ne 'operators' -or
+                    (Get-Acl "$root\Backups").Sddl -ne $acl -or [IO.File]::ReadAllText("$root\deployment.json") -cne $before) {
+                    throw 'Roles switch rollback failed'
+                }
             }
         }
         Write-Host 'Roles: Enable roles and test session'
         $before = Get-SwitchState
         & $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -WhatIf
         if (Compare-Object $before (Get-SwitchState) -SyncWindow 0 -CaseSensitive) { throw 'WhatIf changed service, permissions or data' }
-        Invoke-InstallerPromptTest '& $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm' @{ installer=$installer; id=$id } 1
+        $switch = '& $installer -TenantId $id -EnableRoles -AdministratorGroup Administrators -Confirm'
+        Invoke-InstallerPromptTest $switch @{ installer=$installer; id=$id } 1 $false
+        if (Compare-Object $before (Get-SwitchState) -SyncWindow 0 -CaseSensitive) { throw 'Cancelled switch changed service, permissions or data' }
+        Invoke-InstallerPromptTest $switch @{ installer=$installer; id=$id } 1
         if ((Get-HelperMode) -ne 'roles') { throw 'Missing roles registration' }
         $session = @(@('{"request":{"action":"read"}}','{"request":{"action":"read"}}') | & $helper session $id)
         if ($LASTEXITCODE -or $session.Count -ne 2) { throw 'Session did not handle consecutive requests' }

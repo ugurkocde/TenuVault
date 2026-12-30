@@ -469,13 +469,14 @@ function Wait-ServiceWorkers([string]$Directory) {
 function Invoke-ServiceFile([scriptblock]$Operation) {
     for ($retry = 0; ; $retry++) {
         try { & $Operation; return }
-        catch [IO.IOException] {
-            # Win32 sharing and lock violations. Unix test hosts report EWOULDBLOCK.
-            $code = $_.Exception.GetBaseException().HResult
-            $locked = if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
-                $code -in @(0x80070020,0x80070021)
-            } else { $code -in @(11,35) }
-            if (!$locked -or $retry -ge 20) { throw }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            # Sharing, locking, delete-pending and ERROR_UNABLE_TO_REMOVE_REPLACED.
+            # Do not retry 1176/1177: Replace may already have renamed files.
+            $cause = $_.Exception.GetBaseException()
+            $transient = $cause -is [UnauthorizedAccessException] -or
+                $cause.HResult -in @(0x80070020,0x80070021,0x80070497) -or
+                ([Environment]::OSVersion.Platform -ne 'Win32NT' -and $cause.HResult -in @(11,35))
+            if (!$transient -or $retry -ge 20) { throw }
             Start-Sleep -Milliseconds 250
         }
     }
@@ -502,7 +503,7 @@ function Assert-ServiceCopy($Entry, [string]$Path) {
     }
 }
 function Get-ServiceDataFiles {
-    'deployment.json','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal','service.key','state.bin'
+    'deployment.json','service.key','state.bin','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal'
 }
 function Assert-SnapshotSpace([string]$Root) {
     # Allow for sidecar growth and filesystem metadata while the worker stops.
@@ -598,6 +599,20 @@ function Assert-RoleAccess([string]$Image, [string]$History, [string]$Operator) 
         }
     }
 }
+function Get-ServiceStartMode($Service) {
+    switch ($Service.StartMode) {
+        'Auto' { if ($Service.DelayedAutoStart) { return 'delayed-auto' }; return 'auto' }
+        'Manual' { return 'demand' }
+        'Disabled' { return 'disabled' }
+        default { throw 'Cannot determine the service start mode.' }
+    }
+}
+function Set-ServiceStartMode([string]$Mode) {
+    & sc.exe config $name start= $Mode | Out-Null
+    if ($LASTEXITCODE -or (Get-ServiceStartMode (Get-CimInstance Win32_Service -Filter "Name='$name'")) -ne $Mode) {
+        throw "Cannot set $name start mode to $Mode."
+    }
+}
 function Set-RoleAccess([string]$Administrator) {
     $registration = Get-AccessRegistration $existing.PathName
     if ($registration.Roles -ne [bool]$ResetAccess) { throw 'Use -EnableRoles for operators, or -ResetAccess for an existing roles service.' }
@@ -606,6 +621,7 @@ function Set-RoleAccess([string]$Administrator) {
     $deployment = Join-Path $root 'deployment.json'
     $snapshot = Join-Path $root ('switch-' + [Guid]::NewGuid())
     $wasRunning = $existing.State -eq 'Running'
+    $startMode = Get-ServiceStartMode $existing
     Assert-SnapshotSpace $root
     Stop-Service -Name $name
     $entries = $null
@@ -617,7 +633,11 @@ function Set-RoleAccess([string]$Administrator) {
         }
         $oldAcl = Get-Acl -LiteralPath $history
         Wait-ServiceWorkers $bin
-        $entries = Save-ServiceData $root $snapshot
+        $saved = Save-ServiceData $root $snapshot
+        # Moves consume the snapshot. Record which files belong in the live directory even after a reboot.
+        $recovery = @{ StartMode=$startMode; Image=$existing.PathName; BackupsAcl=$oldAcl.Sddl; Files=$saved }
+        [IO.File]::WriteAllText((Join-Path $snapshot 'rollback.json'),($recovery | ConvertTo-Json -Depth 4))
+        $entries = $saved
         $acl = Get-Acl -LiteralPath $history
         foreach ($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
             if ($rule.IdentityReference.Value -eq $registration.Operator -and $rule.AccessControlType -eq 'Allow') {
@@ -633,20 +653,30 @@ function Set-RoleAccess([string]$Administrator) {
         Assert-RoleAccess $image $history $registration.Operator
     } catch {
         $failure = $_
+        $disabled = $false
         try {
             if ($entries) {
+                Set-ServiceStartMode disabled
+                $disabled = $true
                 Stop-Service -Name $name
                 Wait-ServiceWorkers $bin
-                Restore-ServiceData $entries
                 Set-Acl -LiteralPath $history -AclObject $oldAcl
                 Set-ServiceImage $existing.PathName
                 if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $existing.PathName -or
                     (Get-Acl -LiteralPath $history).Sddl -cne $oldAcl.Sddl) {
                     throw 'Could not verify the restored registration and backup permissions.'
                 }
+                Restore-ServiceData $entries
+                Set-ServiceStartMode $startMode
+                $disabled = $false
             }
             if ($wasRunning) { Start-CheckedService }
-        } catch { throw "$failure Rollback failed. Keep the snapshot at $snapshot. $_" }
+        } catch {
+            if ($disabled) {
+                throw "$failure Rollback failed. $name remains Disabled. Keep $snapshot and failed-* folders. Use $snapshot\rollback.json to restore Image and BackupsAcl. For each file verify SHA256 at Path or restore it from Saved and verify. Move Absent files aside. If any original is missing, recover it from backup. Only then run sc.exe config $name start= $startMode and start the service if previously running. $_"
+            }
+            throw "$failure Rollback failed. Keep the snapshot at $snapshot. $_"
+        }
         if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
         if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
@@ -786,6 +816,7 @@ function Install-OrRemoveService {
         $failure = $_
         try {
             if ($registered) {
+                # A failed installation has no previous service to restart on reboot.
                 Remove-Registration
                 Wait-ServiceWorkers $bin
                 Restore-ServiceData $entries

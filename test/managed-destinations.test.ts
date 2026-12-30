@@ -71,6 +71,52 @@ it("limits offline IPC to explicit recovery sources and requires a valid source 
   expect(() => copyRequestTenant(tenant, { action: "status" }, connected)).toThrow("No Microsoft connection")
 })
 
+it.each(["slow", "failed", "concurrent"])("delivers a healthy folder with a %s hold release", async scenario => {
+  const root = await mkdtemp(join(tmpdir(), "tv-holds-"))
+  const store = memoryStore(), keys = new BackupKeys(store)
+  keys.exportRecoveryKey()
+  store.set("backup.recovery-exported", keys.fingerprint())
+  let resume!: () => void
+  const gate = new Promise<void>(resolve => { resume = resolve })
+  const published: string[] = []
+  const copies = new DesktopCopies({
+    store, keys, path: ":memory:", primary: () => join(root, "primary"),
+    account: () => intent.storageAccountName, allowed: () => true,
+    source: () => async name => name === path ? bytes : Buffer.from(manifest),
+    release: async hold => {
+      published.push(hold.jobId)
+      if (hold.jobId === "previous") await gate
+    },
+  })
+  const scan = vi.spyOn(CopyQueue.prototype, "releaseHolds")
+  try {
+    await mkdir(join(root, "secondary"))
+    copies.configure(tenant, { kind: "folder", root: join(root, "secondary") })
+    const id = copies.config(tenant)!.id
+    copies.prepare({ ...intent, sharedHold: true, jobId: "previous" }, id)
+    copies.cancelIntent("previous")
+    copies.prepare({ ...intent, sharedHold: true }, id)
+    if (scenario === "failed") {
+      scan.mockRejectedValueOnce(new Error("Cannot read holds"))
+      resume()
+    }
+    const delivery = copies.deliver(tenant)
+    if (scenario === "concurrent") await Promise.all([delivery, copies.deliver(tenant)])
+    else await delivery
+    expect(copies.status(tenant)).toMatchObject({ pending: 0, lastBackup: backupId })
+    if (scenario !== "failed") expect(published).toEqual(["previous"])
+    resume()
+    await vi.waitFor(() => {
+      expect(published).toEqual(["previous", jobId])
+      copies.close()
+    })
+  } finally {
+    resume()
+    scan.mockRestore()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 it.each(["local", "azure"])("delivers a %s primary to two folders and S3, restarts, then verifies and imports on a fresh machine", async primary => {
   const root = await mkdtemp(join(tmpdir(), "tv-dual-"))
   const folder = { kind: "folder" as const, root: join(root, "secondary") }
