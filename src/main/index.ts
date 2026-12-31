@@ -971,7 +971,10 @@ async function bootstrap(): Promise<void> {
   // Disconnecting during a backup must not grant that run permission to delete.
   const cleanupHolds = new Map<string, "follower" | "unconfirmed">()
   const engine = new BackupEngine({
-    copyConfigured: async job => destinations.has(job.id) && allowsSecondaryCopies(license.plan(job.tenantId)) && await gate.canEditConfig(job.tenantId),
+    copyConfigured: async job => {
+      if (!destinations.has(job.id) || !allowsSecondaryCopies(license.plan(job.tenantId))) return false
+      return await gate.canEditConfig(job.tenantId) ? true : "role-denied"
+    },
     prepareCopy: run => {
       const expected = destinations.get(run.jobId)
       if (expected) copies.prepare(run, expected)

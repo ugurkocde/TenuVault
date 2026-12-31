@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}}: şifrelenmiş değerler maskelenerek kaydedildi (el ile alınan bir yedek bunları yakalar)",
       "scheduledBackupOfTenantFailed": "Zamanlanmış yedekleme başarısız oldu: {{tenant}}",
       "scheduledBackupOfThisTenant": "Bu kiracının zamanlanmış yedeklemesi başarısız oldu",
+      "secondaryCopyNotMadeAn": "İkincil kopya oluşturulmadı: Yönetici ataması gerekiyor.",
       "secondarySourceExceedsTheFile": "İkincil kaynak dosya sınırını aşıyor",
       "signOutAndBackIn": "Eski arka plan aracısını değiştirmek için oturumu kapatıp yeniden açın, ardından yeniden deneyin.",
       "skippedForMissingPermissions": "{{label1}}: eksik izinler nedeniyle atlandı",

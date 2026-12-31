@@ -275,6 +275,8 @@ Start with these rights for the person. Give storage access to the service ident
 
 The service shares the schedule, backup scope, retention, approved copy destination, service notifications, connection details, role assignments, activity and backup history. Each Windows profile keeps its own Microsoft sign-in, preferences, personal schedule, local backups and key, personal alerts, change watching and Local MCP setup. A settings export carries no assignments, channel secrets or recovery keys.
 
+If you have a personal secondary destination but no Administrator assignment, TenuVault skips the copy and warns you in the backup job log.
+
 Every role can view, edit and turn off personal alerts and change watching in its Windows profile, manage channels and rules, and review or retry its own deliveries. Alerts from shared history show only the data that role can read. Updating or pausing the Azure watcher requires Administrator access. Copying rules requires Administrator access in each governed tenant. Deploying the watcher also requires Restore Operator access to both workloads.
 
 ## History and recovery limits
