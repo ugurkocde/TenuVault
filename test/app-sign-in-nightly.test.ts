@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 // Both scripts run with plain Node, outside the app.
@@ -20,6 +24,27 @@ const status = (state: string, overrides: Partial<Status> = {}): Status => ({
 })
 
 describe("which nightly the app sign-in test runs for", () => {
+  it.skipIf(process.platform === "win32")("reaches installer validation in a fresh config folder", ({ onTestFinished }) => {
+    const home = mkdtempSync(join(tmpdir(), "sign-in-nightly-"))
+    onTestFinished(() => rmSync(home, { recursive: true, force: true }))
+    const bin = join(home, "bin")
+    mkdirSync(bin)
+    const config = join(home, "config.json")
+    writeFileSync(config, "{}")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh
+case "$2" in
+  */releases*) echo '${JSON.stringify([{ ...release(TAG), assets: [] }])}' ;;
+  */commits/${TAG}) echo '{"sha":"abc"}' ;;
+  */commits/abc/statuses*) echo '[]' ;;
+  */statuses/abc) exit 0 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 })
+    const run = spawnSync(process.execPath, ["scripts/app-sign-in-e2e/nightly.mjs", config], { env: { PATH: bin }, encoding: "utf8" })
+    expect(run.status).toBe(1)
+    expect(run.stdout).toContain(`${TAG} does not have both installers.`)
+  })
+
   it("takes the newest published nightly, whatever the order and version", async () => {
     const { newestNightly } = await runner()
     expect(newestNightly([release("v0.7.0"), release("v0.6.9-nightly.20261230000000", true, true), release("v0.7.0-nightly.20261220063535"), release(TAG), release("v0.7.0-nightly.20261221231126")])?.tag_name).toBe(TAG)

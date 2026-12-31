@@ -98,6 +98,7 @@ async function main() {
     log(`Testing ${tag}`)
     setStatus(sha, "pending", `${tag}: running`)
     const installers = join(home, "installers", tag)
+    mkdirSync(join(home, "installers"), { recursive: true })
     for (const old of readdirSync(join(home, "installers"))) if (old !== tag) rmSync(join(home, "installers", old), { recursive: true, force: true })
     download(release, installers)
     if (config.before) execFileSync(resolve(home, config.before[0]), config.before.slice(1), { stdio: "inherit", timeout: 300_000 })
