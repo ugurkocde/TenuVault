@@ -857,7 +857,8 @@ await check("settings sidebar switches sections and names the section in the URL
   await go("#/portal/settings", "Storage and recovery")
   const nav = `document.querySelector('nav[aria-label="Settings sections"]')`
   assert(await waitForCondition(`${nav}?.querySelectorAll("a").length === 10`), "settings sidebar does not list ten sections")
-  assert(await evaluate(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
+  // The sidebar is already on screen from the previous check, so wait for the section to switch.
+  assert(await waitForCondition(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
   await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background backups").click()`)
   assert(await waitForText("Keep backups for"), "background section did not appear after clicking its sidebar entry")
   assert(await evaluate(`location.hash === "#/portal/settings?section=background"`), "section not named in the URL")
