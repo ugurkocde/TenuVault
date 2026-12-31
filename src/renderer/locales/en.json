@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}} saved with encrypted values masked (a manual backup captures them)",
       "scheduledBackupOfTenantFailed": "Scheduled backup of {{tenant}} failed",
       "scheduledBackupOfThisTenant": "Scheduled backup of this tenant failed",
+      "secondaryCopyNotMadeAn": "Secondary copy not made: an Administrator assignment is required.",
       "secondarySourceExceedsTheFile": "Secondary source exceeds the file limit",
       "signOutAndBackIn": "Sign out and back in to replace the older background agent, then retry.",
       "skippedForMissingPermissions": "{{label1}} skipped for missing permissions",

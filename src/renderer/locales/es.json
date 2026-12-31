@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}}: guardado con los valores cifrados enmascarados (una copia de seguridad manual los captura)",
       "scheduledBackupOfTenantFailed": "Error en la copia programada de {{tenant}}",
       "scheduledBackupOfThisTenant": "Error en la copia de seguridad programada de este inquilino",
+      "secondaryCopyNotMadeAn": "No se creó la copia secundaria: se requiere una asignación de administrador.",
       "secondarySourceExceedsTheFile": "El origen secundario supera el límite de archivos",
       "signOutAndBackIn": "Cierre sesión y vuelva a iniciarla para reemplazar el agente en segundo plano anterior y, después, reinténtelo.",
       "skippedForMissingPermissions": "{{label1}}: omitido porque faltan permisos",

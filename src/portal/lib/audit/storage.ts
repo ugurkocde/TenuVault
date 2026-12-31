@@ -339,7 +339,7 @@ export class AuditStorageService {
           return null
         }
       }))
-    return { ...entry, job: { ...job, items: pages.flatMap(page => page ?? []), detailsIncomplete: pages.includes(null) || undefined } }
+    return { ...entry, job: { ...job, items: pages.flatMap(page => page ?? []), detailsIncomplete: job.detailsIncomplete || pages.includes(null) || undefined } }
   }
 
   /** Separate inventory only. Never feed an unstamped entry into a tenant query. */

@@ -3,6 +3,7 @@ import { projectEntry } from "~/lib/audit/projection"
 import { ServiceError } from "./access"
 import type { AuditLogEntry } from "~/lib/audit/types"
 import type { Activity } from "../../shared/managed-access"
+import { MAX_DESKTOP_AUDIT_BYTES } from "../../shared/managed-backup"
 import { auditFacts } from "../api/audit-coverage"
 import { AuditSink } from "../api/audit-sink"
 import { backupAudit, reconcileBackupAudit } from "../backup/audit"
@@ -116,7 +117,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   return {
     callbacks,
     async desktop(input: AuditLogEntry, windowsSid: string) {
-      if (!validEntry(input) || input.user.tenantId !== tenant || Buffer.byteLength(JSON.stringify(input)) > 60000 ||
+      if (!validEntry(input) || input.user.tenantId !== tenant || Buffer.byteLength(JSON.stringify(input)) > MAX_DESKTOP_AUDIT_BYTES ||
         !/^[a-zA-Z0-9-]{1,128}$/.test(input.id) || !Number.isFinite(Date.parse(input.timestamp)) ||
         new Date(input.timestamp).toISOString() !== input.timestamp || Date.parse(input.timestamp) < Date.UTC(2000, 0) ||
         Date.parse(input.timestamp) > Date.now() + 300000 || input.details?.source === "windows-service" ||
