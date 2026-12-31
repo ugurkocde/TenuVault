@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}} mit maskierten verschlüsselten Werten gespeichert (eine manuelle Sicherung erfasst sie)",
       "scheduledBackupOfTenantFailed": "Geplante Sicherung von {{tenant}} fehlgeschlagen",
       "scheduledBackupOfThisTenant": "Geplante Sicherung dieses Mandanten fehlgeschlagen",
+      "secondaryCopyNotMadeAn": "Sekundäre Kopie nicht erstellt: Die Zuweisung der Administratorrolle ist erforderlich.",
       "secondarySourceExceedsTheFile": "Die sekundäre Quelle überschreitet das Dateilimit",
       "signOutAndBackIn": "Melden Sie sich ab und wieder an, um den älteren Hintergrund-Agent zu ersetzen, und versuchen Sie es dann erneut.",
       "skippedForMissingPermissions": "{{label1}} wegen fehlender Berechtigungen übersprungen",
