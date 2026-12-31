@@ -110,6 +110,8 @@ export type ManagedAction =
 
 export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
 export const MANAGED_PROTOCOL = 2
+export const MAX_WORKER_REPLY_BYTES = 950_000
+export const MAX_DESKTOP_AUDIT_BYTES = 60_000
 export const ROLES_SCHEMA = 3
 export const MANAGED_SCHEMA = 2
 // Single means a legacy deployment without the destinations array. The array

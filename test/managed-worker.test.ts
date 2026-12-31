@@ -15,7 +15,9 @@ import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../s
 import { recordRequestError, startupError, workerStartupLog } from "../src/main/managed-backup/startup"
 import { workerArguments } from "../src/main/managed-backup/launch"
 import { CopyQueue } from "../src/main/managed-backup/copies"
-import { localStorageAccountName } from "../src/shared/constants"
+import { HistoryReader } from "../src/main/managed-backup/history"
+import * as emulator from "../src/main/storage/blob-emulator"
+import { BACKUP_CONTAINER, localStorageAccountName } from "../src/shared/constants"
 
 const tenant = randomUUID()
 
@@ -458,6 +460,54 @@ it("retries audit delivery with no entitlement while backups remain paused", asy
   } finally {
     retry.mockRestore()
     await worker.stop()
+    rmSync(root, { force: true, recursive: true })
+  }
+})
+
+it.each([180_000, 177_850])("fits %i-byte manifests and resumes the remaining history through worker frames", async size => {
+  const root = mkdtempSync(join(tmpdir(), "tv-history-pipe-"))
+  const actor = "S-1-5-21-1-2-3-1122", administrator = "S-1-5-32-544"
+  writeFileSync(join(root, "deployment.json"), JSON.stringify({ access: { administrator, actor } }))
+  const folders = Array.from({ length: 5 }, (_, i) => "backup-2026-03-01-01010" + i)
+  const storage = vi.spyOn(emulator, "handleLocalBlobRequest").mockImplementation(async (_, request) => {
+    const folder = new URL(request.url).pathname.split("/")[2]
+    return Response.json({ TenantId: tenant, BackupFolder: folder, Items: {}, Source: "x".repeat(folder === folders[4] ? 420_000 : size) })
+  })
+  const pipe = new Duplex({
+    read() {},
+    write(chunk, _encoding, done) {
+      const line = chunk.toString()
+      if (/^\d+ /.test(line)) this.emit(line.split(" ", 1)[0], line.slice(line.indexOf(" ") + 1).trimEnd())
+      done()
+    },
+  })
+  const done = serveWorker(tenant, root, "1.0", [], pipe)
+  pipe.push("TVS1 roles " + randomBytes(32).toString("base64") + "\n" + managedHandshake("1.0") + "\n")
+  try {
+    let sequence = 0
+    const batches: number[] = [], offsets: number[] = []
+    const reader = new HistoryReader(async query => {
+      const id = String(++sequence)
+      const reply = once(pipe, id)
+      pipe.push(id + " " + actor + "," + administrator + " " + Buffer.from(JSON.stringify({ request: { action: "broker", query } })).toString("base64") + "\n")
+      const [body] = await reply
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(950_000)
+      const { page, error, status } = JSON.parse(body)
+      expect(error).toBeUndefined()
+      expect(status.mode).toBe("roles")
+      if (page.files) batches.push(page.files.length)
+      if (query.operation === "get" && page.data) offsets.push(query.offset!)
+      return page
+    })
+    const records = await Promise.all(folders.map(async folder => (await reader.read(BACKUP_CONTAINER, folder + "/metadata.json", false)).json()))
+    expect(records.map(row => row.BackupFolder)).toEqual(folders)
+    expect(records[4].Source.length).toBe(420_000)
+    expect(batches).toEqual([3, 2])
+    expect(offsets).toEqual([192 * 1024, 384 * 1024])
+  } finally {
+    pipe.push(null)
+    await done
+    storage.mockRestore()
     rmSync(root, { force: true, recursive: true })
   }
 })

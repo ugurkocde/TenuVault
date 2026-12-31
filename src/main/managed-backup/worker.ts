@@ -18,7 +18,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
-import { copySummary, destinationSelection, selectedDestinations, unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, SERVICE_SCHEMAS, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { copySummary, destinationSelection, selectedDestinations, unfinishedCopies, managedHandshake, MANAGED_PROTOCOL, MAX_WORKER_REPLY_BYTES, SERVICE_SCHEMAS, type CopyLocation, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { BackupReaderError, BackupReaderService } from "../auth/backup-reader"
 import { BackupKeys } from "../backup/keys"
 import { isStableBackupFolder } from "../backup/lab-folder"
@@ -607,9 +607,14 @@ export async function serveWorker(tenant: string, root: string, version: string,
         // answer them, using the schema their respective desktops understand.
         if (mode === "operators" && input.protocolVersion === undefined) data.status.protocolVersion = 1
         step = "serialize"
-        const response = JSON.stringify(data)
+        let response = JSON.stringify(data)
         step = "reply"
-        if (Buffer.byteLength(response) > 950000) throw new ServiceError("invalid")
+        // Status varies per caller. HistoryReader resumes at the first omitted name.
+        while (Buffer.byteLength(response) > MAX_WORKER_REPLY_BYTES) {
+          if (!data.page || !("files" in data.page) || data.page.files.length <= 1) throw new ServiceError("invalid")
+          data.page.files.pop()
+          response = JSON.stringify(data)
+        }
         if (mode === "roles") pipe.write("ACL " + dispatch.principals()!.join(",") + "\n")
         pipe.write(sequence + " " + response + "\n")
       } catch (error) {

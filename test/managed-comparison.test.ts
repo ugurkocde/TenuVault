@@ -6,11 +6,12 @@ import { compareDocuments } from "../src/main/documentation/compare"
 import { McpBackupReader } from "../src/main/mcp/backup-reader"
 import { diffBackupPage } from "../src/main/mcp/backup-diff"
 import { compareWithLive } from "../src/main/mcp/live-comparison"
+import { projectSnapshot } from "../src/main/managed-backup/projection"
 import { executionMetadata } from "../src/main/api/execution-metadata"
 import { ApiHost } from "../src/main/api/host"
 import * as changes from "../src/portal/app/api/backup-changes/route"
 import * as drift from "../src/portal/app/api/detect-drifts/route"
-import { SERVICE_REDACTED as hidden } from "../src/shared/redaction"
+import { serviceComparison, SERVICE_REDACTED as hidden } from "../src/shared/redaction"
 import { INTERNAL_API_ORIGIN } from "../src/shared/constants"
 import type { TenantDocument } from "../src/shared/documentation"
 
@@ -20,6 +21,32 @@ const signal = new AbortController().signal
 const context = { tenantId, appId: tenantId, clientSecret: "fixture", storageAccountName: "example", signal }
 const host = new ApiHost({ routes: { "/api/backup-changes": changes, "/api/detect-drifts": drift } })
 afterEach(() => vi.unstubAllGlobals())
+
+it("ignores structured service placeholders when comparing an application policy with live settings", async () => {
+  const folder = "AppConfigurationPolicies"
+  const live = { id, displayName: "Example", assignments: [], encodedSettingXml: Buffer.from("<settings/>").toString("base64"), payloadJson: "{}" }
+  const snapshot = projectSnapshot(folder, live, Buffer.alloc(32))
+  expect(snapshot).toMatchObject({ encodedSettingXml: { format: "xml", content: hidden }, payloadJson: { format: "json", content: hidden } })
+  const reader = McpBackupReader.fromOwnership(older, { ok: true, owned: true, metadata: { RedactedFolders: [folder] } },
+    async () => Response.json(snapshot))
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+    Response.json(String(input).includes("login.microsoftonline.com") ? { access_token: "fixture" } : live))
+  const compare = () => executionMetadata.run({ mcpGraphGrant: () => ({ kind: "delegated", permissions: new Set(["DeviceManagementApps.Read.All"]) }) },
+    () => compareWithLive(context, reader, [{ folder, itemId: id, path: older + "/" + folder + "/" + id + ".json", displayName: "Example", fingerprint: "a" }]))
+  expect((await compare()).items).toMatchObject([{ status: "matches", fields: [] }])
+  live.displayName = "Changed"
+  expect((await compare()).items).toMatchObject([{ status: "modified", fields: [{ field: "displayName" }] }])
+})
+
+it("only hides exact structured placeholders from projected comparisons on either side", () => {
+  const projected = { value: { format: "json", content: hidden } }
+  const raw: Record<string, unknown> = { value: "payload" }
+  expect(serviceComparison(true, raw, projected)).toEqual([{}, {}])
+  expect(serviceComparison(false, raw, projected)).toEqual([raw, projected])
+  for (const value of [{ ...projected.value, visible: true }, { format: "other", content: hidden }]) {
+    expect(serviceComparison(true, raw, { value })[0]).toEqual(raw)
+  }
+})
 
 it.each([
   ["visible", hidden, false], [hidden, "visible", false], [undefined, hidden, false], [hidden, undefined, false],

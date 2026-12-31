@@ -200,6 +200,8 @@ export interface CopyIntent {
   companion?: string
 }
 
+type CopyDecision = boolean | "role-denied"
+
 export interface BackupEngineDeps {
   authorizeRun?: (tenant: string, selection: ServiceSelection) => Promise<void | ServiceSelection>
   governedRetention?: (tenant: string, account: string) => Promise<number | undefined>
@@ -240,7 +242,7 @@ export interface BackupEngineDeps {
   onQueued?: (job: BackupJob, request: BackupRequest) => void
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
-  copyConfigured?: (job: BackupJob) => boolean | Promise<boolean>
+  copyConfigured?: (job: BackupJob) => CopyDecision | Promise<CopyDecision>
   holdRetention?: (tenant: string, jobId: string) => boolean | "follower" | "unconfirmed"
   /** A desktop that loses cleanup ownership must stop even a partially deleted folder. */
   retentionRevoked?: (jobId: string) => boolean
@@ -1696,7 +1698,12 @@ export class BackupEngine {
       if (primary.Coverage === "Incomplete" || companion?.Coverage === "Incomplete") job.readerExclusionsOnly = true
       if (!this.deps.prepareCopy) return
       try {
-        if (await this.deps.copyConfigured?.(job) === false) return
+        const configured = await this.deps.copyConfigured?.(job)
+        if (configured === false) return
+        if (configured === "role-denied") {
+          this.write(job, "Secondary copy not made: an Administrator assignment is required.", "warning")
+          return
+        }
         const intent: CopyIntent = { jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
           companion: companion ? serializeManifest(companion) : undefined }

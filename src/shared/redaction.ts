@@ -8,13 +8,19 @@ export function containsRedaction(value: unknown): boolean {
   return redactionMarker(value) || !!value && typeof value === "object" && Object.values(value).some(containsRedaction)
 }
 
+function serviceHidden(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value === SERVICE_REDACTED
+  const row = value as Record<string, unknown>
+  return row.content === SERVICE_REDACTED && (row.format === "xml" || row.format === "json") && Object.keys(row).length === 2
+}
+
 // Comparison callers establish provenance from the service manifest. Strip
 // hidden fields from both sides before export masking can change the marker.
 // Write guards still reject every kind of redaction via containsRedaction.
 export function serviceComparison<T>(projected: boolean, before: T, after: T): [T, T] {
   if (!projected) return [before, after]
   function visible(value: unknown, peer: unknown): unknown {
-    if (value === SERVICE_REDACTED || peer === SERVICE_REDACTED) return undefined
+    if (serviceHidden(value) || serviceHidden(peer)) return undefined
     if (Array.isArray(value)) return value
       .map((item, index) => visible(item, Array.isArray(peer) ? peer[index] : undefined))
       .filter(item => item !== undefined)

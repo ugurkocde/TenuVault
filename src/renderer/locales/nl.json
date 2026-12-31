@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}}: opgeslagen met gemaskeerde versleutelde waarden (een handmatige back-up legt ze vast)",
       "scheduledBackupOfTenantFailed": "Geplande back-up van {{tenant}} mislukt",
       "scheduledBackupOfThisTenant": "Geplande back-up van deze tenant mislukt",
+      "secondaryCopyNotMadeAn": "Geen secundaire kopie gemaakt: een beheerderstoewijzing is vereist.",
       "secondarySourceExceedsTheFile": "De secundaire bron overschrijdt de bestandslimiet",
       "signOutAndBackIn": "Meld u af en weer aan om de oudere achtergrondagent te vervangen en probeer het daarna opnieuw.",
       "skippedForMissingPermissions": "{{label1}}: overgeslagen vanwege ontbrekende machtigingen",
