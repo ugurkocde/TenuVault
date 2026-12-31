@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
 import { useEffect, useRef, useState } from "react"
@@ -32,6 +33,8 @@ export default function AppBackupPage() {
 
 export function SourceWorkspace({ tenant }: { tenant: string }) {
   const ui = useUiText()
+  const { reason } = useTenantAccess(tenant)
+  const raw = reason("raw.export", ["intune"])
   const { tabId } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const selectedSource = searchParams.get("source")
@@ -189,7 +192,7 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
       {completedBackup && <>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button asChild><Link to={`/portal/app-backup/versions?source=${encodeURIComponent(completedBackup.id)}`} onClick={() => { setSearch(""); setNotice(""); setCompletedBackup(null) }}><Package className="mr-2 size-4" aria-hidden="true" />{ui("appBackup.viewThisBackup")}</Link></Button>
-          <Button variant="outline" disabled={openingFolder !== null} onClick={() => void openFolder(completedBackup.id)}><FolderOpen className="mr-2 size-4" aria-hidden="true" />{openingFolder === completedBackup.id ? ui("appBackup.openingFolder") : ui("appBackup.openLocalFolder")}</Button>
+          <Button variant="outline" title={raw} disabled={!!raw || openingFolder !== null} onClick={() => void openFolder(completedBackup.id)}><FolderOpen className="mr-2 size-4" aria-hidden="true" />{openingFolder === completedBackup.id ? ui("appBackup.openingFolder") : ui("appBackup.openLocalFolder")}</Button>
         </div>
         <p className="mt-3 max-w-prose text-xs">{ui("appBackup.theLocalFolderContainsEncrypted")}</p>
       </>}
@@ -218,9 +221,9 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
           <p className="mt-2 text-xs text-gray-600">{source.provenance === "intune-capture" ? ui("appBackup.capturedFromIntune") : ui("appBackup.legacyLocalArchive")} · {size(source.bytes)} · {new Date(source.createdAt).toLocaleString(uiLocale())}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {source.provenance === "intune-capture" && !formatMismatch(source) && <Button disabled={busy} onClick={() => setRestoringSource(source)}>{ui("appBackup.restoreToTenant2")}</Button>}
-          <Button variant="outline" disabled={busy} onClick={() => void run(id => bridge.appSources.export(tenant, id, source.id), ui("appBackup.installerExported"), source.id)}><ArrowDownToLine className="mr-2 size-4" aria-hidden="true" />{source.provenance === "intune-capture" ? ui("appBackup.exportInstaller") : ui("appBackup.exportArchive")}</Button>
-          <Button variant="outline" disabled={busy || openingFolder !== null} onClick={() => void openFolder(source.id)}><FolderOpen className="mr-2 size-4" aria-hidden="true" />{openingFolder === source.id ? ui("appBackup.openingFolder") : ui("appBackup.openLocalFolder")}</Button>
+          {source.provenance === "intune-capture" && !formatMismatch(source) && <Button title={reason("restore", ["intune"])} disabled={!!reason("restore", ["intune"]) || busy} onClick={() => setRestoringSource(source)}>{ui("appBackup.restoreToTenant2")}</Button>}
+          <Button variant="outline" title={raw} disabled={!!raw || busy} onClick={() => void run(id => bridge.appSources.export(tenant, id, source.id), ui("appBackup.installerExported"), source.id)}><ArrowDownToLine className="mr-2 size-4" aria-hidden="true" />{source.provenance === "intune-capture" ? ui("appBackup.exportInstaller") : ui("appBackup.exportArchive")}</Button>
+          <Button variant="outline" title={raw} disabled={!!raw || busy || openingFolder !== null} onClick={() => void openFolder(source.id)}><FolderOpen className="mr-2 size-4" aria-hidden="true" />{openingFolder === source.id ? ui("appBackup.openingFolder") : ui("appBackup.openLocalFolder")}</Button>
         </div>
         <details open={selectedSource === source.id || undefined} className="min-w-0 basis-full text-xs text-gray-600">
           <summary className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{ui("appBackup.fileDetails")}</summary>

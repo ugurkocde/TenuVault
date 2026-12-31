@@ -10,6 +10,10 @@ import { optionalPermissionStatus, type OptionalPermissionId } from "../../src/s
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const access = vi.hoisted(() => ({ denied: false }))
+vi.mock("../../src/renderer/lib/tenant-access", () => ({
+  useTenantAccess: () => ({ reason: () => access.denied ? "Access denied" : undefined }),
+}))
 const opened = vi.hoisted(() => [] as string[])
 const permissionState = vi.hoisted(() => ({ scopes: null as string[] | null }))
 const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false, delivery: null as unknown, deliveryReads: 0 }))
@@ -59,7 +63,8 @@ vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
   },
 }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({ useTenants: () => [] }))
-vi.mock("../../src/renderer/lib/toast", () => ({ toast: () => undefined }))
+const notify = vi.hoisted(() => vi.fn())
+vi.mock("../../src/renderer/lib/toast", () => ({ toast: notify }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: { packConsentPlan: async () => ({ packs: [] }) }, license: { open: vi.fn() }, app: { openExternal: async (url: string) => { opened.push(url) } } } }))
 vi.mock("../../src/renderer/features/notifications/optional-permissions", async (original) => ({
   ...(await original<typeof import("../../src/renderer/features/notifications/optional-permissions")>()),
@@ -78,6 +83,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.innerHTML = ""
   permissionState.scopes = null
+  access.denied = false
 })
 
 const empty: NotificationsStatus = { channels: [], rules: [], auditWatch: null, deliveries: [], licensed: true, runtimeNote: "Runs while TenuVault runs." }
@@ -451,6 +457,30 @@ describe("the Azure watcher card", () => {
     watcherAlerts: { current: "new", reported: "old", source: "storage", runbookVersion, readsAlertsFile: runbookVersion === null ? null : runbookVersion >= "1.2.0", auto: false, pushedAt: null, pushedHash: null, error: null, errorAt: null, ...watcherAlerts },
   })
   const card = (container: HTMLElement) => container.querySelector('[aria-labelledby="notifications-watcher-sync-heading"]') as HTMLElement
+
+  it.each([
+    { needsAdministrator: true, error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." },
+    { accessUnverified: true, error: "TenuVault could not verify your access. The Azure watcher is still sending the previous alerts. Save again or update the watcher later to apply your changes." },
+  ])("shows a watcher notice while returning the locally saved channel ($error)", async watcherSync => {
+    const { notificationsApi } = await vi.importActual<typeof import("../../src/renderer/features/notifications/api")>("../../src/renderer/features/notifications/api")
+    vi.stubGlobal("fetch", async () => Response.json({ channel: teams, watcherSync }))
+    try {
+      const result = await notificationsApi.revokeDisableChannel(tenant, teams.id)
+      expect(result.channel).toEqual(teams)
+      expect(notify).toHaveBeenCalledWith(watcherSync.error, "info")
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it("keeps personal alerts editable when the watcher cannot be changed", async () => {
+    access.denied = true
+    state.status = watched({})
+    const container = await render(AlertsTab, true)
+    const button = (label: string) => [...container.querySelectorAll("button")].find(entry => entry.textContent === label)!
+    expect(button("Update watcher").disabled).toBe(true)
+    expect(button("Pause watcher").disabled).toBe(true)
+    expect(button("Add alert").disabled).toBe(false)
+    expect(card(container).querySelector<HTMLInputElement>("input")!.disabled).toBe(true)
+  })
 
   it("updates the watcher from the app and can do so on every change", async () => {
     state.pushes = []

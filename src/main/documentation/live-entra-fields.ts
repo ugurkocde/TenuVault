@@ -1,6 +1,6 @@
 import type { DocumentItem, DocumentSection } from "../../shared/documentation"
 import type { Item } from "../../shared/intune/registry"
-import { redactMcpPayload, REDACTED } from "../mcp/redactor"
+import { reportText } from "./credential-filter"
 
 export const incomplete = "Some captured details were incomplete or unsupported."
 
@@ -16,10 +16,7 @@ export function record(value: unknown): Item | undefined {
 export function safe(value: unknown): string {
   if (typeof value === "boolean") return value ? "Yes" : "No"
   if (typeof value === "number" && Number.isFinite(value)) return String(value)
-  if (typeof value !== "string" || value.length > 256) return ""
-  const text = value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, " ").trim()
-  if (/[<>{}]|:\/\/|(?:password|token|secret|key|authorization)\s*[:=]|[a-z0-9+/]{64}/i.test(text) || redactMcpPayload(text) === REDACTED) return ""
-  return text
+  return reportText(value)
 }
 
 export type Fields = Record<string, string>

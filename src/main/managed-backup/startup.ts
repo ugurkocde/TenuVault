@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, statSync, writeFileSync, writeSync } from "node:fs"
 import { join } from "node:path"
-import type { ManagedAction } from "../../shared/managed-backup"
+import { SERVICE_ACTIONS } from "../../shared/managed-access"
 
 type EarlyPhase = "process start" | "identity check" | "invalid arguments" | "identity refused" |
   "identity timeout" | "identity failed" | "startup exception"
@@ -33,8 +33,7 @@ export function startupError(error: unknown) {
   return errorKind(error) + " " + message
 }
 
-const actions = new Set<string>(["read", "cancelRenewal", "recoverAudit", "retryCopies", "history", "certificate",
-  "index", "recovery", "saved", "acknowledge", "discard", "verify", "save"] satisfies ManagedAction["action"][])
+const actions = new Set<string>(SERVICE_ACTIONS)
 export type RequestStep = "frame" | "decode" | "parse" | "caller" | "entitlement" | "access" | "authorize" | "execute" |
   "policy" | "reader" | "license" | "copies" | "staging" | "key" | "status" | "serialize" | "reply"
 

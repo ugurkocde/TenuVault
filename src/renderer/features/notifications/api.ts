@@ -1,5 +1,6 @@
 import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
+import { toast } from "../../lib/toast"
 import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { CardLayout } from "../../../shared/notifications/layout"
@@ -268,30 +269,36 @@ export interface AuditWatchBody {
 
 const PATH = "/api/notifications" as const
 
+function showWatcherNotice<T>(result: T): T {
+  const { watcherSync } = result as { watcherSync?: { needsAdministrator?: boolean; accessUnverified?: boolean; error: string } }
+  if (watcherSync?.needsAdministrator || watcherSync?.accessUnverified) toast(uiKnown(watcherSync.error), "info")
+  return result
+}
+
 export const notificationsApi = {
   status: (tenant: Tenant) => featureCall<NotificationsStatus>(PATH, tenant, "get-status"),
   addChannel: (tenant: Tenant, body: AddChannelBody) => featureCall<{ channel: PublicChannel }>(PATH, tenant, "add-channel", { ...body }),
-  updateChannel: (tenant: Tenant, channelId: string, body: UpdateChannelBody) => featureCall<{ channel: PublicChannel }>(PATH, tenant, "update-channel", { channelId, ...body }),
-  revokeChannel: (tenant: Tenant, channelId: string, options: { removeFromRules?: boolean } = {}) => featureCall<{ removed: string; rulesUpdated: number }>(PATH, tenant, "revoke-channel", { channelId, ...options }),
+  updateChannel: (tenant: Tenant, channelId: string, body: UpdateChannelBody) => featureCall<{ channel: PublicChannel }>(PATH, tenant, "update-channel", { channelId, ...body }).then(showWatcherNotice),
+  revokeChannel: (tenant: Tenant, channelId: string, options: { removeFromRules?: boolean } = {}) => featureCall<{ removed: string; rulesUpdated: number }>(PATH, tenant, "revoke-channel", { channelId, ...options }).then(showWatcherNotice),
   /** Turning a channel off stays free on every plan; sets enabled false only. */
-  revokeDisableChannel: (tenant: Tenant, channelId: string) => featureCall<{ channel: PublicChannel }>(PATH, tenant, "revoke-disable-channel", { channelId }),
+  revokeDisableChannel: (tenant: Tenant, channelId: string) => featureCall<{ channel: PublicChannel }>(PATH, tenant, "revoke-disable-channel", { channelId }).then(showWatcherNotice),
   /** With a layout, the test card uses it instead of the saved one; nothing is saved. */
   testChannel: (tenant: Tenant, channelId: string, layout?: CardLayout) => featureCall<{ delivery: DeliveryResult; channel: PublicChannel }>(PATH, tenant, "test-channel", layout ? { channelId, layout } : { channelId }),
   getCardLayout: (tenant: Tenant) => featureCall<{ layout: CardLayout; updatedAt: string | null }>(PATH, tenant, "get-card-layout"),
-  saveCardLayout: (tenant: Tenant, layout: CardLayout) => featureCall<{ layout: CardLayout; updatedAt: string | null }>(PATH, tenant, "save-card-layout", { layout }),
+  saveCardLayout: (tenant: Tenant, layout: CardLayout) => featureCall<{ layout: CardLayout; updatedAt: string | null }>(PATH, tenant, "save-card-layout", { layout }).then(showWatcherNotice),
   /** Back to the standard card; free on every plan. */
-  resetCardLayout: (tenant: Tenant) => featureCall<{ layout: CardLayout; updatedAt: null }>(PATH, tenant, "revoke-card-layout"),
+  resetCardLayout: (tenant: Tenant) => featureCall<{ layout: CardLayout; updatedAt: null }>(PATH, tenant, "revoke-card-layout").then(showWatcherNotice),
   previewEvent: (tenant: Tenant, channelId?: string) => featureCall<{ body: string; envelope: NotificationEnvelope; format?: WebhookFormat; syslogLine?: string; syslogBytes?: number }>(PATH, tenant, "preview-event", channelId ? { channelId } : {}),
-  addRule: (tenant: Tenant, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "add-rule", { ...body }),
-  updateRule: (tenant: Tenant, ruleId: string, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "update-rule", { ruleId, ...body }),
-  revokeRule: (tenant: Tenant, ruleId: string) => featureCall<{ removed: string }>(PATH, tenant, "revoke-rule", { ruleId }),
+  addRule: (tenant: Tenant, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "add-rule", { ...body }).then(showWatcherNotice),
+  updateRule: (tenant: Tenant, ruleId: string, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "update-rule", { ruleId, ...body }).then(showWatcherNotice),
+  revokeRule: (tenant: Tenant, ruleId: string) => featureCall<{ removed: string }>(PATH, tenant, "revoke-rule", { ruleId }).then(showWatcherNotice),
   /** Sends a made up change that passes the alert's conditions to its channels, marked as a test. */
   testRule: (tenant: Tenant, ruleId: string) => featureCall<{ results: Array<{ channelId: string; channelTitle: string; ok: boolean; error: string | null }>; envelope: NotificationEnvelope }>(PATH, tenant, "test-rule", { ruleId }),
   /** The alerts as the Azure watcher reads them, for setup -AlertRulesPath. */
   exportWatcherAlerts: (tenant: Tenant) => featureCall<{ document: WatcherAlerts; json: string; skipped: string[]; uncovered: NotificationEventType[]; desktopOnlySyslog?: string[] }>(PATH, tenant, "export-watcher-alerts"),
-  updateAuditWatch: (tenant: Tenant, body: AuditWatchBody) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "update-audit-watch", { ...body }),
+  updateAuditWatch: (tenant: Tenant, body: AuditWatchBody) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "update-audit-watch", { ...body }).then(showWatcherNotice),
   /** Turning change watching off stays free on every plan. */
-  revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
+  revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch").then(showWatcherNotice),
   /** Writes the alerts to the watcher's alerts.json; auto turns updating on every change on or off. */
   pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[]; needsNewerRunbook?: string[] }>(PATH, tenant, "push-watcher-alerts", body),
   pauseWatcher: (tenant: Tenant) => featureCall<{ watcherAlerts: WatcherAlertsStatus }>(PATH, tenant, "revoke-pause-watcher"),

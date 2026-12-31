@@ -1,3 +1,6 @@
+import { CIS_ASSIGNMENT_NOTES, cisAssignmentReview } from '../frameworks/cis-assignments'
+import { excludedFindingKeys, readinessFor, type CisReadinessWorkspace } from '../frameworks/cis-readiness'
+import { localDate } from '../frameworks/cis-exceptions'
 import { inEnglish, known, say } from '../localize'
 import { csvCell } from '../security'
 import { frameworks } from '../frameworks/catalog'
@@ -114,6 +117,8 @@ export function redactEncryptedValues<T>(value: T): T {
 export interface ExportContext {
   exportedAt: string
   tenantName?: string
+  /** Optional local history and exceptions, never serialized as part of the report. */
+  cisWorkspace?: CisReadinessWorkspace
 }
 
 /** A validated tenant label from untrusted input: a short single line, or undefined. */
@@ -243,7 +248,7 @@ export interface SavedAssessment {
 export function workspaceReportHeader(saved: SavedAssessment, context: ExportContext, product = 'TenuVault'): ReportHeader {
   const { assessment } = saved
   const count = (status: string) => assessment.findings.filter(f => f.status === status).length
-  const unavailable = assessment.findings.filter(f => f.observed.some(o => o.targeting?.state === 'unavailable')).length
+  const unavailable = assessment.findings.filter(f => f.observed.some(o => !o.targeting || o.targeting.state === 'unavailable')).length
   const cis = assessment.frameworkId === 'cis-benchmarks'
   const evidenceNote = assessment.organizationalEvidence?.note
   return {
@@ -275,17 +280,28 @@ export function workspaceReportHeader(saved: SavedAssessment, context: ExportCon
   }
 }
 
+export function scoreExclusions(saved: SavedAssessment, context: ExportContext) {
+  if (!context.cisWorkspace || saved.assessment.frameworkId !== 'cis-benchmarks') return new Set<string>()
+  const summary = readinessFor(saved, context.cisWorkspace, localDate(context.exportedAt))
+  return excludedFindingKeys(summary, saved.assessment, saved.policies)
+}
+
 /**
  * Each finding with the id and title of the pack recommendations it implements, when the pack
  * lists them, and for CIS Benchmarks whether TenuVault can remediate it.
  */
-function withRecommendations(saved: SavedAssessment): SavedAssessment {
+function withRecommendations(saved: SavedAssessment, context: ExportContext): SavedAssessment {
+  const excluded = scoreExclusions(saved, context)
   const identified = saved.policies.some(policy => policy.recommendations?.length)
   const cis = saved.assessment.frameworkId === 'cis-benchmarks'
   if (!identified && !cis) return saved
   return { ...saved, assessment: { ...saved.assessment, findings: saved.assessment.findings.map(finding => ({ ...finding,
     ...(identified ? { recommendations: recommendationsForFinding(saved.policies, finding).map(({ id, title }) => ({ id, title })) } : {}),
-    ...(cis ? { remediationCapability: (({ label, reason }) => ({ label, reason }))(findingRemediationIndication(finding.status)) } : {}),
+    ...(cis ? {
+      excludedFromScore: excluded.has(finding.key),
+      assignmentReview: cisAssignmentReview(finding)?.state ?? null,
+      remediationCapability: (({ label, reason }) => ({ label, reason }))(findingRemediationIndication(finding.status)),
+    } : {}),
   })) } }
 }
 
@@ -301,14 +317,14 @@ function cisPreambleRows(header: ReportHeader): unknown[][] {
 
 /** JSON export of a saved policy pack assessment, redacted. */
 export function workspaceExportJSON(saved: SavedAssessment, context: ExportContext): string {
-  return inEnglish(() => JSON.stringify({ report: workspaceReportHeader(saved, context), result: redactSecrets(withRecommendations(saved)) }, null, 2))
+  return inEnglish(() => JSON.stringify({ report: workspaceReportHeader(saved, context), result: redactSecrets(withRecommendations(saved, context)) }, null, 2))
 }
 
 /** JSON export of every saved assessment of a workspace, each with its own report header. */
 export function workspaceHistoryJSON(history: SavedAssessment[], context: ExportContext): string {
   const cis = history.some(saved => saved.assessment.frameworkId === 'cis-benchmarks')
   return inEnglish(() => JSON.stringify({ exportedAt: context.exportedAt, limitations: cis ? cisExportLimitations('TenuVault') : EXPORT_LIMITATIONS,
-    assessments: history.map(saved => ({ report: workspaceReportHeader(saved, context), result: redactSecrets(withRecommendations(saved)) })) }, null, 2))
+    assessments: history.map(saved => ({ report: workspaceReportHeader(saved, context), result: redactSecrets(withRecommendations(saved, context)) })) }, null, 2))
 }
 
 /**
@@ -327,10 +343,13 @@ export function workspaceExportCSV(saved: SavedAssessment, context: ExportContex
   const tenant = context.tenantName ? `${context.tenantName} (${assessment.tenantId})` : assessment.tenantId
   const cis = assessment.frameworkId === 'cis-benchmarks'
   const header = inEnglish(() => workspaceReportHeader(saved, context))
+  const excluded = scoreExclusions(saved, context)
   const rows: unknown[][] = [...(table ? (cis ? cisPreambleRows(header) : []) : headerRows(header)),
     [...(identified ? ['Recommendation ID', 'Recommendation title'] : []), 'Pack policy', 'Setting', 'Status', 'Recommended', 'Observed policies', 'Observed values', 'Assignment evidence',
-      ...(table ? ['Tenant', 'Profile', 'Assessed', 'Exported', 'Run'] : []), ...(cis ? ['Remediation capability'] : [])]]
-  for (const finding of redactSecrets(assessment.findings)) {
+      ...(table ? ['Tenant', 'Profile', 'Assessed', 'Exported', 'Run'] : []), ...(cis ? ['Assignment targets', 'Assignment review', 'Excluded from score', 'Remediation capability'] : [])]]
+  for (const original of assessment.findings) {
+    const finding = redactSecrets(original)
+    const review = cis && cisAssignmentReview(original)
     const recommendations = identified ? recommendationsForFinding(saved.policies, finding) : []
     rows.push([...(identified ? [recommendations.map(item => item.id).join('; '), recommendations.map(item => item.title).join('; ')] : []),
       finding.policyName, finding.settingId, finding.status, JSON.stringify(finding.recommended),
@@ -338,7 +357,8 @@ export function workspaceExportCSV(saved: SavedAssessment, context: ExportContex
       finding.observed.map(o => JSON.stringify(o.value)).join('; '),
       finding.observed.map(o => o.targeting?.state ?? 'unknown').join('; ') || 'unknown',
       ...(table ? [tenant, assessment.reference, assessment.assessedAt, context.exportedAt, assessment.runId] : []),
-      ...(cis ? [(({ label, reason }) => `${label}. ${reason}`)(findingRemediationIndication(finding.status))] : [])])
+      ...(cis ? [finding.observed.map(o => JSON.stringify(o.targeting?.targets ?? null)).join('; '),
+        review ? CIS_ASSIGNMENT_NOTES[review.state] : '', excluded.has(finding.key), (({ label, reason }) => `${label}. ${reason}`)(findingRemediationIndication(finding.status))] : [])])
   }
   return toCSV(rows)
 }

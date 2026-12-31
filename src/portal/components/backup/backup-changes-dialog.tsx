@@ -44,6 +44,7 @@ const show = (value: unknown) => {
 export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previous }: BackupChangesDialogProps) {
   const ui = useUiText()
   const [items, setItems] = useState<ChangedItem[] | null>(null)
+  const [warnings, setWarnings] = useState<string[]>([])
   const [unknownTypes, setUnknownTypes] = useState<string[]>()
   const [legacyReadFailure, setLegacyReadFailure] = useState(false)
   const [error, setError] = useState("")
@@ -52,6 +53,7 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
   useEffect(() => {
     if (!open) return
     setItems(null)
+    setWarnings([])
     setUnknownTypes(undefined)
     setLegacyReadFailure(false)
     setError("")
@@ -67,6 +69,7 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
         if (!response.ok) throw new Error(data.error ?? ui("backupChangesDialog.changesCouldNotBeListed"))
         if (controller.signal.aborted) return
         setItems(data.changes)
+        setWarnings(data.warnings ?? [])
         setUnknownTypes(data.unknownTypes)
         setLegacyReadFailure(data.legacyReadFailure === true)
       })
@@ -99,6 +102,7 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
           </DialogDescription>
         </DialogHeader>
 
+        {warnings.map(warning => <p role="status" key={warning}>{uiKnown(warning)}</p>)}
         {error && <NoticeCard summary={ui("backupChangesDialog.backupChangesCouldNotBe")} tone="error" details={uiKnown(error)} />}
         {!items && !error && (
           <div className="flex items-center gap-2 py-8 text-sm text-gray-500">

@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import JSZip from "jszip"
 import { expect, it, onTestFinished, vi } from "vitest"
+import * as files from "../src/main/documentation/files"
 import { DocumentationService } from "../src/main/documentation/service"
 import { liveReader } from "../src/main/documentation/live-reader"
+import { resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
+import type { LiveExportProgress } from "../src/shared/documentation"
 import type { Plan } from "../src/shared/plans"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
+import { largeIntune, policyCount, policyId, policyName } from "./documentation-large-fixture"
 
 const secret = "PRIVATE_PAYLOAD"
 function fixture(plan: Plan = "community") {
@@ -49,12 +53,13 @@ function fixture(plan: Plan = "community") {
     pdfBranding: vi.fn(async () => ({ companyName: "Contoso Consulting" })),
   })
   const destination = vi.fn(async (name: string): Promise<string | undefined> => join(dir, name))
+  const access = vi.fn(async (_tenant: string, _evidence: boolean, _folders?: string[]) => {})
   const service = new DocumentationService({
-    deps, appStore: deps.store, encrypted: true, fetch: vi.fn(), token: vi.fn(), folder: vi.fn(), destination,
+    access, deps, appStore: deps.store, encrypted: true, fetch: vi.fn(), token: vi.fn(), folder: vi.fn(), destination,
   })
   onTestFinished(() => service.clear())
   const output = () => readFileSync(join(dir, destination.mock.lastCall![0]))
-  return { service, graph, api, deps, destination, output, dir, printPdf }
+  return { access, service, graph, api, deps, destination, output, dir, printPdf }
 }
 
 it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word without backups, storage or Graph requests at save time", async plan => {
@@ -108,6 +113,69 @@ it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word with
   expect(api).not.toHaveBeenCalled()
   expect([...deps.store.values]).toEqual([])
 })
+
+it("searches only supported redacted settings with the original session, without another Graph read", async () => {
+  const { service, graph, deps } = fixture()
+  const { handle, sections } = await service.collect(TENANT_A, ["intune", "entra"], randomUUID())
+  const index = (name: string) => sections.flatMap(s => s.items).find(i => i.name === name)!.index
+  graph.mockClear()
+  const search = (query: unknown) => service.searchSettings(handle, query)
+  expect(await search(" Camera BLOCKED: yes ")).toEqual([index("Camera policy")])
+  expect(await search("basic integrity")).toEqual([index("Managed apps")])
+  expect(await search("state: enabled")).toEqual([index("MFA for all")])
+  for (const query of [secret, "Top-level properties omitted", "OMA values", "presentation values", "deviceNameTemplate", "shared"])
+    expect(await search(query)).toEqual([])
+  for (const query of [null, [], " ", "a".repeat(201)]) await expect(search(query)).rejects.toThrow()
+  expect(graph).not.toHaveBeenCalled()
+  deps.actor = () => ({ id: "another", name: "Other" })
+  await expect(search("state")).rejects.toThrow(/expired/)
+  service.cancel(handle)
+  await expect(search("state")).rejects.toThrow(/expired/)
+})
+
+it("collects, searches and exports every policy in a paged 2,624-policy Settings Catalog", async () => {
+  setSettingsCatalogSource(join(process.cwd(), "resources/settings-catalog"))
+  onTestFinished(resetSettingsCatalog)
+  const { service, deps, graph, output } = fixture()
+  graph.mockImplementation(largeIntune)
+  const { handle, sections } = await service.collect(TENANT_A, ["intune"], randomUUID())
+  const section = sections.find(s => s.label.startsWith("Settings Catalog"))!
+  expect(section.status).toBe("complete")
+  expect(section.items).toHaveLength(policyCount)
+  expect(section.items.every(item => item.settings === 24 && item.assignments === 2)).toBe(true)
+  expect(JSON.stringify(section)).not.toMatch(/PRIVATE_CANARY|Presharedkey|Archive Scanning|Pilot devices|settingDefinitionId/)
+  graph.mockClear()
+  const indexes = section.items.map(i => i.index)
+  expect(await service.searchSettings(handle, "archive scanning")).toEqual(indexes)
+  expect(await service.searchSettings(handle, "Turns off cloud protection")).toEqual(indexes.slice(-1))
+  for (const term of ["PRIVATE_CANARY", "Presharedkey", "Value withheld", "Pilot devices", "device_vendor_msft_policy_config"])
+    expect(await service.searchSettings(handle, term)).toEqual([])
+
+  for (const format of ["pdf", "docx"]) {
+    const job = randomUUID()
+    const events: LiveExportProgress[] = []
+    expect(await service.exportLive(handle, indexes, format, job, e => events.push(e))).toEqual({ saved: true })
+    expect(events.every(e => e.job === job && e.total === policyCount)).toBe(true)
+    expect([...new Set(events.map(e => e.phase))]).toEqual(["destination", "preparing", "rendering", "saving"])
+    expect(events.at(-1)?.completed).toBe(policyCount)
+    expect(JSON.stringify(events)).not.toMatch(/policy|canary|pilot|archive/i)
+    // The test printer captures the precise HTML passed to Electron. Word
+    // content comes from the actual archive after publication and CRC checks.
+    const text = format === "pdf" ? vi.mocked(deps.printPdf!).mock.calls[0]![0]
+      : await (await JSZip.loadAsync(output(), { checkCRC32: true })).file("word/document.xml")!.async("string")
+    if (format === "pdf") expect(text.match(/class="compact"/g)).toHaveLength(policyCount)
+    expect(text.match(/Windows endpoint protection \d{4}/g)).toEqual(indexes.map((_, n) => policyName(n)))
+    expect(text.match(/10000000-0000-4000-8000-00000000\d{4}/g)).toEqual(indexes.map((_, n) => policyId(n)))
+    expect(text.match(/Allow Archive Scanning/g)).toHaveLength(policyCount)
+    expect(text.match(/PSExec and WMI commands/g)).toHaveLength(policyCount)
+    expect(text.match(/Exclude group · Pilot devices/g)).toHaveLength(policyCount)
+    expect(text.match(/Include All devices/g)).toHaveLength(policyCount)
+    expect(text).toContain("Turns off Cloud Protection")
+    expect(text).not.toContain("PRIVATE_CANARY")
+    expect(await service.savedFile(handle, job, "reveal", async (_path, _action, verify) => verify())).toBe("ok")
+  }
+  expect(graph).not.toHaveBeenCalled()
+}, 30_000)
 
 it("validates the workload and tenant before reading and keeps collected data scoped to the current session", async () => {
   const { service, graph, deps, destination } = fixture()
@@ -182,6 +250,19 @@ function timedDialog(minutes: number) {
   return context
 }
 
+it("gives a long collection its own timeout and starts the preview lifetime when collection finishes", async () => {
+  const { service, graph } = timedDialog(0)
+  graph.mockImplementationOnce(async () => {
+    vi.advanceTimersByTime(29 * 60_000)
+    return { status: 200, body: { value: [] } }
+  })
+  const { handle } = await service.collect(TENANT_A, ["intune"], randomUUID())
+  vi.advanceTimersByTime(29 * 60_000)
+  expect(await service.searchSettings(handle, "camera blocked")).toHaveLength(1)
+  vi.advanceTimersByTime(60_000)
+  await expect(service.searchSettings(handle, "camera blocked")).rejects.toThrow(/expired/)
+})
+
 it.each(["pdf", "docx"])("allows an eleven-minute dialog before processing a live %s", async format => {
   const { service, output } = timedDialog(11)
   const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
@@ -215,6 +296,31 @@ it("keeps the job reserved and cancellable while choosing a destination", async 
   await expect(save()).resolves.toEqual({ saved: true })
 })
 
+it("stops waiting on a stalled destination dialog and never publishes to a late destination", async () => {
+  const { service, destination, dir, printPdf } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  let resolve!: (path: string) => void
+  destination.mockReturnValueOnce(new Promise<string>(done => { resolve = done }))
+  const job = randomUUID()
+  const save = service.exportLive(handle, [0], "pdf", job)
+  await vi.waitFor(() => expect(destination).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(save).rejects.toMatchObject({ name: "AbortError" })
+  resolve(join(dir, "late.pdf"))
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+})
+
+it("cancels the export before staging when the final progress update arrives", async () => {
+  const { service, dir } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await expect(service.exportLive(handle, [0], "docx", job, event => {
+    if (event.phase === "saving") service.cancel(job)
+  })).rejects.toMatchObject({ name: "AbortError" })
+  expect(readdirSync(dir)).toEqual([])
+})
+
 it("aborts live processing ten minutes after the destination is chosen", async () => {
   const { service, dir, printPdf } = timedDialog(11)
   const preview = await service.collect(TENANT_A, ["entra"], randomUUID())
@@ -241,6 +347,59 @@ it.each(["actor", "plan", "cancel"])("rechecks %s during the live save dialog an
   expect(readdirSync(dir)).toEqual([])
 })
 
+it.each(["plan", "connection", "recheck"])("cancels refresh during a stalled %s check and keeps the saved file", async stage => {
+  const { service, graph, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear()
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  if (stage === "connection") vi.spyOn(deps, "graph").mockImplementationOnce(stall)
+  else {
+    const plan = vi.spyOn(deps, "plan")
+    if (stage === "recheck") plan.mockResolvedValueOnce("community")
+    plan.mockImplementationOnce(stall)
+  }
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, ["entra"], job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  if (stage !== "recheck") expect(graph).not.toHaveBeenCalled()
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
+it.each(["plan", "pdfBranding"] as const)("cancels a stalled %s check before publishing an export", async stage => {
+  const { service, deps, dir, printPdf } = fixture("pro")
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  vi.spyOn(deps, stage).mockImplementationOnce(stall)
+  const job = randomUUID()
+  const save = service.exportLive(handle, [0], "pdf", job)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  await expect(save).rejects.toMatchObject({ name: "AbortError" })
+  expect(printPdf).not.toHaveBeenCalled()
+  expect(readdirSync(dir)).toEqual([])
+})
+
+it.each(["intune", "entra"])("cancels a stalled %s refresh without losing the previous export", async workload => {
+  const { service, graph } = fixture()
+  const { handle } = await service.collect(TENANT_A, [workload], randomUUID())
+  const saved = randomUUID()
+  await service.exportLive(handle, [0], "pdf", saved)
+  graph.mockClear().mockImplementation(() => new Promise(() => {}))
+  const job = randomUUID()
+  const refresh = service.collect(TENANT_A, [workload], job)
+  await vi.waitFor(() => expect(graph).toHaveBeenCalled())
+  service.cancel(job)
+  await expect(refresh).rejects.toMatchObject({ name: "AbortError" })
+  for (const [, , , options] of graph.mock.calls) {
+    expect(() => options!.beforeAttempt!()).toThrow(/aborted/i)
+  }
+  await expect(service.savedFile(handle, saved, "open", async () => "ok")).resolves.toBe("ok")
+})
+
 it("follows valid configuration pages and refuses links outside the original resource, loops and invalid collections", async () => {
   const base = "https://graph.microsoft.com/v1.0/"
   const graph = vi.fn<GraphCall>()
@@ -256,4 +415,112 @@ it("follows valid configuration pages and refuses links outside the original res
   }
   graph.mockResolvedValueOnce({ status: 200, body: { value: [null] } })
   await expect(reader.list("applications")).rejects.toThrow()
+})
+
+it("hands only the latest intact export to a native action, without reading Graph again", async () => {
+  const { service, graph, dir, destination } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn(async () => "ok" as const)
+  graph.mockClear()
+  const pdf = randomUUID()
+  const word = randomUUID()
+  expect(await service.savedFile(handle, pdf, "open", use)).toBe("unavailable")
+  await service.exportLive(handle, [0], "pdf", pdf)
+  const opening = service.savedFile(handle, pdf, "open", use)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("failed")
+  expect(await opening).toBe("ok")
+  expect(use).toHaveBeenLastCalledWith(join(dir, destination.mock.lastCall![0]), "open", expect.any(Function))
+  await service.exportLive(handle, [0], "docx", word)
+  expect(await service.savedFile(handle, pdf, "send", use)).toBe("unavailable")
+  expect(await service.savedFile(handle, word, "send", use)).toBe("ok")
+  const path = join(dir, destination.mock.lastCall![0])
+  expect(use).toHaveBeenLastCalledWith(path, "send", expect.any(Function))
+  expect(() => service.savedFile(handle, path, "open", use)).toThrow()
+  expect(() => service.savedFile(handle, word, path, use)).toThrow()
+  expect(await service.savedFile(randomUUID(), word, "open", use)).toBe("unavailable")
+  writeFileSync(path, Buffer.alloc(readFileSync(path).length))
+  expect(await service.savedFile(handle, word, "send", use)).toBe("unavailable")
+  rmSync(path)
+  expect(await service.savedFile(handle, word, "open", use)).toBe("unavailable")
+  expect(use).toHaveBeenCalledTimes(2)
+  expect(graph).not.toHaveBeenCalled()
+})
+
+it.each(["cancel", "sign-out", "expire", "actor"])("blocks access to the saved file after %s", async change => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const use = vi.fn()
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  if (change === "cancel") service.cancel(handle)
+  if (change === "sign-out") service.clear(TENANT_A)
+  if (change === "expire") deps.now = () => new Date("2028-01-01")
+  if (change === "actor") deps.actor = () => ({ id: "changed", name: "Other" })
+  expect(await service.savedFile(handle, job, "send", use)).toBe("unavailable")
+  expect(use).not.toHaveBeenCalled()
+})
+
+it("allows retry after temporary access checks fail without handing off an unverified file", async () => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const use = vi.fn(async () => "ok" as const)
+  const open = () => service.savedFile(handle, job, "open", use)
+  vi.spyOn(deps, "plan").mockRejectedValueOnce(Error("temporary license error"))
+  expect(await open()).toBe("failed")
+  const read = vi.spyOn(files, "matchingDocument")
+  onTestFinished(() => read.mockRestore())
+  read.mockRejectedValueOnce(Object.assign(Error("locked"), { code: "EBUSY" }))
+  expect(await open()).toBe("failed")
+  expect(use).not.toHaveBeenCalled()
+  expect(await open()).toBe("ok")
+  expect(use).toHaveBeenCalledOnce()
+})
+
+it.each(["plan", "file"])("cancels a stalled %s check before native handoff and allows retry", async stage => {
+  const { service, deps } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const use = vi.fn(async () => "ok" as const)
+  const stall = vi.fn(() => new Promise<never>(() => {}))
+  if (stage === "plan") vi.spyOn(deps, "plan").mockImplementationOnce(stall)
+  else {
+    const read = vi.spyOn(files, "matchingDocument").mockImplementationOnce(stall)
+    onTestFinished(() => read.mockRestore())
+  }
+  const opening = service.savedFile(handle, job, "open", use)
+  await vi.waitFor(() => expect(stall).toHaveBeenCalledOnce())
+  service.cancel(job)
+  expect(await opening).toBe("cancelled")
+  expect(use).not.toHaveBeenCalled()
+  expect(await service.savedFile(handle, job, "open", use)).toBe("ok")
+})
+
+it("revalidates the file and the session before a delayed manual handoff", async () => {
+  const { service } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["entra"], randomUUID())
+  const job = randomUUID()
+  await service.exportLive(handle, [0], "pdf", job)
+  const result = await service.savedFile(handle, job, "send", async (path, _action, verify) => {
+    const original = readFileSync(path)
+    writeFileSync(path, "changed")
+    expect(await verify()).toBe("unavailable")
+    writeFileSync(path, original)
+    expect(await verify()).toBe("ok")
+    service.clear(TENANT_A)
+    return verify()
+  })
+  expect(result).toBe("unavailable")
+})
+
+it("rechecks the original ticket workloads after revocation for search and export", async () => {
+  const { service, access, destination } = fixture()
+  const { handle } = await service.collect(TENANT_A, ["intune", "entra"], randomUUID())
+  access.mockRejectedValue(new Error("revoked"))
+  await expect(service.searchSettings(handle, "camera")).rejects.toThrow("revoked")
+  await expect(service.exportLive(handle, [0], "pdf", randomUUID())).rejects.toThrow()
+  expect(access).toHaveBeenCalledWith(TENANT_A, false, ["DeviceConfigurations", "ConditionalAccessPolicies"])
+  expect(destination).not.toHaveBeenCalled()
 })

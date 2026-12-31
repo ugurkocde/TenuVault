@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { FeatureTabProps } from "../../src/renderer/features/types"
-import type { DocumentPreview, DocumentRule, LivePreview } from "../../src/shared/documentation"
+import type { DocumentationProgressEvent, DocumentPreview, DocumentRule, LivePreview, LiveProgress } from "../../src/shared/documentation"
 import HubPage from "../../src/renderer/pages/HubPage"
 import CompareTab from "../../src/renderer/features/documentation/CompareTab"
 import DocumentationTab from "../../src/renderer/features/documentation/DocumentationTab"
@@ -14,11 +14,11 @@ import EvidenceTab from "../../src/renderer/features/documentation/EvidenceTab"
 const selectedPlan = vi.hoisted(() => ({ value: "community" }))
 const api = vi.hoisted(() => ({
   onAccountsChanged: vi.fn((_listener: (tenantId?: string) => void) => () => {}),
-  collect: vi.fn(), exportLive: vi.fn(), onProgress: vi.fn(() => () => {}),
+  collect: vi.fn(), searchSettings: vi.fn(), exportLive: vi.fn(), savedFile: vi.fn(), onProgress: vi.fn((_listener: (event: DocumentationProgressEvent) => void) => () => {}),
   preview: vi.fn(), save: vi.fn(), evidence: vi.fn(), evidenceBatch: vi.fn(),
   cancel: vi.fn(async (_id: string) => {}), schedule: vi.fn(), configure: vi.fn(), retry: vi.fn(),
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { documentation: api, auth: { onAccountsChanged: api.onAccountsChanged } } }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { windowChrome: { kind: "windows" }, documentation: api, auth: { onAccountsChanged: api.onAccountsChanged } } }))
 const customers = vi.hoisted(() => ["alpha", "beta", "free"].map(id => ({
   id, name: id, credentials: { tenantId: id }, resources: { storageAccountName: "local" },
 })))
@@ -62,7 +62,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   selectedPlan.value = "community"
   api.collect.mockResolvedValue(live)
+  api.searchSettings.mockResolvedValue([])
   api.exportLive.mockResolvedValue({ saved: true })
+  api.savedFile.mockResolvedValue("ok")
   api.preview.mockResolvedValue(result)
   api.schedule.mockResolvedValue(rule)
   api.configure.mockImplementation(async (_tenant, next) => next)
@@ -74,6 +76,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  vi.useRealTimers()
   host.remove()
 })
 async function show(plan: FeatureTabProps["plan"], screen: "export" | "compare" | "schedule" | "evidence" = "export", customer = 0) {
@@ -90,6 +93,10 @@ const change = async (item: HTMLInputElement | HTMLSelectElement, value: string)
 })
 const select = (index: number) => host.querySelectorAll("select")[index]!
 const box = (text: string) => [...host.querySelectorAll("label")].find(label => label.textContent?.includes(text))!.querySelector("input")!
+const search = async (term: string) => {
+  await change(host.querySelector('input[type="search"]')!, term)
+  await act(async () => { await vi.advanceTimersByTimeAsync(150) })
+}
 
 it("lets Community document current configurations without consulting backups or paid services", async () => {
   await show("community")
@@ -104,15 +111,74 @@ it("lets Community document current configurations without consulting backups or
   expect(host.textContent).toContain("Selected fields only")
   await click(button("Clear"))
   expect(button("Create PDF").disabled).toBe(true)
-  await change(host.querySelector('input[type="search"]')!, "hello")
+  vi.useFakeTimers()
+  await search("hello")
   expect(host.textContent).toContain("Top-level properties omitted · 3")
-  await click(button("Select all shown"))
+  await click(button("Select only results"))
   await click(button("Create PDF"))
   expect(api.exportLive).toHaveBeenCalledWith("live", [0], "pdf", expect.any(String))
   expect(host.textContent).toContain("Document saved.")
   await show("pro", "evidence")
   expect(host.textContent).toBe("")
   expect(api.evidence).not.toHaveBeenCalled()
+})
+
+it("replaces hidden selections with all matching settings, including rows beyond Show more", async () => {
+  vi.useFakeTimers()
+  const items = Array.from({ length: 2624 }, (_, index) => ({ index, name: "Policy " + index, settings: 24, assignments: 2 }))
+  const hits = items.filter(item => item.index % 2).map(item => item.index)
+  api.collect.mockResolvedValueOnce({ ...live, sections: [{ ...live.sections[0]!, items }] })
+  api.searchSettings.mockResolvedValueOnce(hits)
+  await show("community")
+  await click(button("Load configurations"))
+  await search("archive scanning")
+  expect(api.searchSettings).toHaveBeenCalledWith("live", "archive scanning")
+  expect(host.textContent).toContain("1312 matches · 1312 selected")
+  expect(host.textContent).toContain("1312 outside these results")
+  expect(host.textContent).toContain("Matches a setting")
+  expect(host.textContent).not.toContain("Policy 2623")
+  await click(button("Select only results"))
+  expect(host.textContent).not.toContain("outside these results")
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenCalledWith("live", hits, "pdf", expect.any(String))
+  await search("Policy 2622")
+  expect(button("Create PDF").disabled).toBe(true)
+  await click(button("Add results to selection"))
+  await click(button("Create Word document"))
+  expect(api.exportLive).toHaveBeenLastCalledWith("live", [...hits, 2622], "docx", expect.any(String))
+  await search("no results")
+  expect(button("Create PDF").disabled).toBe(true)
+  expect(button("Select only results").disabled).toBe(true)
+  await click(host.querySelector('[aria-label="Clear search"]')!)
+  expect(button("Create PDF").disabled).toBe(false)
+  expect(host.textContent).toContain("1313 of 2624")
+})
+
+it("ignores stale search replies and blocks export until the active search succeeds", async () => {
+  vi.useFakeTimers()
+  await show("community")
+  await click(button("Load configurations"))
+  const first = pending<number[]>()
+  api.searchSettings.mockReturnValueOnce(first.promise).mockResolvedValueOnce([1]).mockRejectedValueOnce(Error("private"))
+  await search("stale")
+  expect(button("Create PDF").disabled).toBe(true)
+  expect(button("Select only results").disabled).toBe(true)
+  await search("recent")
+  await act(async () => first.resolve([2]))
+  expect(host.textContent).toContain("1 match · 1 selected")
+  expect(host.textContent).toContain("Phone security")
+  expect(host.textContent).not.toContain("Require MFA")
+  await click(button("Select only results"))
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenCalledWith("live", [1], "pdf", expect.any(String))
+  await search("failed")
+  expect(host.textContent).not.toContain("private")
+  expect(host.querySelector('[role=alert]')?.textContent).toContain("Could not search settings")
+  expect(button("Create PDF").disabled).toBe(true)
+  api.collect.mockResolvedValueOnce({ ...live, handle: "refresh" })
+  await click(button("Refresh configurations"))
+  expect(host.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe("")
+  expect(button("Create PDF").disabled).toBe(false)
 })
 
 it("supports combined selection by product, section, and configuration, and clears results on a scope change", async () => {
@@ -312,4 +378,212 @@ it("sends a single evidence request with names only after opt-in", async () => {
   await click(button("Preview"))
   expect(api.evidence).toHaveBeenCalledWith(expect.objectContaining({ tenantId: "alpha", includeActors: true }), expect.any(String))
   expect(api.evidenceBatch).not.toHaveBeenCalled()
+})
+
+function pending<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: Error) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+it("uses the run overlay for both products and ignores stale progress after cancellation", async () => {
+  const load = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(load.promise)
+  await show("community")
+  await click(button("Load configurations"))
+  const job = api.collect.mock.lastCall![2]
+  const update = api.onProgress.mock.lastCall![0]
+  const bar = host.querySelector(".run-overlay [role=progressbar]")!
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false)
+  expect(button("Load configurations").closest("[inert]")).toBeTruthy()
+  const event: LiveProgress = { job, workload: "intune", label: "Settings Catalog", completed: 1, total: 10, processed: 15, itemsTotal: 30 }
+  act(() => update({ ...event, job: "other" }))
+  expect(bar.hasAttribute("aria-valuenow")).toBe(false)
+  act(() => update(event))
+  expect(bar.getAttribute("aria-valuenow")).toBe("8")
+  expect(bar.getAttribute("aria-valuetext")).toContain("1 of 10 sections · 15 of 30 configurations")
+  act(() => update({ job, workload: "entra", label: "Named locations", completed: 1, total: 2 }))
+  expect(bar.getAttribute("aria-valuenow")).toBe("75")
+  expect(host.querySelector('[aria-current="step"]')?.textContent).toContain("Entra")
+  await click(button("Cancel"))
+  expect(api.cancel).toHaveBeenCalledWith(job)
+  expect(host.querySelector(".run-overlay")).toBeNull()
+  await click(button("Load configurations"))
+  act(() => update(event))
+  await act(async () => load.resolve({ ...live, handle: "late" }))
+  expect(api.cancel).toHaveBeenCalledWith("late")
+  expect(host.querySelector(".run-overlay")).toBeNull()
+  expect(button("Create PDF").disabled).toBe(false)
+})
+
+it("keeps a cancelled refresh usable and shows preparation counts and actual export phases", async () => {
+  await show("pro")
+  await click(box("Microsoft Entra ID"))
+  await click(button("Load configurations"))
+  const load = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(load.promise)
+  await click(button("Refresh configurations"))
+  const job = api.collect.mock.lastCall![2]
+  act(() => api.onProgress.mock.lastCall![0]({ job, workload: "intune", label: "Settings Catalog", completed: 1, total: 2 }))
+  expect(host.querySelector('[role=progressbar]')?.getAttribute("aria-valuenow")).toBe("50")
+  await click(button("Cancel"))
+  await act(async () => load.reject(Error("cancelled")))
+  const save = pending<{ saved: boolean }>()
+  api.exportLive.mockReturnValueOnce(save.promise)
+  await click(button("Create PDF"))
+  expect(host.querySelector(".run-overlay [role=progressbar]")?.hasAttribute("aria-valuenow")).toBe(false)
+  const notify = api.onProgress.mock.lastCall![0]
+  const exportJob = api.exportLive.mock.lastCall![3]
+  act(() => notify({ job: exportJob, phase: "preparing", completed: 128, total: 256 }))
+  expect(host.querySelector('[role=progressbar]')?.getAttribute("aria-valuenow")).toBe("50")
+  expect(host.textContent).toContain("128 of 256 configurations")
+  act(() => notify({ job: exportJob, phase: "rendering", completed: 256, total: 256 }))
+  expect(host.textContent).toContain("Creating PDF pages")
+  expect(host.querySelector('[role=progressbar]')?.hasAttribute("aria-valuenow")).toBe(false)
+  await click(button("Cancel"))
+  expect(button("Cancelling…").disabled).toBe(true)
+  await act(async () => save.reject(Error("cancelled")))
+  expect(host.querySelector('[role=alert]')).toBeNull()
+  expect(button("Open document")).toBeUndefined()
+  expect(button("Send document")).toBeUndefined()
+  expect(button("Create PDF").disabled).toBe(false)
+})
+
+it.each(["Create PDF", "Create Word document"])("allows a separate open or share after %s and clears actions on selection changes", async label => {
+  await show("community")
+  await click(button("Load configurations"))
+  expect(button("Open document")).toBeUndefined()
+  await click(button(label))
+  const job = api.exportLive.mock.lastCall![3]
+  expect(api.savedFile).not.toHaveBeenCalled()
+  expect(host.textContent).toContain("default mailbox")
+  await click(button("Open document"))
+  expect(api.savedFile).toHaveBeenCalledWith("live", job, "open")
+  expect(host.textContent).toContain("Sent to your default app")
+  api.savedFile.mockResolvedValueOnce("revealed")
+  await click(button("Send document"))
+  expect(api.savedFile).toHaveBeenCalledWith("live", job, "send")
+  expect(host.textContent).toContain("Attach the selected file")
+  await click(button("Clear"))
+  expect(button("Open document")).toBeUndefined()
+  expect(button("Send document")).toBeUndefined()
+})
+
+it("allows cancellation only during verification, then offers the folder after an unconfirmed viewer launch", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  const job = api.exportLive.mock.lastCall![3]
+  const cancelled = pending<string>()
+  const launched = pending<string>()
+  api.savedFile.mockReturnValueOnce(cancelled.promise).mockReturnValueOnce(launched.promise)
+  await click(button("Open document"))
+  expect(host.textContent).toContain("Checking the saved file")
+  await click(button("Cancel"))
+  expect(api.cancel).toHaveBeenCalledWith(job)
+  await act(async () => cancelled.resolve("cancelled"))
+  await click(button("Open document"))
+  act(() => api.onProgress.mock.lastCall![0]({ phase: "handoff", job }))
+  expect(host.textContent).toContain("Opening in your default app")
+  expect(button("Cancel")).toBeUndefined()
+  await act(async () => launched.resolve("openUnconfirmed"))
+  expect(host.textContent).toContain("The app may still open")
+  await click(button("Show in folder"))
+  expect(api.savedFile).toHaveBeenLastCalledWith("live", job, "reveal")
+})
+
+it("allows retry after a failed handoff and removes actions for a changed file", async () => {
+  await show("msp")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  api.savedFile.mockResolvedValueOnce("failed").mockResolvedValueOnce("failed").mockResolvedValueOnce("unavailable")
+  await click(button("Open document"))
+  expect(host.querySelector('[role=alert]')?.textContent).toContain("Use Show in folder")
+  await click(button("Send document"))
+  expect(host.querySelector('[role=alert]')?.textContent).toContain("Try again or attach the saved file")
+  await click(button("Send document"))
+  expect(host.querySelector('[role=alert]')?.textContent).toContain("saved file has changed")
+  expect(button("Send document")).toBeUndefined()
+})
+
+it("keeps the previous file available after a cancelled save or refresh until a new list loads", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  const job = api.exportLive.mock.lastCall![3]
+  api.exportLive.mockResolvedValueOnce({ saved: false })
+  await click(button("Create Word document"))
+  await click(button("Open document"))
+  expect(api.savedFile).toHaveBeenLastCalledWith("live", job, "open")
+  const refresh = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(refresh.promise)
+  await click(button("Refresh configurations"))
+  await click(button("Cancel"))
+  await act(async () => refresh.reject(Error("cancelled")))
+  await click(button("Send document"))
+  expect(api.savedFile).toHaveBeenLastCalledWith("live", job, "send")
+  await click(button("Refresh configurations"))
+  expect(button("Open document")).toBeUndefined()
+  expect(button("Send document")).toBeUndefined()
+})
+
+it("asks users to check Outlook for a draft before retrying a timed-out handoff", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  api.savedFile.mockResolvedValueOnce("draftUnconfirmed")
+  await click(button("Send document"))
+  expect(host.textContent).toContain("Check for it before trying again")
+  expect(host.textContent).toContain("attach the saved file manually")
+  expect(host.textContent).not.toContain("Attach the selected file")
+  expect(api.savedFile).toHaveBeenCalledOnce()
+  expect(button("Send document").disabled).toBe(false)
+})
+
+it("clears the expiry alert when a pending refresh loads a new list", async ({ onTestFinished }) => {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+  await show("community")
+  await click(button("Load configurations"))
+  const refresh = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(refresh.promise)
+  await click(button("Refresh configurations"))
+  act(() => { vi.advanceTimersByTime(30 * 60_000) })
+  expect(host.querySelector('[role=alert]')).toBeTruthy()
+  await act(async () => refresh.resolve({ ...live, handle: "new", sections: [{ ...live.sections[0]!, label: "New policies" }] }))
+  expect(host.textContent).toContain("New policies")
+  expect(host.querySelector('[role=alert]')).toBeNull()
+})
+
+it("uses the refreshed list if main finished replacing the old one before Cancel", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  const refresh = pending<LivePreview>()
+  api.collect.mockReturnValueOnce(refresh.promise)
+  await click(button("Refresh configurations"))
+  await click(button("Cancel"))
+  expect(button("Cancelling…").disabled).toBe(true)
+  await act(async () => refresh.resolve({ ...live, handle: "replaced" }))
+  expect(api.cancel).not.toHaveBeenCalledWith("replaced")
+  expect(button("Open document")).toBeUndefined()
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenLastCalledWith("replaced", [0, 1, 2], "pdf", expect.any(String))
+})
+
+it("targets the new file if main published it before Cancel", async () => {
+  await show("pro")
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  const save = pending<{ saved: boolean }>()
+  api.exportLive.mockReturnValueOnce(save.promise)
+  await click(button("Create Word document"))
+  const job = api.exportLive.mock.lastCall![3]
+  await click(button("Cancel"))
+  expect(api.cancel).toHaveBeenCalledWith(job)
+  await act(async () => save.resolve({ saved: true }))
+  expect(host.textContent).toContain("DOCX")
+  await click(button("Send document"))
+  expect(api.savedFile).toHaveBeenCalledWith("live", job, "send")
 })

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const bridge = vi.hoisted(() => ({
+  settingsTransfer: { azureStatus: vi.fn(async (): Promise<import("../../src/shared/azure-settings").AzureLocalStatus> => ({ account: "teststore", enabled: false, owner: false })) },
   schedules: { list: vi.fn(), set: vi.fn() },
   backups: { settings: vi.fn(), exportRecoveryKey: vi.fn() },
 }))
@@ -48,6 +49,20 @@ describe("first backup next steps", () => {
     expect(container.textContent).toContain("Turn on daily backups")
     expect(container.textContent).not.toContain("recovery key")
     expect(bridge.backups.settings).not.toHaveBeenCalled()
+  })
+
+  it("does not offer to schedule the first Azure backup on a follower", async () => {
+    bridge.settingsTransfer.azureStatus.mockResolvedValueOnce({ account: "teststore", enabled: true, owner: false })
+    const container = await render(false)
+    expect(container.textContent).toContain("The publishing profile manages")
+    expect(container.querySelector("button")).toBeNull()
+  })
+
+  it("warns about a changed publisher during onboarding", async () => {
+    bridge.settingsTransfer.azureStatus.mockResolvedValueOnce({ account: "teststore", enabled: true, owner: false, problem: "replaced" })
+    const container = await render(false)
+    expect(container.textContent).toContain("check who changed the file")
+    expect(container.querySelector("button")).toBeNull()
   })
 
   it("retires the dashboard first-backup banner when daily backups are turned on", async () => {

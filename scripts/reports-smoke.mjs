@@ -26,7 +26,7 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
   doc.close()
   const fixture = window.__reports = {
     link: route => [...doc.querySelectorAll("a")].find(a => a.getAttribute("href")?.split("?")[0] === "#/portal/" + route),
-    frame, doc, loads: [], previews: [], saves: [], rules: [], reads: [], cancelled: [],
+    frame, doc, loads: [], previews: [], saves: [], actions: [], rules: [], reads: [], cancelled: [],
     button: text => [...doc.querySelectorAll("button")].find(b => b.textContent.trim() === text),
     select: value => [...doc.querySelectorAll("select")].find(s => [...s.options].some(o => o.value === value)),
     change(input, value) {
@@ -54,9 +54,13 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
         request.path === "/api/reports" ? { reports: [], settings: { afterScheduledBackup: false, recipients: [] } } : { jobs: [] })),
     }),
     documentation: {
-      onProgress: () => () => {},
+      onProgress: listener => {
+        fixture.progress = listener
+        return () => { fixture.progress = undefined }
+      },
       collect: async (id, scope, job) => {
         fixture.loads.push([id, scope, job])
+        if (fixture.pause) await new Promise(resolve => { fixture.resume = resolve })
         const sections = [
           ["intune", "Settings Catalog and endpoint security", ["Windows security baseline", "Limit access to removable drives"]],
           ["intune", "Administrative templates", ["Microsoft Edge defaults"]],
@@ -72,6 +76,8 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
         }))
         return { handle: "live-" + plan, collectedAt: "2026-11-03T09:30:00Z", sections }
       },
+      searchSettings: async (_handle, query) => query === "Sign-in frequency" ? [30] : [],
+      savedFile: async (...args) => { fixture.actions.push(args); return "ok" },
       exportLive: async (...args) => { fixture.saves.push(args); return { saved: true } },
       preview: async (request, job) => {
         fixture.previews.push({ request, job })
@@ -117,7 +123,7 @@ async function mount(plan, tenantId, route = "reports", language = "en") {
 export async function checkReports({ check, evaluate, waitForCondition, screenshot, assert }) {
   await check("Reports preload exposes documentation and reaches main", async () => {
     assert(await waitForCondition('document.body?.innerText.includes("Welcome to TenuVault")', 30000), "welcome missing")
-    for (const method of ["collect", "exportLive", "onProgress", "preview", "evidence", "evidenceBatch", "save", "cancel", "schedule", "configure", "retry"]) {
+    for (const method of ["collect", "searchSettings", "exportLive", "savedFile", "onProgress", "preview", "evidence", "evidenceBatch", "save", "cancel", "schedule", "configure", "retry"]) {
       assert(await evaluate(`typeof window.tenuvault.documentation?.${method} === "function"`), `missing documentation.${method}`)
     }
     await evaluate("window.tenuvault.documentation.cancel(crypto.randomUUID())")
@@ -126,6 +132,7 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
   const expression = code => `(f => ${code})(window.__reports)`
   const run = code => evaluate(expression(code))
   const expect = async (code, message) => assert(await waitForCondition(expression(code)), message)
+  const finishTransitions = () => run('Promise.allSettled(f.doc.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished)).then(() => true)')
   const click = async label => {
     const button = `f.button(${JSON.stringify(label)})`
     await expect(`${button}?.disabled === false`, `${label} unavailable`)
@@ -147,19 +154,45 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       assert(await run('f.doc.querySelector("h1")?.textContent === "Documentation" && !f.select("current") && !f.link("documentation/compare")'), "historical controls on Documentation")
       assert(await run('f.link("documentation")?.textContent === "Documentation" && !f.link("reports")?.hasAttribute("aria-current")'), "sidebar destination or badge is incorrect")
       await screenshot("documentation-" + plan)
+      if (plan === "community") await run("f.pause = true")
       await click("Load configurations")
+      if (plan === "community") {
+        await expect('!!f.resume && !!f.progress && !!f.doc.querySelector(".run-overlay [role=progressbar]")', "load overlay missing")
+        await run('f.progress({ job: f.loads[0][2], workload: "intune", label: "Settings Catalog and endpoint security", completed: 1, total: 52, processed: 63, itemsTotal: 125 })')
+        await expect('f.doc.body.innerText.includes("63 of 125 configurations")', "row progress missing")
+        await finishTransitions()
+        await screenshot("documentation-progress")
+        await run('f.progress({ job: f.loads[0][2], workload: "entra", label: "Conditional Access policies", completed: 15, total: 30 })')
+        await expect('f.doc.querySelector(".run-overlay [role=progressbar]")?.getAttribute("aria-valuenow") === "75"', "combined progress incorrect")
+        await run('f.frame.style.width = "620px"')
+        await expect('f.frame.contentWindow.innerWidth === 620 && f.button("Cancel").getBoundingClientRect().right <= 620', "cancel out of reach")
+        await finishTransitions()
+        await screenshot("documentation-progress-narrow")
+        await run('f.frame.style.width = "100%"')
+        await run('f.resume()')
+      }
       await expect('!!f.button("Create PDF")', "PDF action missing")
       deepStrictEqual(await run("f.loads[0].slice(0,2)"), [tenantId, ["intune", "entra"]])
       await screenshot("documentation-picker-" + plan)
-      await click("Clear")
-      assert(await run('f.button("Create PDF")?.disabled'), "empty selections can be exported")
       const search = `f.doc.querySelector('fieldset input[type="search"]')`
-      await run(`f.change(${search}, "Require MFA")`)
-      await click("Select all shown")
+      await run(`f.change(${search}, "Sign-in frequency")`)
+      await expect('f.doc.body.innerText.includes("outside these results") && f.doc.body.innerText.includes("Matches a setting")', "hidden selections or setting matches missing")
+      await click("Select only results")
       for (const [index, label, format] of [[0, "Create PDF", "pdf"], [1, "Create Word document", "docx"]]) {
         await click(label)
         await expect(`f.saves.length === ${index + 1} && f.doc.body.innerText.includes("Document saved.")`, `${format} was not saved`)
         deepStrictEqual(await run(`f.saves[${index}].slice(0,3)`), ["live-" + plan, [30], format])
+        for (const [action, title] of [["open", "Open document"], ["reveal", "Show in folder"], ["send", "Send document"]]) {
+          await click(title)
+          deepStrictEqual(await run("f.actions.at(-1)"), ["live-" + plan, await run(`f.saves[${index}][3]`), action])
+        }
+      }
+      if (plan === "community") {
+        await screenshot("documentation-saved")
+        await run('f.doc.documentElement.classList.add("dark")')
+        await finishTransitions()
+        await screenshot("documentation-saved-dark")
+        await run('f.doc.documentElement.classList.remove("dark")')
       }
       assert(!await run("f.previews.length || f.reads.length"), "documentation touched backup reports")
       await run(`f.change(${search}, "LongName")`)
@@ -167,7 +200,7 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       for (const width of [840, 620]) {
         await run(`f.frame.style.width = "${width}px"`)
         await expect(`f.frame.contentWindow.innerWidth === ${width}`, "resize failed")
-        assert(await run('f.doc.documentElement.scrollWidth <= f.frame.contentWindow.innerWidth && [f.button("Create PDF"),f.button("Create Word document")].every(b => b.getBoundingClientRect().right <= f.frame.contentWindow.innerWidth)'), "document actions overflow")
+        assert(await run('f.doc.documentElement.scrollWidth <= f.frame.contentWindow.innerWidth && [f.button("Create PDF"),f.button("Create Word document"),f.button("Open document"),f.button("Send document")].every(b => b.getBoundingClientRect().right <= f.frame.contentWindow.innerWidth)'), "document actions overflow")
       }
       await screenshot("documentation-narrow-" + plan)
       await run('f.frame.style.width = "100%"')
@@ -232,7 +265,14 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       ]) {
         await evaluate(`localStorage.setItem("tenuvault.language", "${locale}")`)
         await evaluate(`(${mount})("community", ${JSON.stringify(tenantId)}, "documentation", "${locale}")`)
+        if (locale === "tr") await run("f.pause = true")
         await click(load)
+        if (locale === "tr") {
+          await expect("!!f.resume && !!f.progress", "missing Turkish progress listener")
+          await run('f.progress({ job: f.loads[0][2], workload: "intune", label: "Settings Catalog and endpoint security", completed: 1, total: 52, processed: 63, itemsTotal: 125 })')
+          await expect('f.doc.querySelector(".run-overlay [role=progressbar]")?.getAttribute("aria-valuetext")?.endsWith("125 yapılandırmadan 63 tanesi")', "Turkish progress described a selection")
+          await run("f.resume()")
+        }
         await expect(`f.doc.body.innerText.includes(${JSON.stringify(protection)})`, "wrong iOS app protection label for " + locale)
         await run(`f.change(f.doc.querySelector('fieldset input[type="search"]'), ${JSON.stringify(protection)})`)
         await expect('f.doc.body.innerText.includes("Managed phones") && f.doc.body.innerText.includes("· 1")', "missing coverage for " + locale)

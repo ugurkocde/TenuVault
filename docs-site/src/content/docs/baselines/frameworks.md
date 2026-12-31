@@ -45,11 +45,11 @@ Pro and Enterprise can assess all available CIS Levels. Community shows a previe
 
 Native framework pages link to the publisher with **Publisher reference**. Policy-pack framework pages describe their source and coverage, and link to the publisher with **Source**.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/frameworks-light.webp" aria-label="Open full-size screenshot: frameworks light">
-    <img src="/images/screenshots/frameworks-light.webp" alt="The framework catalog offers the available comparison workflows" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="73.61 18.6 24.03 6.6">
+  <a href="/images/screenshots/frameworks-light.webp" aria-label="Open full-size screenshot. The Frameworks catalog has a search field above the NIS2, DORA and NIST framework cards.">
+    <img src="/images/screenshots/frameworks-light.webp" alt="The Frameworks catalog has a search field above the NIS2, DORA and NIST framework cards." width="2880" height="2000" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The framework catalog offers the available comparison workflows. Captured from the current app; no assessment was run. Select the image to view it full size.</figcaption>
+  <figcaption>Search by name, publisher or type to narrow the catalog. Each card lists the plan needed for comparison.</figcaption>
 </figure>
 
 ## NIS2 and DORA technical evidence

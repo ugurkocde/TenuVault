@@ -1,3 +1,4 @@
+import { cisAssignmentReview } from "../src/shared/frameworks/cis-assignments"
 import { randomUUID } from "node:crypto"
 import { LabCheckError, labResources } from "./cis-lab-cleanup"
 import { cisSettings } from "../src/main/features/change-sets/cis-settings"
@@ -106,7 +107,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   steps?: string
 }) {
   const names = ["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
-    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "template"] as const
+    "group collection", "double lost response", "broad refusals and lost response", "assignments and guarded delete", "group exception", "template"] as const
   const selection = steps === undefined ? null : new Set(steps.split(",").map(name => name.trim()))
   if (selection) for (const name of selection) check(names.some(valid => valid === name), "Unknown lab step. Choose from " + names.join(", "))
   const requests: { kind: string; ms: number }[] = []
@@ -143,6 +144,8 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
     stepName = name
     phase = "setup"
     scoped.clear()
+    // Each case uses its own disposable history so a full run cannot exhaust the application limit.
+    saveWorkspace({ ...loadWorkspace(lab, frameworkId), history: [] })
     refuseUpdate = loseResponse = false
     try {
       deadline?.throwIfAborted()
@@ -157,7 +160,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   const deps = fakeDeps({ plans: { [lab]: "msp" }, now: () => new Date() })
   setRestoreJournalStore(deps.store)
   setFrameworkStore(deps.store)
-  const { policies, groups, owns, readOwned, emptyGroup, remove } = run
+  const { policies, owns, readOwned, emptyGroup, remove } = run
   const graph: GraphCall = async (method, path, body, options) => {
     check(!options?.version || options.version === "beta", "Unexpected API version")
     const route = path.split("?")[0]!
@@ -320,6 +323,15 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
     }
     return result.changeSet
   }
+  // Only this run's empty groups. Never target a real user, device or broad audience.
+  const createGroup = async (label: string) => {
+    const displayName = prefix + label
+    const result = await raw("POST", "groups", { displayName, securityEnabled: true, mailEnabled: false, mailNickname: displayName.replaceAll("-", ""), groupTypes: [] }, { noRetry: true })
+    check(result.status === 201 && isGuid(result.body.id), "Group creation failed")
+    run.record("groups", result.body.id)
+    await run.waitForGroup(result.body.id)
+    return result.body.id
+  }
   const setScope = async (id: string, ids: string[]) => {
     const response = await graph("POST", catalog + "/" + id + "/assign", { assignments: ids.map(groupId => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId } })) })
     check(response.status < 300, "Scope edit failed")
@@ -475,14 +487,8 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
       })
       await step("assignments and guarded delete", async () => {
         const pack = policy("scope", [setting(archive, "1")])
-        for (const label of ["pilot", "exclude"]) {
-          const displayName = prefix + label
-          const result = await raw("POST", "groups", { displayName, securityEnabled: true, mailEnabled: false, mailNickname: displayName.replaceAll("-", ""), groupTypes: [] }, { noRetry: true })
-          check(result.status === 201 && isGuid(result.body.id), "Group creation failed")
-          run.record("groups", result.body.id)
-          await run.waitForGroup(result.body.id)
-        }
-        const [a, b] = [...groups] as [string, string]
+        const a = await createGroup("pilot")
+        const b = await createGroup("exclude")
         const created = await plan(pack)
         const applied = await fix(created)
         const policyId = applied.results["op-1"]!.objectId!
@@ -521,6 +527,40 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
         await post("rollback-apply", { id: created, contentHash: deletion.contentHash, confirm: true }, 409)
         check(await readOwned(catalog, policyId), "Changed policy was deleted")
         await remove(catalog, policyId)
+      })
+      await step("group exception", async () => {
+        const include = await createGroup("general")
+        const exclude = await createGroup("exception")
+        const generalId = await seed(policy("general", replacement))
+        const exceptionId = await seed(policy("exception", original))
+        const extraId = await seed(policy("unassigned", original))
+        const unassigned = await save([desired])
+        check(cisAssignmentReview(unassigned.findings[0]!)?.state === "unassigned", "Unassigned conflict not recognized")
+        await setScope(generalId, [include])
+        await setScope(exceptionId, [include])
+        const overlap = await save([desired])
+        check(cisAssignmentReview(overlap.findings[0]!)?.state === "sharedTarget", "Shared target not recognized")
+        await setScope(exceptionId, [exclude])
+        const unknown = await save([desired])
+        check(cisAssignmentReview(unknown.findings[0]!)?.state === "unknown", "Different groups assumed disjoint")
+        const result = await graph("POST", catalog + "/" + generalId + "/assign", { assignments: [
+          { target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: include } },
+          { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: exclude } },
+        ] })
+        check(result.status < 300, "Exclusion failed")
+        const assessed = await save([desired])
+        const finding = assessed.findings[0]!
+        check(finding.status === "Different" && cisAssignmentReview(finding)?.state === "excludedGroup", "Exclusion pattern not recognized")
+        const request = { ...assessed, title: prefix + "group exception", selectedFindingKeys: [finding.key] }
+        await post("plan", request, 400)
+        await post("plan", { ...request, replaceTargets: { [finding.key]: [generalId] } }, 400)
+        const { deployment } = await post("plan", { ...request, replaceTargets: { [finding.key]: [extraId] } })
+        const before = snapshotHash(type, await live(exceptionId))
+        const applied = await fix(deployment.id)
+        check(applied.operations.length === 1 && applied.operations[0]?.targetId === extraId, "Unexpected target")
+        check(snapshotHash(type, await live(exceptionId)) === before, "Intentional exception overwritten")
+        await undo(deployment.id)
+        check(snapshotHash(type, await live(exceptionId)) === before, "Undo overwrote exception")
       })
       await step("template", async () => {
         // Resolve the current Windows antivirus template and instance IDs from

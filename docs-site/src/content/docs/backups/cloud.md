@@ -17,7 +17,7 @@ With TenuVault 0.7 or later, include Windows 365 in cloud backups by running the
 | Survives Conditional Access sign-in frequency | No | Yes | Yes |
 | Identity that reads Intune | You, delegated | Read-only app registration, certificate on the computer | Automation managed identity, read-only app roles |
 | Storage | This device or your Azure account | Same | Your Azure account only |
-| Encrypted OMA-URI values | In plain text | In plain text; masked (`****`) if Microsoft refuses the read | Same as the Backup Reader |
+| Encrypted OMA-URI values | In plain text when Microsoft returns them | Masked (`****`) | Masked if Microsoft refuses the read |
 | Deletes old backups (retention) | Yes | No, the next sign-in backup does | No, same |
 | Extra moving parts | Tray or closed-app checks | Yearly certificate renewal per computer | Automation account, failure alert |
 | Plans | All (weekly on Community) | Pro and Enterprise | Pro and Enterprise |
@@ -47,7 +47,7 @@ Without the optional device inventory role, cloud backups leave out device categ
 
 ## How cloud backups are protected
 
-The runbook writes every backup file, `metadata.json` and the status file as plain JSON, the same format the app writes to Azure. TenuVault does not encrypt backups in your storage account: Azure encrypts the account at rest, and your Azure role assignments decide who can read and write the `intune-backups` container. Anyone who can write there is trusted like an Intune admin, and anyone who can read there can read every backup, including the values of encrypted OMA-URI settings, which backups hold in plain text so restores stay complete. Grant blob data roles on the storage account only to your Intune admin group, keep soft delete on (the storage setup script turns it on) and consider blob versioning.
+The runbook writes every backup file, `metadata.json` and the status file as plain JSON, the same format the app writes to Azure. TenuVault does not encrypt backups in your storage account: Azure encrypts the account at rest, and your Azure role assignments decide who can read and write the `intune-backups` container. Anyone who can write there is trusted like an Intune admin, and anyone who can read there can read every backup, including any secrets captured in plain text. Grant blob data roles on the storage account only to your Intune admin group, keep soft delete on (the storage setup script turns it on) and consider blob versioning.
 
 Cloud backups need no recovery key and no Key Vault. Backups on a device are still encrypted with the device's key; the recovery key is only about those, and about Azure backups made before this change.
 
@@ -71,11 +71,11 @@ You need: the tenant on Pro or Enterprise with backups in your Azure storage acc
 3. Create the resources with **Deploy to Azure** or with the copied setup command and scripts. Add `-AlertEmail you@contoso.com` to the command (or `-NoFailureAlert`).
 4. Paste the block printed at the end of setup (or the template's `pasteIntoTenuVault` output) into the app. The Schedule tab then shows the Azure schedule, its next runs, and how the last cloud backup ended.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/backup-cloud.webp" aria-label="Open full-size screenshot: backup cloud">
-    <img src="/images/screenshots/backup-cloud.webp" alt="Select In Azure, no computer needed to open the cloud setup handoff" width="2880" height="3600" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="46.4 46.3 23.8 10.1">
+  <a href="/images/screenshots/backup-cloud.webp" aria-label="Open full-size screenshot of the Azure schedule controls">
+    <img src="/images/screenshots/backup-cloud.webp" alt="Fabrikam Inc uses the In Azure, no computer needed option under Automatic backups." width="2880" height="2376" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Select In Azure, no computer needed to open the cloud setup handoff. Example setup; no Azure resources were deployed. Select the image to view it full size.</figcaption>
+  <figcaption>Choose “In Azure, no computer needed” to see the setup methods. This example uses a daily schedule and the Deploy to Azure template.</figcaption>
 </figure>
 
 ### The setup script
@@ -97,6 +97,13 @@ Choose the schedule with the script's frequency and time parameters:
 
 Use `-Time` for one time, or `-Times` for up to four times on a daily, weekly or monthly schedule. `-TimeZone` defaults to UTC. Azure Automation starts cloud backups using the schedule created in Azure. The blackout setting applies to backups on this computer.
 
+<figure class="docs-screenshot" data-focus="24 48.8 15 4.7">
+  <a href="/images/screenshots/backup-cloud-script.webp" aria-label="Open full-size screenshot of the PowerShell setup controls">
+    <img src="/images/screenshots/backup-cloud-script.webp" alt="The setup command, script and runbook each have a Copy button above the box for the setup output." width="2880" height="1956" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select PowerShell setup script under Setup method. Copy the command for your own tenant, then paste the output from the administrator into the box below.</figcaption>
+</figure>
+
 Send a colleague this request if Azure and Entra are not yours:
 
 > Please set up TenuVault cloud backups for our Intune tenant. Run `New-TenuVaultCloudBackup.ps1` with the command above (as Global Administrator, it assigns five read-only Graph application roles to the Automation account's managed identity and prints a consent receipt). Afterwards please send me the output block between the "paste into TenuVault" markers. Details and the permission list: https://docs.tenuvault.com/backups/cloud/
@@ -106,6 +113,8 @@ Running the script again with new values updates the variables and republishes t
 The script tries to create the audit container and grant access. If Azure denies audit provisioning, setup prints a warning with the manual steps and continues publishing and scheduling the runbook. See [Audit events and replay](#audit-events-and-replay).
 
 ### Copy future backups to a second storage account
+
+This option copies Azure Automation backups between Azure storage accounts. For a desktop or shared Windows schedule, see [Secondary copies to a folder or Amazon S3](/settings/#secondary-copies).
 
 A separate account keeps a recovery copy if the primary account is deleted or compromised by ransomware. Choose another region to keep copies available during a regional outage, and limit who can administer the secondary account. [Versioning and immutability](/backups/storage/#immutable-storage) help protect the copy from changes or deletion. Azure bills for the added storage and blob operations, and may charge for transfers between regions.
 

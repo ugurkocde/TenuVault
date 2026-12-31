@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises"
 import JSZip from "jszip"
+import { withAbort } from "../with-abort"
 import type { RgbColor } from "../../shared/pdf/kit"
 import { typography, type Paragraph, type Report } from "./render-style"
 
@@ -83,5 +84,10 @@ export async function renderWord({ paragraphs, theme, logo, signal }: Report): P
   zip.file("word/document.xml", `${xml}<w:document xmlns:w="${word}" xmlns:r="${rel}"><w:body>${body.join("")}
     <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1000" w:bottom="1134" w:left="1000" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>
   </w:body></w:document>`)
-  return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", streamFiles: true })
+  const stream = zip.generateInternalStream({ type: "nodebuffer", compression: "DEFLATE", streamFiles: true })
+  if (!signal) return stream.accumulate()
+  // JSZip's generateAsync cannot be interrupted. Stop feeding its workers
+  // when a large export is cancelled, including during compression.
+  try { return await withAbort(() => stream.accumulate(), signal) }
+  finally { if (signal.aborted) stream.pause() }
 }

@@ -26,7 +26,7 @@ Link between pages with absolute paths and a trailing slash, for example `/secur
 
 ## Screenshots
 
-See [SCREENSHOTS.md](SCREENSHOTS.md) for the full page audit, capture provenance and regeneration commands.
+See [SCREENSHOTS.md](SCREENSHOTS.md) for coverage, capture sources, annotation guidelines and regeneration commands.
 
 ## Deployment
 

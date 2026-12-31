@@ -136,7 +136,7 @@ describe("device backup", () => {
     } finally {
       devices.readBudget = original
     }
-  })
+  }, 30_000) // The budget wait takes seconds. A timeout would leave the lowered limit for the next test.
   it("succeeds with one warning and no intuneKeys when managed devices are refused", async () => {
     const { job, file, warnings } = await run(refusal(403, "Forbidden", "Contoso refused"))
     expect(job.status).not.toBe("Failed")

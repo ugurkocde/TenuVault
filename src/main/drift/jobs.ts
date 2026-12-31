@@ -1,3 +1,4 @@
+import { executionMetadata, historyViewFor } from "../api/execution-metadata"
 import { randomUUID } from "node:crypto"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { RouteModule } from "../api/host"
@@ -33,6 +34,7 @@ export interface DriftJobSummary {
 
 /** The last comparison of a tenant, as saved on this device. */
 export interface SavedDriftResult extends DriftResult {
+  historyView?: string
   schemaVersion: 1
   tenantId: string
   jobId: string
@@ -41,6 +43,7 @@ export interface SavedDriftResult extends DriftResult {
 }
 
 interface DriftJob extends DriftJobSummary {
+  historyView?: string
   controller: AbortController
   settled: Promise<void>
 }
@@ -100,7 +103,7 @@ export class DriftJobs {
 
   list(): DriftJobSummary[] {
     this.prune()
-    return [...this.jobs.values()].map(summary)
+    return [...this.jobs.values()].filter(job => job.historyView === historyViewFor(job.tenantId)).map(summary)
   }
 
   /** Starts a scan of the tenant, or returns the one already running for the same pair. */
@@ -121,13 +124,14 @@ export class DriftJobs {
 
     const running = [...this.jobs.values()].find((job) => job.tenantId === tenant && job.status === "running")
     if (running) {
+      if (running.historyView !== historyViewFor(tenant)) throw new DriftJobError("Drift scan not found.", 404)
       if (baseline === null || (running.baseline === baseline && running.comparison === comparison)) return summary(running)
       throw new DriftJobError("A drift scan is already running for this tenant. Wait for it to finish or cancel it first.", 409)
     }
 
     const controller = new AbortController()
     const job: DriftJob = {
-      jobId: randomUUID(), tenantId: tenant, status: "running", phase: "checking", detail: "Checking the backups", done: 0, total: 0, percent: 1,
+      historyView: historyViewFor(tenant), jobId: randomUUID(), tenantId: tenant, status: "running", phase: "checking", detail: "Checking the backups", done: 0, total: 0, percent: 1,
       startedAt: new Date().toISOString(), baseline: baseline as string | null, comparison: comparison as string | null, controller, settled: Promise.resolve(),
     }
     this.storage.set(job.jobId, storageAccountName)
@@ -140,7 +144,7 @@ export class DriftJobs {
   /** Stops a running scan: no further backup files are read and nothing is saved. */
   cancel(tenantId: string, jobId: unknown): DriftJobSummary {
     const job = typeof jobId === "string" ? this.jobs.get(jobId) : undefined
-    if (!job || job.tenantId !== tenantId.toLowerCase()) throw new DriftJobError("Drift scan not found.", 404)
+    if (!job || job.tenantId !== tenantId.toLowerCase() || job.historyView !== historyViewFor(job.tenantId)) throw new DriftJobError("Drift scan not found.", 404)
     if (job.status === "running") {
       job.controller.abort()
       Object.assign(job, { status: "cancelled", detail: "Drift scan cancelled", finishedAt: new Date().toISOString() })
@@ -156,7 +160,7 @@ export class DriftJobs {
   result(tenantId: string): SavedDriftResult | null {
     const tenant = tenantId.toLowerCase()
     const storage = this.deps.tenant(tenant)?.storageAccountName.toLowerCase()
-    const current = (value: SavedDriftResult | null | undefined) => (value && value.storageAccountName?.toLowerCase() === storage ? value : null)
+    const current = (value: SavedDriftResult | null | undefined) => (value && value.historyView === historyViewFor(tenant) && value.storageAccountName?.toLowerCase() === storage ? value : null)
     const memory = current(this.unsaved.get(tenant))
     // An oversized result kept only in memory for another storage account must not
     // hide the saved result of the account the tenant uses now.
@@ -209,7 +213,9 @@ export class DriftJobs {
         Object.assign(job, { status: "failed", detail: "Drift scan failed", error: data.error ?? `Drift scan failed (${response.status}).`, code: data.code, finishedAt: new Date().toISOString() })
         return
       }
-      const saved: SavedDriftResult = { ...(data as DriftResult), schemaVersion: 1, tenantId: job.tenantId, jobId: job.jobId, storageAccountName: this.storage.get(job.jobId)! }
+      await executionMetadata.getStore()?.recheckAccess?.()
+      if (signal.aborted) return
+      const saved: SavedDriftResult = { ...(data as DriftResult), historyView: job.historyView, schemaVersion: 1, tenantId: job.tenantId, jobId: job.jobId, storageAccountName: this.storage.get(job.jobId)! }
       const json = JSON.stringify(saved)
       if (json.length > MAX_SAVED_LENGTH) this.unsaved.set(job.tenantId, saved)
       else {
@@ -232,7 +238,7 @@ export class DriftJobs {
   }
 }
 
-function summary({ controller: _controller, settled: _settled, ...job }: DriftJob): DriftJobSummary {
+function summary({ historyView: _view, controller: _controller, settled: _settled, ...job }: DriftJob): DriftJobSummary {
   return { ...job }
 }
 

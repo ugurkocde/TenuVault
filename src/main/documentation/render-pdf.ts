@@ -43,7 +43,7 @@ function* wrap(text: string, widths: Map<string, number>, available: number) {
   }
 }
 
-export async function renderPdf({ theme, logo, paragraphs, signal }: Report): Promise<Buffer> {
+export async function renderPdf({ theme, logo, paragraphs, signal }: Report, live = false): Promise<Buffer> {
   const doc = new jsPDF({ compress: true, putOnlyUsedFonts: true, unit: "mm", format: "a4" })
   useArimoFont(doc)
   const { margin, right, contentWidth, contentTop, contentBottom } = PAGE
@@ -69,7 +69,9 @@ export async function renderPdf({ theme, logo, paragraphs, signal }: Report): Pr
 
   let page = 0
   function newPage() {
-    if (++page > 1000) throw new DocumentationError("Report exceeds 1,000 PDF pages. Select fewer sections.")
+    if (++page > (live ? 5000 : 1000)) throw new DocumentationError(live
+      ? "Report exceeds 5,000 PDF pages. Select fewer sections."
+      : "Report exceeds 1,000 PDF pages. Select fewer sections.")
     if (page > 1) doc.addPage()
     drawRule(doc, margin, 13, right, theme.primary, 1)
     drawRule(doc, margin, 13, margin + 32, theme.accent, 1)

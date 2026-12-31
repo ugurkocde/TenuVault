@@ -1,3 +1,4 @@
+import { FailedAttemptLog } from "../src/main/backup/failed-attempts"
 import { recordBackupAudit } from "../src/main/backup/audit"
 import { EventEmitter } from "node:events"
 import { readFileSync } from "node:fs"
@@ -52,11 +53,13 @@ function tenantProfileFixture(metadata: { name?: string; domain?: string }) {
 }
 
 // Exercise the main-process runner with the real engine, without starting Electron.
-function unattendedFixture(getToken: () => Promise<string>) {
+function unattendedFixture(getToken: () => Promise<string>, authorizeRun?: () => Promise<void>, attempts = new FailedAttemptLog(memoryStore())) {
   const dispatch = vi.fn(async (input: unknown) => input)
   const engine = new BackupEngine({
+    authorizeRun,
     fetch: vi.fn(async () => new Response(null, { status: 201 })), getToken,
     onFinished: (job, request, tokens) => {
+      attempts.finished(job, request)
       if (tokens) void recordBackupAudit({ record: async (_binding, input) => { await dispatch(input) } },
         job, request, tokens, { id: "admin", email: "", name: "Admin" }, "1.0.0")
     },
@@ -64,9 +67,11 @@ function unattendedFixture(getToken: () => Promise<string>) {
   const start = vi.spyOn(engine, "start")
   const source = index.slice(index.indexOf("const refusals ="), index.indexOf("const scheduler = new BackupScheduler"))
   const dependencies = {
-    RefusalLog,
+    RefusalLog, LATE_SLOT_MS: 60_000, emitLateBackup: async () => {},
     appStore: { get: () => null, set: vi.fn() },
     mainWindow: null,
+    failedAttempts: attempts,
+    azureSettings: { follower: vi.fn(() => false), localStatus: vi.fn((): { problem?: string } => ({})) },
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
     azureBackupBlocker: () => undefined,
@@ -102,8 +107,8 @@ function unattendedFixture(getToken: () => Promise<string>) {
   }
   const run = new Function(...Object.keys(dependencies), transformSync(source, { loader: "ts" }).code + "\nreturn runScheduledBackup;")(
     ...Object.values(dependencies),
-  ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean) => Promise<ScheduledRunResult>
-  return { run, start, engine, dispatch }
+  ) as (tenantId: string, trigger: Trigger, afterFailure?: boolean, slot?: string) => Promise<ScheduledRunResult>
+  return { run, start, engine, dispatch, attempts, localStatus: dependencies.azureSettings.localStatus, follower: dependencies.azureSettings.follower }
 }
 
 function windowFixture(loading = false) {
@@ -624,4 +629,54 @@ describe("failure notification in another language", () => {
     expect(unnamed!.title).toContain("dieses Mandanten")
     expect(unnamed!.body).not.toContain("Open TenuVault")
   })
+})
+
+it("records and notifies a service refusal once per scheduled slot across restarts", async () => {
+  const store = memoryStore()
+  const token = vi.fn(async () => "unused")
+  const deny = async () => { throw new Error("Access denied") }
+  const slot = new Date(Date.now() - 120000).toISOString()
+  const run = (slot: string, retry: boolean) => unattendedFixture(token, deny, new FailedAttemptLog(store)).run(tenant.tenantId, "scheduled", retry, slot)
+  expect(await run(slot, false)).toMatchObject({ status: "Failed", message: "Access denied" })
+  await run(slot, true)
+  expect(new FailedAttemptLog(store).list(tenant.tenantId)).toHaveLength(1)
+  expect(notifications.created).toHaveLength(1)
+  await run(new Date().toISOString(), false)
+  expect(new FailedAttemptLog(store).list(tenant.tenantId)).toHaveLength(2)
+  expect(notifications.created).toHaveLength(2)
+  expect(token).not.toHaveBeenCalled()
+})
+
+it("checks for a join while a due slot waits for entitlement", async () => {
+  const fixture = unattendedFixture(async () => { throw new Error("unexpected token") })
+  fixture.follower.mockReturnValueOnce(false).mockReturnValue(true)
+  const result = await fixture.run(tenant.tenantId, "scheduled")
+  expect(fixture.start).not.toHaveBeenCalled()
+  expect(result.message).toContain("Another profile")
+})
+
+it("does not restart a cancelled manual job as a scheduled follower", async () => {
+  const { run, start, engine, follower } = unattendedFixture(() => new Promise<string>(() => {}))
+  const manual = engine.start({ tenantId: tenant.tenantId, clientId: "app", storageAccountName: localStorageAccountName(tenant.tenantId), trigger: "manual" })
+  const scheduled = run(tenant.tenantId, "scheduled")
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+  follower.mockReturnValue(true)
+  engine.cancel(manual.id)
+  expect((await scheduled).status).toBe("Cancelled")
+  expect(start).toHaveBeenCalledTimes(2)
+})
+
+it.each(["damaged", "replaced", undefined])("reports blocked sync schedules once per slot (%s)", async problem => {
+  const slot = new Date().toISOString()
+  const fixture = unattendedFixture(async () => "unused")
+  fixture.follower.mockReturnValue(true)
+  fixture.localStatus.mockReturnValue({ problem })
+  const before = notifications.created.length
+  for (const retry of [false, true]) {
+    const result = await fixture.run(tenant.tenantId, "scheduled", retry, slot)
+    expect(result.message).toContain(problem === "damaged" ? "damaged" : problem === "replaced" ? "different publisher" : "Another profile")
+  }
+  expect(fixture.start).not.toHaveBeenCalled()
+  expect(fixture.attempts.list(tenant.tenantId)).toHaveLength(1)
+  expect(notifications.created.length - before).toBe(1)
 })

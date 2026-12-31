@@ -17,8 +17,8 @@ let enabled: boolean
 let canEnd: boolean
 let end: number
 let response: ((body: Record<string, unknown>) => Response) | undefined
-function entitlement(source = "trial", tenantId = tenant, plan = "pro", auditLog?: false) {
-  const payload = { auditLog, cisRemediation: auditLog, v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
+function entitlement(source = "trial", tenantId = tenant, plan = "pro", auditLog?: false, tokenEnd = end) {
+  const payload = { auditLog, cisRemediation: auditLog, v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: tokenEnd / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url")
   return Response.json({ token: `${body}.${sign(null, Buffer.from(body), privateKey).toString("base64url")}`, activationId: payload.act, source, trial: source === "trial", keyExp: end / 1000, canEnd })
 }
@@ -858,4 +858,28 @@ it("keeps a backfilled usage boundary in memory when its store write fails", asy
   vi.setSystemTime(start + day)
   expect(restarted.trialUsagePeriod(tenant)).toEqual({ since: start, until: end })
   expect(write).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])("retains the signed extension across restart and expires at its exact end, also offline (grace %s)", async grace => {
+  const original = service()
+  await connect(original)
+  vi.setSystemTime(end + (grace ? day : -day))
+  const originalEnd = end
+  end = Math.max(end, Date.now()) + 8 * day
+  response = () => entitlement("trial", tenant, "pro", false, end + 4 * day)
+  await original.tenantTrialAction(tenant, "extend_trial")
+  const restarted = service()
+  const extendedEnd = new Date(end).toISOString()
+  vi.setSystemTime(Math.max(Date.now(), originalEnd))
+  expect(restarted.status([tenant]).tenants[0]).toMatchObject({
+    trialEndsAt: extendedEnd, expiresAt: extendedEnd, entitled: true, trialCanExtend: false,
+    trialExtensionUnavailable: true, cisRemediation: false,
+  })
+  vi.setSystemTime(end - 1)
+  expect(restarted.plan(tenant)).toBe("pro")
+  await expect(restarted.tenantTrialAction(tenant, "extend_trial")).rejects.toThrow("cannot be extended")
+  expect(calls.filter(call => call.action === "extend_trial")).toHaveLength(1)
+  vi.setSystemTime(end)
+  expect(restarted.status([tenant]).tenants[0]).toMatchObject({ trial: false, entitled: false, trialCanExtend: false, trialEndsAt: extendedEnd })
+  expect(restarted.plan(tenant)).not.toBe("pro")
 })

@@ -7,7 +7,7 @@ You manage your license under **More** > **License** in the TenuVault sidebar. T
 
 ## Billing and tenant limits
 
-Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. For an Enterprise quote, purchase order or invoice, email [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
+Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. [Get an Enterprise quote as a PDF](https://www.tenuvault.com/quote?plan=enterprise) or send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
 
 ## Support and SLA
 
@@ -43,6 +43,13 @@ If you have not connected a tenant yet, TenuVault opens on **Welcome to TenuVaul
 3. TenuVault opens **Set up TenuVault**. Your key is activated for the tenant when you sign in to it. See [Start TenuVault for the first time](/getting-started/first-launch/).
 
 The welcome screen explains that a new tenant starts with a Pro trial. The **Storage** step of the setup offers **Try Pro free** and **I have a license key** for a tenant on Community.
+
+<figure class="docs-screenshot" data-focus="69.3 72.5 20.2 7.6">
+  <a href="/images/screenshots/welcome-key.webp" aria-label="Open full-size screenshot of the empty License key field and Save key button on the macOS welcome screen">
+    <img src="/images/screenshots/welcome-key.webp" alt="The empty License key field and Save key button on the macOS welcome screen" width="1376" height="1440" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select I have a license key to reveal this field. Save key becomes available after you enter your key.</figcaption>
+</figure>
 
 ### On the License page
 
@@ -90,6 +97,13 @@ If several admins in one tenant use TenuVault, the key holder can share the lice
 1. On the machine that holds the key, open **License**.
 2. In the **Tenants** card, find the tenant.
 3. Select **Let other admins in this tenant use this license**.
+
+<figure class="docs-screenshot" data-focus="31.5 77.1 32.5 3.5">
+  <a href="/images/screenshots/license-sharing.webp" aria-label="Open full-size screenshot of the tenant sharing checkbox on the License page for Contoso">
+    <img src="/images/screenshots/license-sharing.webp" alt="The tenant sharing checkbox on the License page for Contoso" width="2200" height="1760" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Under Tenants, check the tenant name before turning on sharing. This example shares a Pro license with other Contoso admins.</figcaption>
+</figure>
 
 Anyone who then signs in to this tenant with the same TenuVault app or app registration is licensed automatically. The key stays on the key holder's machine. Clear the checkbox to stop sharing.
 
@@ -148,7 +162,11 @@ To use a different key while one is active, click **Use a different key** next t
 
 When tenant trials are available, connecting an eligible tenant starts a 14-day Pro trial without a card or email. Existing Community tenants can opt in on the Dashboard or License page. Joining from another installation keeps the tenant's original end date. During setup, open **Plan details** on **Storage** to see the newly started trial's end date and optional email form. The Dashboard shows a dismissible **Pro trial** line with the days remaining. Select **What's included** for features and what happens at the end, or **Get trial reminders** to open the optional email form. The end date also appears on the License page.
 
-Choose **Need more time? Extend your trial** during the last five days or within fourteen days after expiry. You can extend once. To end the trial early, click **Use Community instead** on the License page. Only the installation that started the trial offers it. TenuVault asks you to confirm first, and the tenant then moves to Community right away. Until the trial's original end date, the same installation can switch back with **Resume Pro trial** on the License page or where a Pro feature is locked. Resuming adds no time. After that date the trial cannot be started again for that tenant.
+Use **Extend trial** when the License page offers it, usually during the last five days or within fourteen days after expiry. The service decides whether a one-time extension is available. Once confirmed, the new end date and local time appear on the trial card. On computers with secure license storage, the updated trial survives a restart. Trial access ends at the signed deadline, even offline.
+
+The trial card shows whether the tenant can apply CIS fixes. Pro includes CIS Benchmarks assessments and reports. Enterprise and existing Pro licenses with remediation rights can also apply fixes. Pro and Enterprise can send [secondary copies](/settings/#secondary-copies). When the tenant moves to Community, sending and retrying copies pause. Existing copies remain available for recovery.
+
+To end the trial early, click **Use Community instead** on the License page. Only the installation that started the trial offers it. TenuVault asks you to confirm first, and the tenant then moves to Community right away. Until the trial's original end date, the same installation can switch back with **Resume Pro trial** on the License page or where a Pro feature is locked. Resuming adds no time. After that date the trial cannot be started again for that tenant.
 
 The optional email field sends nothing until you press **Email me setup tips, trial reminders and how to keep Pro**. You get up to 5 emails, from when you press the button until a week after the trial ends, each with a link to buy Pro. You can unsubscribe in any email. Your address is sent only when you press the button. You can change or remove the saved address in the app during the trial on the License page of any installation that joined it, or unsubscribe at any time using the link in each email. See the [privacy policy](https://www.tenuvault.com/privacy).
 
@@ -222,7 +240,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-Need an Enterprise quote or invoice for your purchasing team? Write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
+Waiting for purchase approval or need an Enterprise quote or invoice? For help with your trial or order, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
 You can ask questions there too. The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has

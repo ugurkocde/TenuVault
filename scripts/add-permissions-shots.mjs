@@ -4,13 +4,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { createDevToolsConnector } from "./devtools-client.mjs"
 
 const require = createRequire(import.meta.url)
 const electronPath = require("electron")
 const desktopDir = resolve(import.meta.dirname, "..")
 const shotsDir = resolve(process.argv[2] ?? "/Users/ugurkoc/Desktop/GitHub/TenuVault/tasks/0.6-research/shots/3b")
-const docsDir = join(desktopDir, "docs-site/public/images/add-permissions")
-mkdirSync(docsDir, { recursive: true })
+const destinations = [shotsDir]
+if (process.env.SHOT_NO_DOCS !== "1") destinations.push(join(desktopDir, "docs-site/public/images/add-permissions"))
 const { buildSync } = require("esbuild")
 const bundle = buildSync({ entryPoints: [join(desktopDir, "test/fixtures/services-health.ts")], bundle: true, platform: "node", format: "esm", write: false })
 const { healthScene } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].text).toString("base64"))
@@ -56,10 +57,10 @@ const MAIN_OVERRIDES = `(() => {
 const port = 9300 + Math.floor(Math.random() * 400)
 const inspectPort = port + 400
 const profile = mkdtempSync(join(tmpdir(), "tenuvault-services-"))
-mkdirSync(shotsDir, { recursive: true })
+for (const folder of destinations) mkdirSync(folder, { recursive: true })
 
 const args = [desktopDir, "--proxy-server=http://127.0.0.1:1", `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
@@ -69,61 +70,13 @@ app.stderr.on("data", (d) => (appLog += d))
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function target(url, pick) {
-  for (let i = 0; i < 60; i++) {
-    try {
-      const found = (await (await fetch(url)).json()).find(pick)
-      if (found) return found.webSocketDebuggerUrl
-    } catch {
-      /* not up yet */
-    }
-    await sleep(500)
-  }
-  throw new Error(`No debug target at ${url}. App log:\n${appLog.slice(-4000)}`)
-}
-
-async function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl)
-  await new Promise((r, j) => {
-    ws.addEventListener("open", r, { once: true })
-    ws.addEventListener("error", j, { once: true })
-  })
-  let nextId = 1
-  const pending = new Map()
-  ws.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data)
-    if (message.id && pending.has(message.id)) {
-      pending.get(message.id)(message)
-      pending.delete(message.id)
-    }
-  })
-  const send = (method, params = {}) =>
-    new Promise((resolveSend, rejectSend) => {
-      const id = nextId++
-      const timer = setTimeout(() => {
-        pending.delete(id)
-        rejectSend(new Error(`${method} timed out`))
-      }, 60000)
-      pending.set(id, (message) => {
-        clearTimeout(timer)
-        if (message.error) rejectSend(new Error(`${method}: ${message.error.message}`))
-        else resolveSend(message.result)
-      })
-      ws.send(JSON.stringify({ id, method, params }))
-    })
-  const evaluate = async (expression) => {
-    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
-    return result.result.value
-  }
-  return { ws, send, evaluate }
-}
+const connect = createDevToolsConnector(() => appLog, 60_000)
 
 let exitCode = 0
 let main = null
 let page = null
 try {
-  main = await connect(await target(`http://127.0.0.1:${inspectPort}/json/list`, t => t.type === "node"))
+  main = await connect(`http://127.0.0.1:${inspectPort}/json/list`, t => t.type === "node")
   for (let i = 0; i < 60; i++) {
     if (await main.evaluate(`(() => { try { return process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")("electron").BrowserWindow.getAllWindows().length } catch { return 0 } })()`)) break
     await sleep(500)
@@ -151,7 +104,7 @@ try {
       return json({ backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true })
     })
   })()`)
-  page = await connect(await target(`http://127.0.0.1:${port}/json/list`, t => t.type === "page"))
+  page = await connect(`http://127.0.0.1:${port}/json/list`, t => t.type === "page")
   const { send, evaluate } = page
   await send("Page.enable")
   await send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" })
@@ -172,7 +125,7 @@ try {
     await evaluate(`document.activeElement?.blur?.()`)
     await sleep(150)
     const { data } = await send("Page.captureScreenshot", { format: "png" })
-    for (const folder of [shotsDir, docsDir]) writeFileSync(join(folder, `${state}-${theme}.png`), Buffer.from(data, "base64"))
+    for (const folder of destinations) writeFileSync(join(folder, `${state}-${theme}.png`), Buffer.from(data, "base64"))
     console.log(`shot ${state}-${theme}.png`)
   }
   const click = async text => {
@@ -190,7 +143,8 @@ try {
     ["individual-consent", "Individual Graph consent exists. An administrator must review these grants separately using the other routes. Nothing was changed by this check."],
     ["changed-since-preview", null], ["concurrent-result", null],
   ]
-  for (const [state, refusal] of scenes) {
+  const selected = scenes.filter(([state]) => !process.env.SHOT_STATES || process.env.SHOT_STATES.split(",").includes(state))
+  for (const [state, refusal] of selected) {
     for (const theme of ["light", "dark"]) {
       await main.evaluate(`(() => {
         const { ipcMain } = process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")("electron")
@@ -200,10 +154,10 @@ try {
         handle("services:cancelAddition", () => {})
         handle("services:confirmAddition", () => (${JSON.stringify(state === "concurrent-result" ? { ...complete, state: "partial", message: "Only part of the approved change could be verified. No rollback was attempted. Another change happened at the same time; check in Entra before retrying. No further write was attempted." } : state === "partial-result" ? { ...complete, state: "partial", consented: [], missingConsent: preview.consent, message: "Only part of the approved change could be verified. No rollback was attempted. A write did not return a successful answer and may have been applied. Read-back was attempted before reporting; start a new preview before retrying." } : state === "changed-since-preview" ? { ...complete, state: "changed", declared: [], consented: [], preview: { ...preview, consented: [...preview.consented, "Group.Read.All"] }, message: "The registration or consent changed since the preview. Nothing was written. Review the current state below and start a new preview." } : complete)}))
       })()`)
-      await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 1100, deviceScaleFactor: 1, mobile: false })
-      await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = "#/portal/settings?section=services"; location.reload()`)
-      await waitFor(`document.body?.innerText.includes("Microsoft Graph sign-in")`)
-      await evaluate(`document.documentElement.classList.toggle("dark", ${theme === "dark"}); (() => { const style = document.createElement("style"); style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }"; document.head.appendChild(style) })(); document.querySelector('[data-service="intune"] [data-permission-routes]').open = true`)
+      await send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 1100, deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1), mobile: false })
+      await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = "#/portal/settings?section=services"; globalThis.__shotReloading = true; location.reload()`)
+      await waitFor(`!globalThis.__shotReloading && !!document.querySelector('[data-service="intune"] [data-service-expand]')`)
+      await evaluate(`document.documentElement.classList.toggle("dark", ${theme === "dark"}); (() => { const style = document.createElement("style"); style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }"; document.head.appendChild(style) })(); document.querySelector('[data-service="intune"] [data-service-expand]').click()`)
       await click("Add in the app")
       if (state !== "before-sign-in") {
         await click("Sign in to preview")
@@ -216,10 +170,10 @@ try {
       await shot(state, theme)
     }
   }
-  const inventory = "# Adding permissions screenshots\n\nFictional data in the built desktop app, 1024px width, light then dark for each step. Generated with `node scripts/add-permissions-shots.mjs`. No Microsoft sign-in or tenant write is performed.\n\n" + scenes.map(([state], index) => `${index + 1}. ${state}-light.png, ${state}-dark.png: ${state.replaceAll("-", " ")}.\n`).join("")
-  for (const folder of [shotsDir, docsDir]) writeFileSync(join(folder, "README.md"), inventory)
+  const inventory = "# Adding permissions screenshots\n\nFictional data in the built desktop app, 1024px width, light then dark for each step. Generated with `node scripts/add-permissions-shots.mjs`. No Microsoft sign-in or tenant write is performed.\n\n" + selected.map(([state], index) => `${index + 1}. ${state}-light.png, ${state}-dark.png: ${state.replaceAll("-", " ")}.\n`).join("")
+  for (const folder of destinations) writeFileSync(join(folder, "README.md"), inventory)
   rmSync(join(shotsDir, "failure.png"), { force: true })
-  console.log(`${scenes.length * 2} fixture screenshots saved to ${shotsDir} and ${docsDir}`)
+  console.log(`${selected.length * 2} fixture screenshots saved to ${destinations.join(" and ")}`)
 } catch (error) {
   exitCode = 1
   console.error(`FAILED: ${error.stack}`)

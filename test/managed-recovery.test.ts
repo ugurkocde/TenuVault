@@ -84,14 +84,18 @@ it("pins the selected destination, checks recovery export, and refuses a partial
     const folder = { kind: "folder" as const, root: join(root, "secondary") }
     expect(() => copies.configure(tenant, folder)).toThrow("recovery key")
     store.set("backup.recovery-exported", keys.fingerprint())
+    // Older versions recorded only the active key. It still protects new secondary copies
+    // even when Settings asks for a full export to cover an additional historical key.
+    keys.importRecoveryKey(keys.exportRecoveryKey() + "." + randomBytes(32).toString("base64url"))
+    expect(keys.recoveryExportRecorded()).toBe(false)
     expect(() => copies.configure(tenant, { ...folder, root })).toThrow("separate")
     copies.configure(tenant, folder)
-    copies.configure(tenant, { ...folder, root: join(root, "other") })
+    copies.configure(tenant, { ...folder, root: join(root, "other") }, copies.config(tenant)!.id)
     const otherId = copies.config(tenant)!.id
-    copies.configure(tenant, folder)
+    copies.configure(tenant, folder, otherId)
     const id = copies.config(tenant)!.id
     expect(id).not.toBe(otherId)
-    copies.configure(tenant, { ...folder })
+    copies.configure(tenant, { ...folder }, id)
     expect(copies.config(tenant)!.id).toBe(id)
     const metadata = { ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }
     const run = { jobId: "run", auth: "delegated" as const, tenantId: tenant, backupId: backup, storageAccountName: account, read: async () => Buffer.alloc(0), manifest: JSON.stringify(metadata) }
@@ -240,4 +244,25 @@ it("orders verified catalogs by capture time and exports only this tenant and de
     expect(index.destination).toEqual({ kind: "s3", bucket: location.bucket, region: location.region, owner: location.owner, prefix: location.prefix })
     await expect(recoveryIndex(tenant, async before => before ? undefined : page())).rejects.toThrow("destination changed")
   } finally { db.close() }
+})
+
+it("checks access before background or retry delivery can read the primary for a JSON copy", async () => {
+  const store = memoryStore()
+  let reads = 0
+  const released: string[] = []
+  const copies = new DesktopCopies({
+    store, keys: new BackupKeys(store), path: ":memory:", primary: () => "/primary",
+    account: () => account, allowed: () => true,
+    release: async hold => { released.push(hold.jobId) },
+    authorize: async id => { expect(id).toBe(tenant); throw new Error("Access denied") },
+    source: () => { reads++; throw new Error("Unexpected primary read") },
+  })
+  copies.configure(tenant, { kind: "s3", format: "json", bucket: "example-archive", prefix: "daily", owner: "123456789012", region: "eu-west-1" })
+  for (const jobId of ["run", "discarded"]) copies.prepare({ jobId, sharedHold: true, auth: "delegated", tenantId: tenant, backupId: backup, storageAccountName: account,
+    manifest: JSON.stringify({ ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }) }, copies.config(tenant)!.id)
+  copies.cancelIntent("discarded")
+  for (const retry of [false, true]) await expect(copies.deliver(tenant, retry)).rejects.toThrow("Access denied")
+  expect(released).toEqual(["discarded"])
+  expect(reads).toBe(0)
+  expect(copies.status(tenant).pending).toBe(1)
 })

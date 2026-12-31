@@ -29,11 +29,11 @@ Open **Local MCP** and choose **Refresh** after installing a client. Expand **Mo
 
 For manual setup use **Copy config** or **Copy command** to get the path for this installation. Merge only the new entry into existing settings. On Windows, use PowerShell for copied commands. On any platform, make sure your client runs the command locally under the same operating system account as TenuVault. A remote development host, container or hosted agent has a different filesystem and loopback address.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/mcp-consent-light.webp" aria-label="Open the Local MCP setup confirmation">
-    <img src="/images/screenshots/mcp-consent-light.webp" alt="Local MCP confirmation for GitHub Copilot listing the shared tenant and what a cloud model receives" width="1100" height="880" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="28.2 39.1 31.7 3.7">
+  <a href="/images/screenshots/mcp-consent-light.webp" aria-label="Open full-size screenshot of the GitHub Copilot confirmation">
+    <img src="/images/screenshots/mcp-consent-light.webp" alt="The Local MCP install dialog names Fabrikam as the tenant shared with GitHub Copilot" width="2200" height="1760" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review the tenant name, ID, access mode and data disclosure before turning on Local MCP.</figcaption>
+  <figcaption>Check the tenant name and ID before selecting Turn on and install. The example shares only Fabrikam in read-only mode.</figcaption>
 </figure>
 
 After installation, **Configured** means the entry was found. To verify the entire connection, start a new local session, enable the tools in the client and ask it to call `list_tenants`. Check for that call in **Recent activity** in TenuVault. A configuration listing alone cannot verify a connection.

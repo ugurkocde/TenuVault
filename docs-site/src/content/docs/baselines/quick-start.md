@@ -15,11 +15,11 @@ Select **OpenIntuneBaseline** in the sidebar to open the overview. Its drop-down
 
 The header lists the version each platform uses, for example **Versions: Windows v4.0 · macOS v1.0 · Windows 365 v1.0 · BYOD v2.0**. If GitHub cannot be reached and no versions are known yet, the header shows the error with **Retry**.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/oib-home-light.webp" aria-label="Open full-size screenshot: oib home light">
-    <img src="/images/screenshots/oib-home-light.webp" alt="OpenIntuneBaseline offers New Deployment, Existing Deployment and Policy Validation" width="2880" height="1800" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="1.11 70.67 17.5 21.33">
+  <a href="/images/screenshots/oib-home-light.webp" aria-label="Open full-size screenshot. OpenIntuneBaseline is expanded in the sidebar with Deploy, Manage, Validate and Customise.">
+    <img src="/images/screenshots/oib-home-light.webp" alt="OpenIntuneBaseline is expanded in the sidebar with Deploy, Manage, Validate and Customise." width="2880" height="1800" loading="lazy" decoding="async" />
   </a>
-  <figcaption>OpenIntuneBaseline offers New Deployment, Existing Deployment and Policy Validation; Assignments is the fourth workflow. Real public catalog with example tenant history. Select the image to view it full size.</figcaption>
+  <figcaption>Expand OpenIntuneBaseline to choose a workflow. This example tenant has no saved comparisons or validation results.</figcaption>
 </figure>
 
 ## Which OIB version is used
@@ -81,11 +81,11 @@ Use New Deployment the first time you deploy OIB to a tenant.
 3. Choose the policy types, then review and select the policies. Policies already in the tenant are left out; use Existing Deployment to update them.
 4. Set the deployment options and deploy. See [Deploy and undo](#deploy-and-undo).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/oib-new-platforms.webp" aria-label="Open full-size screenshot: oib new platforms">
-    <img src="/images/screenshots/oib-new-platforms.webp" alt="New Deployment starts with the platform selection" width="2880" height="1800" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="23.47 42.44 24.17 14.89">
+  <a href="/images/screenshots/oib-new-platforms.webp" aria-label="Open full-size screenshot. The Platforms step of New Deployment has Windows selected.">
+    <img src="/images/screenshots/oib-new-platforms.webp" alt="The Platforms step of New Deployment has Windows selected." width="2880" height="1800" loading="lazy" decoding="async" />
   </a>
-  <figcaption>New Deployment starts with the platform selection. Real public catalog; no policies were deployed. Select the image to view it full size.</figcaption>
+  <figcaption>Select the platforms you want to deploy. This example uses the Windows release from the public catalog.</figcaption>
 </figure>
 
 ### Read a policy's settings before you deploy it
@@ -99,11 +99,11 @@ Every policy in the list has **Show settings**. It lists each setting the policy
 
 Show settings only reads. Nothing is created or changed in the tenant.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/oib-new-select.webp" aria-label="Open full-size screenshot: oib new select">
-    <img src="/images/screenshots/oib-new-select.webp" alt="Review the selected policies before moving to deployment review" width="2880" height="1800" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="25.56 66.44 13.06 7.11">
+  <a href="/images/screenshots/oib-new-select.webp" aria-label="Open full-size screenshot. The policy list marks existing policies as Already in tenant and offers Show settings.">
+    <img src="/images/screenshots/oib-new-select.webp" alt="The policy list marks existing policies as Already in tenant and offers Show settings." width="2880" height="1800" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review the selected policies before moving to deployment review. Real public catalog; no policies were deployed. Select the image to view it full size.</figcaption>
+  <figcaption>Select Show settings to inspect a policy before deployment. The tenant data in this example is simulated.</figcaption>
 </figure>
 
 ## Existing Deployment
@@ -122,6 +122,13 @@ Tenant policies are matched on the `OIBID` in the policy description first, then
 | **Ambiguous** | More than one tenant policy matches. Review it manually. |
 
 The comparison counts ambiguous matches, extra copies and deprecated OIB policies still deployed. Open **Details** on each notice to see policy names and IDs, and any replacements. Review extra copies and deprecated policies in Intune before removing them.
+
+<figure class="docs-screenshot" data-focus="35.14 51.33 24.03 9.33">
+  <a href="/images/screenshots/oib-existing.webp" aria-label="Open full-size screenshot. Existing deployment shows eight updates available and seven new policies.">
+    <img src="/images/screenshots/oib-existing.webp" alt="Existing deployment shows eight updates available and seven new policies." width="2880" height="1800" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use the Update available and New policy filters to find older or missing policies. The comparison is simulated.</figcaption>
+</figure>
 
 To keep an outdated policy, choose **Keep this version** and optionally enter a reason. The policy appears under **Accepted** and counts in the green total. If the tenant version or settings change, compare again to see the update. You can undo the acceptance or select the policy for an upgrade at any time.
 
@@ -163,11 +170,11 @@ Open **Details** for a validated policy and choose **Accept** beside a setting, 
 * **Saved validations** keeps the latest 50 validations per tenant, encrypted on this device. Only **Validate all** sets the OpenIntuneBaseline score in [Governance](/governance/#openintunebaseline-scores); a single policy check is saved and marked as not part of the score. When the history is full, the oldest single policy checks are removed first, and a full validation is never removed to make room for a single policy check. If every saved validation is a full validation, a new single policy check is not saved and the notice says so; export the results to keep it, or delete older saved validations to make room.
 * **Fix drift** (Pro and Enterprise) creates a new, unassigned policy with the OIB values for the selected setting or the whole policy. If you choose **Replace the existing policy**, it keeps its assignments and retires the affected acceptances after the replacement succeeds. Review the change and choose a backup option before applying. You can undo either run.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/oib-validate.webp" aria-label="Open full-size screenshot: oib validate">
-    <img src="/images/screenshots/oib-validate.webp" alt="Validation presents per-policy results and actions" width="2880" height="1800" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="41.25 58.22 17.92 8.89">
+  <a href="/images/screenshots/oib-validate.webp" aria-label="Open full-size screenshot. The example validation shows 65 matches and five policies with drift.">
+    <img src="/images/screenshots/oib-validate.webp" alt="The example validation shows 65 matches and five policies with drift." width="2880" height="1800" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Validation presents per-policy results and actions. Results are simulated against the public catalog, not a live tenant assessment. Select the image to view it full size.</figcaption>
+  <figcaption>Drift detected counts the policies that differ from the baseline. This example uses the public catalog and simulated tenant data.</figcaption>
 </figure>
 
 ## Assignments

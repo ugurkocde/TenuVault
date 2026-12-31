@@ -67,7 +67,7 @@ function HubContent({ hubId }: { hubId: string }) {
   </>
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[1600px] space-y-6 p-4 sm:p-6 lg:p-8 [overflow-wrap:anywhere]">
+    <div className={cn("mx-auto w-full min-w-0 space-y-6 p-4 sm:p-6 lg:p-8 [overflow-wrap:anywhere]", hubId === "documentation" ? "max-w-7xl" : "max-w-[1600px]")}>
       <div>
         <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui(hub.title)}</h1>
         <p className="mt-2 text-sm text-gray-600">

@@ -12,6 +12,10 @@
   ],
   "rewrites": [
     {
+      "source": "/walkthroughs/:slug/:version/:name.:ext(mp4|png|vtt)",
+      "destination": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/:slug/:version/:name.:ext"
+    },
+    {
       "source": "/vault/js/script.js",
       "destination": "https://plausible.io/js/pa-2wxAC1Si8v2B_3p8P97WK.js"
     },

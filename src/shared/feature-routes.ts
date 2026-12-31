@@ -46,7 +46,7 @@ export const FEATURE_ROUTES = {
   "/api/recovery-drill": { feature: "recoveryDrill", recovery: ["delete-copies"] },
   "/api/cis-remediation": {
     feature: "cisRemediation",
-    recovery: ["rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"],
+    recovery: ["discard", "rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"],
   },
 } as const satisfies Record<string, FeatureRoute>
 

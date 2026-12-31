@@ -56,6 +56,13 @@ function renderBackup(entry: BackupSummary): HTMLDivElement {
 const details = (entry: BackupSummary) => renderBackup(entry).textContent ?? ""
 
 describe("Backup Details and coverage", () => {
+  it.each([[true, "Not recorded"], [false, "0 KB"]] as const)("labels the size in history and details for shared=%s", (shared, label) => {
+    const page = renderBackup(backup({ shared, size: 0 }))
+    const sizes = [...page.querySelectorAll("span")].filter(span => span.textContent === "Size")
+    expect(sizes.map(span => span.nextElementSibling?.textContent)).toEqual([label, label])
+    if (shared) expect(page.textContent).not.toContain("0 KB")
+  })
+
   it.each([
     ["pro", undefined, true],
     ["pro", false, false],

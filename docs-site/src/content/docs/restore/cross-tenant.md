@@ -60,6 +60,13 @@ Items copied to another tenant are handled differently from restores in the same
 
 **Retry failed items** retries each failed item only in the tenant where it failed. If a target tenant was removed from TenuVault in the meantime, the retry stops with "The original target tenant is no longer connected."
 
+<figure class="docs-screenshot" data-focus="24.44 71 26.81 9.2">
+  <a href="/images/screenshots/restore-destination.webp" aria-label="Open full-size screenshot. The Enterprise destination list has Fabrikam selected and the other connected tenants unchecked.">
+    <img src="/images/screenshots/restore-destination.webp" alt="The Enterprise destination list has Fabrikam selected and the other connected tenants unchecked." width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the destination name and domain under Where. In this Enterprise example, only Fabrikam will receive copies.</figcaption>
+</figure>
+
 ## Dependencies between items
 
 Many Intune objects refer to other objects by ID, for example a policy that references a scope tag or an assignment filter, or an app that references an app category. Those IDs do not exist in the target tenant.
@@ -91,6 +98,13 @@ When you copy to exactly **one** target tenant, step 2 (**Items**) shows **Revie
   }
 ]
 ```
+
+<figure class="docs-screenshot" data-focus="24.31 63.6 25.28 3.2">
+  <a href="/images/screenshots/restore-dependencies.webp" aria-label="Open full-size screenshot. The Items step shows the reviewed target dependencies field with a sample app ID mapping and an unchecked confirmation.">
+    <img src="/images/screenshots/restore-dependencies.webp" alt="The Items step shows the reviewed target dependencies field with a sample app ID mapping and an unchecked confirmation." width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>With one destination selected, return to Items and enter the mappings here. Verify both IDs in each pair before checking the box.</figcaption>
+</figure>
 
 Rules for mappings:
 

@@ -3,15 +3,11 @@ import { graphPropertyNames } from "../../portal/lib/audit/graph-property-schema
 import { COMPLIANCE_SETTINGS } from "../../shared/intune/compliance-settings"
 import { definitionLabel, humanize } from "../../shared/intune/drift-format"
 import type { Item } from "../../shared/intune/registry"
-import { REDACTED, redactMcpPayload } from "../mcp/redactor"
+import { reportText as title } from "./credential-filter"
 import { enumValues, inventoryFields } from "./projection-fields"
 
 export const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Item : undefined
-export function title(value: unknown): string {
-  if (typeof value !== "string" || value.length > 256 || redactMcpPayload(value) === REDACTED ||
-      /[<>{}]|:\/\/|(?:password|token|secret|key|authorization)\s*[:=]|[a-z0-9+/]{64}/i.test(value)) return ""
-  return value.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029]/gu, " ").trim()
-}
+export { title }
 
 const restrictions = "passwordBlockSimple passwordRequiredType passwordMinimumCharacterSetCount passwordRequiredToUnlockFromIdle passwordSignInFailureCountBeforeFactoryReset rootedDevicesBlocked jailbrokenDevicesBlocked deviceThreatProtectionEnabled deviceThreatProtectionRequiredSecurityLevel defenderEnabled defenderVersion defenderSignatureUpdateOverdueDaysRequireCompliance activeFirewallRequired requireHealthyDeviceReport requireDeviceCompliancePolicy requireDeviceEncryption encryptionRequired securityBlockJailbrokenDevices minimumSecurityPatchLevel"
 const passcode = "passcodeBlockSimple passcodeExpirationDays passcodeMinimumCharacterSetCount passcodeMinimumLength passcodeMinutesOfInactivityBeforeLock passcodeMinutesOfInactivityBeforeScreenTimeout passcodePreviousPasscodeBlockCount passcodeRequired passcodeRequiredType"

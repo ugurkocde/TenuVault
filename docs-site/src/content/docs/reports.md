@@ -37,11 +37,11 @@ The report runs in the background and shows in the activity panel, so you can op
 
 For backups that record per-type outcomes, the report lists types either backup could not read in full under **Types not compared** and leaves them out of the change counts. For older backups, TenuVault uses the recorded scope and excludes types with known failures. If an older backup recorded a read failure without identifying the type, some reported additions or deletions may be policies that backup failed to read.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/reports.webp" aria-label="Open full-size screenshot: reports">
-    <img src="/images/screenshots/reports.webp" alt="Choose a period under New change report; email and automation are configured below" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="23.2 25 15.7 5.1">
+  <a href="/images/screenshots/reports.webp" aria-label="Open full-size screenshot of the change report period">
+    <img src="/images/screenshots/reports.webp" alt="Change reports with Since the previous backup selected and the two backup times shown beside Generate report" width="2800" height="2120" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Choose a period under New change report; email and automation are configured below. Initial workspace with no generated reports. Select the image to view it full size.</figcaption>
+  <figcaption>Since the previous backup compares the two newest complete backups. Check the time range beside Generate report before you start.</figcaption>
 </figure>
 
 ### Read a report
@@ -136,6 +136,13 @@ Redacted changes and changes undone between captures can be invisible. For match
 ## Schedule local reports
 
 On Pro or Enterprise, open **Reports → Schedule**. Under **After scheduled backup**, select **Set up scheduled reports**. Choose the format, sections and frequency. Set **Reports to keep** to a number from 1 to 365, or enter 0 to keep all reports. Select **Choose folder and enable** and use the system folder picker to choose a private local folder outside backup storage.
+
+<figure class="docs-screenshot" data-focus="71.8 29.4 25.1 8.9">
+  <a href="/images/screenshots/reports-schedule.webp" aria-label="Open full-size screenshot of local report scheduling">
+    <img src="/images/screenshots/reports-schedule.webp" alt="After scheduled backup set to create a PDF after each scheduled backup and keep twelve reports" width="2800" height="1880" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Set Reports to keep before choosing the folder. This example keeps the latest 12 reports, independently of backup retention.</figcaption>
+</figure>
 
 The folder must support hard links so scheduled reports cannot overwrite an existing file. Desktop checks this when you select the folder.
 

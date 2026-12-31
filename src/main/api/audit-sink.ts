@@ -29,7 +29,7 @@ interface AuditSinkOptions {
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
-  transport: (account: string, entry: AuditLogEntry) => Promise<AuditStorageService>
+  transport: (account: string, entry: AuditLogEntry) => Promise<Pick<AuditStorageService, "deliver">>
   onDelivery?: (account: string, entry: AuditLogEntry, error?: unknown) => void
 }
 
@@ -148,7 +148,7 @@ export class AuditSink {
     const mcpMeta = executionMetadata.getStore()
     const isMcp = mcpMeta?.trigger === 'mcp'
     return projectEntry({
-      ...input, id: stamp?.id ?? randomUUID(), timestamp: stamp?.timestamp ?? new Date().toISOString(),
+      ...input, windowsSid: undefined, id: stamp?.id ?? randomUUID(), timestamp: stamp?.timestamp ?? new Date().toISOString(),
       result: input.result ?? AuditResult.SUCCESS, severity: input.severity ?? AuditSeverity.INFO,
       user: { ...binding.user, tenantId: binding.tenantId.toLowerCase() },
       context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId ?? input.details?.operationId },

@@ -313,6 +313,21 @@ describe("change-set engine", () => {
     expect(applied.status).toBe("applied")
   })
 
+  it("refuses a concurrent stale retry while the original apply is writing", async () => {
+    const context = setup()
+    const { record } = await threeOperations(context)
+    await approve(context, record.id)
+    let retry: Promise<unknown> | undefined
+    context.tenant.failWrite = () => {
+      retry ??= applyChangeSet(context.deps, TENANT_A, record.id, { confirmed: true, contentHash: "0".repeat(64) }, null).catch(error => error)
+      return undefined
+    }
+    const applied = await applyChangeSet(context.deps, TENANT_A, record.id, { confirmed: true, contentHash: record.contentHash }, null)
+    expect(await retry).toMatchObject({ name: "TenantWriteConflict", status: 409 })
+    expect(applied).toMatchObject({ status: "applied", attempts: 1, lastError: null })
+    expect(context.tenant.writeCount()).toBe(3)
+  })
+
   it("hands the change set back unchanged when the target cannot be read before writing", async () => {
     const context = setup()
     const { record } = await threeOperations(context)
@@ -429,6 +444,26 @@ describe("change-set engine", () => {
     expect(applied.results["op-1"]!.status).toBe("uncertain")
     expect(applied.results["op-1"]!.readBack).toBe("denied")
     expect(applied.status).toBe("uncertain")
+  })
+
+  it.each(["create", "revise"] as const)("removes only the new proposal if the change-set %s fails", async action => {
+    const context = setup()
+    const { record } = await threeOperations(context)
+    const { store, records } = context.deps
+    const failure = new Error("Change set could not be saved")
+    const save = store.set
+    store.set = (key, value) => {
+      if (key === `records.v1.${DOMAINS.changeSets}.${TENANT_A}`) throw failure
+      save(key, value)
+    }
+    const write = () => action === "create" ? threeOperations(context) : reviseChangeSet(context.deps, TENANT_A, record.id, ["op-3"], "Admin")
+    await expect(write()).rejects.toBe(failure)
+    expect(records.list(CONTENT_DOMAIN, TENANT_A).map(entry => entry.id)).toEqual([record.proposalId])
+    expect(getChangeSet(context.deps, TENANT_A, record.id)).toEqual(record)
+
+    const remove = vi.spyOn(records, "remove").mockImplementation(() => { throw new Error("Cleanup failed") })
+    await expect(write()).rejects.toBe(failure)
+    expect(remove).toHaveBeenCalledOnce()
   })
 
   it("drops old change sets that never wrote and nothing refers to instead of failing at the record cap", async () => {

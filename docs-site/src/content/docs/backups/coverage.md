@@ -38,6 +38,13 @@ Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tu
 
 To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. That table rates individual features, so its status can differ from the type counts here. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
+<figure class="docs-screenshot" data-focus="10.3 52 22 2.9">
+  <a href="/images/screenshots/backup-custom-types.webp" aria-label="Open full-size screenshot of the custom backup picker">
+    <img src="/images/screenshots/backup-custom-types.webp" alt="Compliance scripts is the only selected type in the expanded Intune compliance area. The last backup held five scripts." width="1632" height="2313" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose Custom and expand an area to select individual types. In this example the backup will include only compliance scripts.</figcaption>
+</figure>
+
 ## Read the coverage count
 
 **Sign-in results** and **Tenants** show how many of the selected types your sign-in can back up, for each service. The sign-in count uses verified permissions and, on **Tenants**, recent backup outcomes for your current sign-in. A backup may still find a role refusal or a service that needs a license. Types that require a Backup Reader are tracked separately in **Settings > Services and permissions**.
@@ -60,7 +67,7 @@ The two automatic enrollment policy types support [in-place restore of MDM and M
 
 ### Conditional Access
 
-Off until you turn the area on under Entra ID for the tenant in **Settings** > **Services and permissions**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
+Off by default. In **Settings** > **Services and permissions**, choose the tenant and turn on **Conditional Access** in the row below **Entra ID**. **Everything** does not include these types while Conditional Access is off. See [Conditional Access backups](/backups/conditional-access/).
 
 | Type | Assignments | Notes |
 | --- | --- | --- |
@@ -93,7 +100,7 @@ Turn on **Include Windows 365 in backups** under **Settings > Services and permi
 
 | Type | Assignments | Notes |
 | --- | --- | --- |
-| Device configuration profiles | Yes | Including custom profiles with OMA-URI settings. Windows update rings are device configuration profiles, so they are included here. Encrypted OMA-URI values are read in plain text and stored in the backup file: encrypted in backups on this device, and readable JSON in Azure backups to everyone with read access to the storage account (see [Secret OMA-URI values](/security/encryption/#secret-oma-uri-values)). The read-only [Backup Reader](/backups/backup-reader/) and [cloud backups](/backups/cloud/) read them too, because Microsoft documents `DeviceManagementConfiguration.Read.All` as enough. If Microsoft refuses such a read, the value stays masked (`****`) and the profile cannot be restored from that backup. |
+| Device configuration profiles | Yes | Including custom profiles with OMA-URI settings. Windows update rings are device configuration profiles, so they are included here. Microsoft returns masked values (`****`) for encrypted OMA-URI settings to the read-only [Backup Reader](/backups/backup-reader/) and [cloud backups](/backups/cloud/) with the same read-only permissions. You cannot restore affected profiles from those backups. A manual backup with Intune restore access saves [plain-text values](/security/encryption/#secret-oma-uri-values) when Microsoft returns them. |
 | Settings catalog and endpoint security policies | Yes | With all settings, including settings catalog based endpoint security policies |
 | Administrative templates | Yes | With every configured setting and its values |
 | Imported ADMX files | No | File name, namespace, revision, languages and status of every imported ADMX file, for reference. Microsoft Graph does not return the file content, so the files cannot be restored. |

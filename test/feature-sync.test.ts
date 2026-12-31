@@ -1058,6 +1058,45 @@ describe("Sync status", () => {
 })
 
 describe("Sync backups", () => {
+  it.each([true, false])("settles only interrupted unbacked copies under governance (captured=%s)", async captured => {
+    const context = setup()
+    const { targets } = await planned(context)
+    const id = targets[0]!.promotion!.id
+    if (captured) expect((await applied(context, TENANT_B, id, { backup: "none" })).status).toBe(200)
+    else await approved(context, TENANT_B, id, "none")
+    const record = changeSets(context, TENANT_B)[0]!
+    if (captured) expect(record.preChange).toMatchObject({ backupFolder: null })
+    context.deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, TENANT_B, record.id, current =>
+      ({ ...current, status: "applying", attempts: 1, backupChoice: "none" }), { actor: null, reason: "Interrupted copy" })
+    const retry = () => executionMetadata.run({ governed: true }, () => applyChangeSet(context.deps, TENANT_B, record.id,
+      { contentHash: record.contentHash, confirmed: true, backup: "none" }, "Admin"))
+    await expect(retry()).rejects.toMatchObject({ status: 403 })
+    expect(changeSets(context, TENANT_B)[0]).toMatchObject({ status: captured ? "uncertain" : "approved", attempts: 1 })
+    if (captured) expect((await context.post({ tenantId: TENANT_B, action: "rollback-preview", id })).status).toBe(200)
+  })
+
+  it("leaves a running copy alone when a governed retry overlaps its apply", async () => {
+    const context = setup()
+    const id = (await planned(context)).targets[0]!.promotion!.id
+    const contentHash = await approved(context, TENANT_B, id, "none")
+    const record = changeSets(context, TENANT_B)[0]!
+    const graph = context.deps.graph
+    let overlapped = false
+    context.deps.graph = async (tenant, options) => {
+      if (!overlapped && changeSets(context, TENANT_B)[0]!.status === "applying") {
+        overlapped = true
+        const retry = executionMetadata.run({ governed: true }, () => applyChangeSet(context.deps, TENANT_B, record.id,
+          { contentHash, confirmed: true, backup: "none" }, "Admin"))
+        await expect(retry).rejects.toMatchObject({ status: 409 })
+        expect(changeSets(context, TENANT_B)[0]!.status).toBe("applying")
+      }
+      return graph(tenant, options)
+    }
+    const result = await context.post({ tenantId: TENANT_B, action: "apply", id, contentHash, confirm: true })
+    expect(overlapped).toBe(true)
+    expect(result.body.changeSet.status).toBe("applied")
+  })
+
   it("A9: skips the pre-change backup on request and keeps rollback available", async () => {
     const context = setup()
     const { targets } = await planned(context)

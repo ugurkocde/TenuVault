@@ -68,12 +68,13 @@ function failure(error: unknown) {
   return status === 401 || status === 403 ? "Access denied by Microsoft Graph." : "Microsoft Graph could not return this configuration."
 }
 
-async function each<T>(reader: LiveReader, rows: T[], visit: (row: T) => Promise<void>) {
+async function each<T>(reader: LiveReader, rows: T[], visit: (row: T) => Promise<void>, finished?: () => void) {
   let index = 0
   async function worker() {
     while (index < rows.length) {
       reader.signal.throwIfAborted()
       await visit(rows[index++]!)
+      finished?.()
     }
   }
   await Promise.all(Array.from({ length: Math.min(4, rows.length) }, worker))
@@ -86,7 +87,22 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
   let filters: Item[] = []
   for (const [folder, label, select] of families) {
     reader.signal.throwIfAborted()
-    reader.progress(label)
+    // Starting the next family also reports the previous family's completion.
+    const progress = { label, completed: sections.length, total: families.length }
+    reader.progress(progress)
+    function trackRows(itemsTotal: number) {
+      // At most 100 updates after the initial zero, even for paged inventories.
+      const stride = Math.ceil(itemsTotal / 100)
+      let processed = 0
+      reader.signal.throwIfAborted()
+      reader.progress({ ...progress, processed, itemsTotal })
+      return () => {
+        reader.signal.throwIfAborted()
+        processed++
+        if (processed === itemsTotal || processed % stride === 0)
+          reader.progress({ ...progress, processed, itemsTotal })
+      }
+    }
     const section: DocumentSection = { folder, label, status: "complete", warnings: [], items: [] }
     if (select || folder === "NotificationTemplates") section.selectedFieldsOnly = true
     sections.push(section)
@@ -97,9 +113,10 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
     try {
       if (folder === "RoleAssignments") {
         const roles = await reader.list("deviceManagement/roleAssignments?$expand=roleDefinition")
+        const finished = trackRows(roles.length)
         for (let role of roles) {
           const id = title(role.id)
-          if (!id) { warn(); continue }
+          if (!id) { warn(); finished(); continue }
           if (!role.roleDefinition && isGuid(id)) {
             reader.signal.throwIfAborted()
             try {
@@ -126,6 +143,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
           discloseOmissions(role, item, shown)
           if (item.omitted) warn()
           section.items.push(item)
+          finished()
         }
         continue
       }
@@ -193,7 +211,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
             delete target.deviceAndAppManagementAssignmentFilterId
           } else if (filter && !filters.some(f => f.id === filter)) warn()
         }
-      })
+      }, type.singleton ? undefined : trackRows(rows.length))
       await each(reader, [...groups], async id => {
         if (!groupNames.has(id)) {
           try {
@@ -208,7 +226,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
         if (!groupNames.get(id)) warn()
       })
       const snapshots = new Map([[folder, rows], ["AssignmentFilters", filters]])
-      const result = await projectSections({ snapshots, groupNames, signal: reader.signal })
+      const result = await projectSections({ snapshots, groupNames, signal: reader.signal, live: true })
       const projected = result.sections.find(entry => entry.folder === folder)
       if (!projected) throw Error()
       for (const message of projected.warnings) warn(message)
@@ -229,5 +247,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
     }
   }
   reader.signal.throwIfAborted()
+  const last = sections.at(-1)
+  if (last) reader.progress({ label: last.label, completed: sections.length, total: families.length })
   return sections
 }

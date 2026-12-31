@@ -1,3 +1,5 @@
+import type { EffectiveAccess, AccessSnapshot, Assignment, Principal, ActivityPage, ManagedChannel } from "./managed-access"
+import type { ManagedStatus } from "./managed-backup"
 import type { RetentionPolicy } from "./backup-retention"
 import type { Language, LanguagePreference } from "./localize"
 import type { AzureStorageAccount } from "./azure-discovery"
@@ -189,7 +191,7 @@ export interface TenantLicenseStatus {
   cisRemediation?: false
   /** Tenants the license covers in total. */
   tenants: number | null
-  /** When the cached token expires. The app refreshes it long before, and keeps working offline until then. */
+  /** Offline deadline of the cached token, capped at the signed trial end for trials. */
   expiresAt: string | null
   /** When the license key expires, if supplied by the service. Separate from the offline token expiry. */
   validUntil: string | null
@@ -292,7 +294,7 @@ export interface BackupSettings {
   canCopyLabBackups?: boolean
   /** Non-secret identifier of the current backup encryption key. */
   keyFingerprint: string
-  /** The current key fingerprint matches the recorded recovery key export. */
+  /** The recorded recovery export covers all backup keys in this profile. */
   recoveryExported: boolean
   /** Encrypted backup files exist in the local folder. Null means the scan could not rule them out. */
   hasLocalBackups: boolean | null
@@ -300,8 +302,12 @@ export interface BackupSettings {
 
 /** What a tenant backs up. `saved` is false while the tenant uses the default. */
 export interface BackupScopeSetting {
+  /** Prevent a form from overwriting a background update on a profile using Azure settings sync. */
+  scopeVersion?: string
   /** Current service choices, returned with the scope but never persisted in it. */
   selection?: ServiceSelection
+  /** Last verified limits of this computer's reader. Never persist these as scope exclusions. */
+  readerCoverage?: { excludedTypes: string[]; manual: boolean }
   scope: BackupScope
   saved: boolean
 }
@@ -368,6 +374,7 @@ export interface FailedBackupAttempt {
   slot?: string
   /** Set when Microsoft or the storage could not be reached. */
   unreachable?: boolean
+  accessRefused?: boolean
   /** The first line of the failure, shortened. */
   message: string
 }
@@ -435,11 +442,16 @@ export interface AppPreferences {
   systemLanguage: Language
 }
 
-export type UpdateStatus =
+export type UpdateStatus = (
   | { state: "idle" | "checking" | "not-available" | "disabled" }
   | { state: "downloading"; version: string; percent: number }
   | { state: "ready"; version: string }
-  | { state: "error"; message: string }
+  | { state: "installing"; version: string; onQuit: boolean }
+  | { state: "error"; message: string; phase?: "download" | "install" }
+) & {
+  /** The previous installation attempt left the same build running. Survives background checks. */
+  previousInstall?: { runningVersion: string; version: string; onQuit: boolean }
+}
 
 /** One line of a release's notes, with its pull request or issue link when it has one. */
 export interface WhatsNewChange {
@@ -773,6 +785,14 @@ export interface TenuVaultBridge {
   backups: {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
+    effectiveAccess: (tenant: string) => Promise<EffectiveAccess>
+    access: (tenant: string) => Promise<AccessSnapshot>
+    saveAccess: (tenant: string, expected: number, assignments: Assignment[]) => Promise<AccessSnapshot>
+    resolvePrincipal: (tenant: string, value: string) => Promise<Principal>
+    activity: (tenant: string, before?: number) => Promise<ActivityPage>
+    runManaged: (tenant: string) => Promise<ManagedStatus>
+    saveChannels: (tenant: string, channels: ManagedChannel[]) => Promise<ManagedStatus>
+    onAccessChanged: (listener: (tenant: string) => void) => () => void
     disconnectManaged: (tenant: string) => Promise<void>
     managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
     copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>
@@ -797,7 +817,7 @@ export interface TenuVaultBridge {
     verifyAzureStorage: (tenantId: string, clientId: string, storageAccountName: string, wizardId?: string) => Promise<void>
     /** What the tenant backs up on schedule and by default. */
     scope: (tenantId: string) => Promise<BackupScopeSetting>
-    setScope: (tenantId: string, scope: BackupScope) => Promise<BackupScopeSetting>
+    setScope: (tenantId: string, scope: BackupScope, scopeVersion?: string) => Promise<BackupScopeSetting>
     /** The tenant's failed backup attempts, newest first. */
     failedAttempts: (tenantId: string) => Promise<FailedBackupAttempt[]>
     /** Run ids of the tenant's backups still running in this app, manual, scheduled or from the tray. */
@@ -922,6 +942,8 @@ export interface TenuVaultBridge {
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
   settingsTransfer: {
+    azureStatus: (tenant: string) => Promise<import("./azure-settings").AzureLocalStatus>
+    azure: (tenant: string, request: import("./azure-settings").AzureSettingsAction) => Promise<import("./azure-settings").AzureSettingsStatus>
     joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */
     export: (options: SettingsExportOptions) => Promise<{ saved: boolean; path?: string }>
@@ -959,8 +981,8 @@ export interface TenuVaultBridge {
   updates: {
     status: () => Promise<UpdateStatus>
     check: () => Promise<UpdateStatus>
-    /** Restarts TenuVault to install a downloaded update. */
-    install: () => Promise<void>
+    /** Restart only for the build the user selected. Returns the current state if it changed. */
+    install: (version: string) => Promise<UpdateStatus>
     onChanged: (listener: (status: UpdateStatus) => void) => () => void
     /** Recent release notes for the installed build's channel, with what is still unseen. */
     whatsNew: () => Promise<WhatsNewState>

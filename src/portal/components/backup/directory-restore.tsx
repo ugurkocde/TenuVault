@@ -366,10 +366,16 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
 }
 
 /** A bounded page of explicit approvals, outside restore all and row selection. */
-export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro", autoOpen = false }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null; autoOpen?: boolean }) {
+export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro", autoOpen = false, resultOnly = false, onBusyChange }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null; autoOpen?: boolean; resultOnly?: boolean; onBusyChange?: (busy: boolean, restoring: boolean) => void }) {
   const ui = useUiText()
   const gated = !canUse(plan, "directoryRestore")
   const [open, setOpen] = useState(autoOpen), [busy, setBusy] = useState(false)
+  const [activeRestore, setActiveRestore] = useState<string | null>(null)
+  useLayoutEffect(() => {
+    if (!busy || !onBusyChange) return
+    onBusyChange(true, !!activeRestore)
+    return () => onBusyChange(false, false)
+  }, [busy, activeRestore, onBusyChange])
   const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false), [candidateId, setCandidateId] = useState("")
   const [review, setReview] = useState<Review | null>(null), [approvals, setApprovals] = useState<Record<string, string[]>>({}), [message, setMessage] = useState("")
   const [objectStep, setObjectStep] = useState<"done" | "present" | null>(null), [relationshipsDone, setRelationshipsDone] = useState(false), [knownName, setKnownName] = useState("")
@@ -379,7 +385,6 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
   const [outcomes, setOutcomes] = useState<DirectoryOutcome[]>([])
   const [canDiscard, setCanDiscard] = useState<boolean | null>(null)
   const [resumeId, setResumeId] = useState(""), [inputCanDiscard, setInputCanDiscard] = useState<boolean | null>(null)
-  const [activeRestore, setActiveRestore] = useState<string | null>(null)
   const [savedPages, setSavedPages] = useState<SavedDirectoryPage[]>([])
   const savedOwner = useRef(""), savedPage = useRef(""), activeRestoreRef = useRef<string | null>(null), gatedRef = useRef(gated)
   savedPage.current = review?.runId ?? resumeId
@@ -492,7 +497,11 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
       }
     } catch (error) { if (generation.current === run) setMessage(error instanceof Error ? error.message : ui("directoryRestore.directoryRestoreCouldNotFinish")) }
     finally {
-      if (action !== "cancel" && generation.current === run) { setBusy(false); setActiveRestore(null); activeRestoreRef.current = null }
+      if (action !== "cancel" && generation.current === run) {
+        // A late cancellation acknowledgement must not replace the settled restore result.
+        if (action === "restore") generation.current++
+        setBusy(false); setActiveRestore(null); activeRestoreRef.current = null
+      }
       // Saved-page actions change which pages remain unfinished.
       if (["restore", "reconcile", "discard", "resume", "preview", "next"].includes(action) && opened.current) void discover.current("", true)
     }
@@ -537,6 +546,8 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
   const steps = privileged ? null : stepNames(folder, knownName)
   const stepState = [objectStep === "done" ? ui("common.done") : objectStep === "present" ? ui("directoryRestore.alreadyInTheTenant") : "", relationshipsDone ? ui("common.done") : ""]
   const stageIndex = stage === "relationships" ? 1 : 0
+  const results = outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows ?? finishedRows} tenantId={tenant.credentials.tenantId} />
+  if (resultOnly) return <div className="pl-11 text-sm">{results}<p role="status">{uiKnown(message)}</p></div>
   return <div className="px-4 pb-3 pl-11 text-sm" data-no-select>
     <div className="flex flex-wrap items-center gap-2">
       {gated ? (
@@ -623,7 +634,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
         {device && stage === "object" && <Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected || review.rows.some(({ review: row }) => row.deviceMatch?.status === "suggested" && !row.deviceMatch.candidates.some(candidate => candidate.id === candidateId))} onClick={() => void send("confirm-device")}>{/* i18n-ignore: lab builds only */}Confirm device match</Button>}
         {!privileged && !(device && stage === "object") && <div className="flex flex-wrap gap-2"><Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>{ui("directoryRestore.executeApprovedChangesOrResume")}</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" className={PANEL_BUTTON} onClick={() => void send("cancel")}>{ui("directoryRestore.cancelDirectoryRestore")}</Button>}</div>}
       </>}
-      {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows ?? finishedRows} tenantId={tenant.credentials.tenantId} />}
+      {results}
       {folder === "Applications" && <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} result={removal} />}
       {references.length > 0 && <div className="space-y-2"><p>{ui("directoryRestore.policiesThatStillReferenceOld")}</p>{references.map((reference, index) => <p className="break-all" key={index}>{ui("directoryRestore.pathPropertyOldIdSource", { path: reference.path, property: reference.property, source: reference.mapping.source, target: reference.mapping.target })}</p>)}</div>}
       <p role="status" aria-live="polite">{uiKnown(message)}</p>

@@ -11,6 +11,8 @@ export class McpRequestError extends Error {
 }
 
 interface Options {
+  authorize?: (tenant: string, tool: string, input: unknown) => Promise<void>
+  hasSharedHistory?: (tenant: string, account: string) => Promise<boolean>
   host: Pick<ApiHost, "dispatch">
   tenants: () => readonly string[]
   profile: (tenantId: string) => TenantProfile | null
@@ -36,6 +38,11 @@ async function refusedPlan(response: Response): Promise<PlanRequired> {
 export class McpRouteAdapter {
   constructor(private readonly options: Options) {}
 
+  async authorize(tenant: string, tool: string, input: unknown) {
+    try { await this.options.authorize?.(tenant, tool, input) }
+    catch (error) { throw new McpRequestError(403, error instanceof Error ? error.message : "Access denied by the Windows service.") }
+  }
+
   tenantIds(): string[] {
     return [...new Set(this.options.tenants().filter(isGuid).map(id => id.toLowerCase()))]
   }
@@ -47,6 +54,7 @@ export class McpRouteAdapter {
 
   async requirePlan(tenantId: string): Promise<Plan> {
     this.requireConnected(tenantId)
+    await this.authorize(tenantId, "list_tenants", {})
     const plan = await this.options.requireEntitlement(tenantId).catch(() => null)
     if (!plan || !allows(plan, "mcpServer")) throw new PlanRequired("mcpServer")
     this.requireConnected(tenantId)
@@ -97,7 +105,8 @@ export class McpRouteAdapter {
     if (!profile) throw new McpRequestError(404, "Backup storage is not configured for this tenant.")
     // The local store can initialize its first key on demand. A read must not do that.
     if (path !== "/api/backup/status" && path !== "/api/audit/logs" &&
-        profile.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && this.options.localStorageReady?.() === false) {
+        profile.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && this.options.localStorageReady?.() === false &&
+        !await this.options.hasSharedHistory?.(tenantId, profile.storageAccountName)) {
       throw new McpRequestError(503, "Local backup keys are unavailable. Check backup storage in TenuVault.")
     }
     const request = new Request(INTERNAL_API_ORIGIN + path, {

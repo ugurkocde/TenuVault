@@ -29,6 +29,13 @@ To manage the folder, open **Settings**, go to **Storage and recovery** and use 
 * **Change folder** lets you pick another folder. A network share works, since the files are encrypted.
 * **Open folder** opens the folder in Explorer or Finder.
 
+<figure class="docs-screenshot" data-focus="41.4 55.8 19 5.6">
+  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot of the local backup folder controls">
+    <img src="/images/screenshots/settings-storage.webp" alt="The Backups on this device card has Change folder and Open folder buttons beneath the current path." width="2880" height="1500" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use Open folder to locate your existing backups before choosing a different folder.</figcaption>
+</figure>
+
 :::caution
 Changing the folder does not move existing backups. Move the folder's contents yourself to keep them visible in TenuVault.
 :::
@@ -67,13 +74,6 @@ A damaged or unreadable file affects only what it belongs to:
 If TenuVault closes during cleanup, it may leave encrypted files in a hidden folder named `.retired-*` inside the backup folder. Automatic local cleanup requires a drive that supports hard links (such as NTFS, APFS or ext4). On a later scan after at least one minute, TenuVault restores a held file automatically by hard link when its original path is free, or when the file at the original path already holds identical bytes. If the original path already holds a different or partial file, TenuVault leaves both files in place, marks only that backup unavailable, blocks deletes that touch or depend on that backup, and names both paths in the warning. Other backups, restores, and imports stay usable, and retention of unrelated expired backups continues when healthy backups cover them. To resolve a recovery conflict, first close TenuVault on every computer that uses this backup folder, then copy the backup folder, including the `.retired-*` folder, to a safe location, and then follow the exact guidance TenuVault shows in the warning. If TenuVault tells you it is safe to delete the file at the live path (because it verified the file is only an incomplete copy of the held file), delete that live file; TenuVault restores it from the held path on the next start and the backup becomes available again. If TenuVault tells you to keep both files, do not delete either file and contact support with both paths.
 
 TenuVault checks each file's header when it reads the inventory. Damage further into a file is found when the file is read, and that read fails with the reason instead of returning damaged content. From then on, that backup is unavailable and retention is paused, as for other damage, also after TenuVault restarts. TenuVault keeps that in `.tenuvault-damaged.json` in the tenant's backup folder, which holds the encrypted file names only, and removes the entry once the file is restored or removed. TenuVault never writes over a damaged file.
-
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot: settings storage">
-    <img src="/images/screenshots/settings-storage.webp" alt="Storage and recovery holds the folder, ZIP import and recovery-key controls" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Storage and recovery holds the folder, ZIP import and recovery-key controls. Example local folder; no recovery key is displayed. Select the image to view it full size.</figcaption>
-</figure>
 
 ## Backups in your Azure storage account
 
@@ -157,6 +157,8 @@ If an earlier Lab build used the stable backup folder, Lab can still browse it. 
 
 ### Restore from a secondary cloud copy
 
+For an Amazon S3 or folder copy from a desktop or shared Windows schedule, use [Recover a backup](/settings/#recover-a-backup). The steps below apply to Azure Automation.
+
 When [a second cloud copy](/backups/cloud/#copy-future-backups-to-a-second-storage-account) is in `intune-backups`, use **Change storage** to select the secondary account. Confirm access, save, then open Backup History and select the backup to restore. You need access to the account even if it is in another subscription. When both accounts are available, switch back to the primary after recovery to resume desktop backups and see the cloud schedule status there.
 
 If setup used a custom container, first [copy the complete backup folder](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-copy), including its ownership marker and `metadata.json`, into `intune-backups` in the recovery account. Keep the folder name and its paths intact. Then select that account with **Change storage** and restore from Backup History.
@@ -170,7 +172,11 @@ To choose how long backups are kept:
 1. Open **Settings** and go to **Background backups**.
 2. In **Keep backups for**, choose **7 days**, **14 days**, **30 days**, **60 days**, **90 days**, **180 days**, **365 days** or **Forever**.
 
-The default is 30 days. The setting applies to every tenant on this computer. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
+The default is 30 days. This personal setting applies to the tenants in this profile. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
+
+<!-- nightly-roles -->
+
+With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), the shared retention period applies to the service account. If the desktop cannot verify it, cleanup waits. Only an Administrator can change shared retention. Direct storage access on another computer can still delete backups.
 
 ### Monthly and yearly copies
 
@@ -186,6 +192,10 @@ Pro and Enterprise can keep one backup per month and one per year after that per
 * **The shared Windows service** does not delete backups in Azure and has no monthly or yearly copies. Backups it saves in a folder follow the number of days in its own policy.
 
 ### How cleanup works
+
+When an Azure backup has [secondary copies](/settings/#secondary-copies), the desktop or Windows service writes a pending record before the final backup commit. Other computers keep that backup while the source files are still needed. After every destination has an encrypted copy queued locally or its pending work has been explicitly discarded, the original computer writes a completion record. These records contain the tenant ID, backup folder and run ID. They stay out of exported archives.
+
+If the original computer is offline or can no longer write to Azure, cleanup keeps the affected capture. Reconnect that computer and check each destination for failed transfers. The record protects against automatic cleanup by TenuVault. Review Azure lifecycle rules separately.
 
 * In Azure storage, a scheduled backup made by the [Backup Reader](/backups/backup-reader/) or by [cloud backups](/backups/cloud/) deletes nothing, because those identities have no delete permission. Expired backups stay until the next backup made with an admin's own sign-in, which then applies retention to all of the tenant's backups with the usual protections. Backups stored on this device are unaffected and follow retention on every run.
 * Cleanup runs after a complete backup. Before deleting an expired backup, TenuVault checks that newer backups cover the same policy types and that every referenced policy, inventory index and relationship shard is present and readable. Local encrypted payloads must authenticate. Each policy must match the identity and fingerprints in its manifest. A mismatch stops cleanup and appears in the backup log.
@@ -241,7 +251,7 @@ TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and
 A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. The metadata must still fit within 32 MiB after import adds the source tenant, archive fingerprint and review time. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 
 :::danger
-The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including encrypted OMA-URI values in plain text. Protect it like the configuration itself.
+The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including any OMA-URI secrets the backup captured. The read-only Backup Reader receives only masked values. Protect it like the configuration itself.
 :::
 
 ## Import a backup from a ZIP file

@@ -1,3 +1,10 @@
+import { once } from "node:events"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+import { executionMetadata } from "../src/main/api/execution-metadata"
+import { AccessGate } from "../src/main/managed-backup/gate"
+import { ACCESS_ERRORS, effectiveRights, ROLES, type Role } from "../src/shared/managed-access"
+import type { ManagedStatus } from "../src/shared/managed-backup"
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -8,12 +15,12 @@ import { runHeadless } from "../src/main/backup/headless-run"
 import { graphCaller } from "../src/portal/lib/policies/graph-restore"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { DOMAINS } from "../src/main/features/domains"
-import { TenantRecords, type Stored } from "../src/main/features/records"
+import { MAX_RECORDS, TenantRecords, type Stored } from "../src/main/features/records"
 import { SecureStore } from "../src/main/storage/secure-store"
-import { channelsOf, checkWatcher, emitChangeAlerts, flushNotificationOutboxes, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
+import { channelsOf, checkWatcher, emitBackupMassChange, emitChangeAlerts, visibleOutbox, flushNotificationOutboxes, flushOutbox, outboxOf, pollAuditWatch, saveAuditWatch, signBody, tick } from "../src/main/features/notifications/service"
 import { emitBackupOutcome, emitCredentialExpiring, emitDriftOutcome, emitLateBackup } from "../src/main/features/notifications/producers"
 import type { ChannelRecord } from "../src/main/features/notifications/model"
-import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
+import { call, fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import fixture from "./fixtures/notifications/audit-digest.json"
 import { mapAuditEvent } from "../src/shared/notifications/audit"
 import entraFixture from "./fixtures/notifications/entra-audit.json"
@@ -562,6 +569,132 @@ describe("email delivery and group resolution", () => {
     const w = world()
     const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "email", recipients: [{ type: "address", address: "not-an-address" }] })
     expect(created.status).toBe(400)
+  })
+})
+
+describe("notification origins under Windows service access", () => {
+  function connect(w: ReturnType<typeof world>, initial: Role | "none" | "operators") {
+    let access = initial
+    const read = vi.fn(async () => ({
+      mode: "roles", protocolVersion: 2, schemaVersion: 3, serviceVersion: "1.0.0", account: "storage",
+      rights: effectiveRights([{ sid: TENANT_A, role: access as Role, workloads: ["intune"] }], [TENANT_A]),
+    } as ManagedStatus))
+    const gate = new AccessGate({
+      enabled: true, mode: async () => access === "none" || access === "operators" ? access : "roles",
+      read, tenants: () => [TENANT_A], account: () => "storage", selection: () => ({ services: ["intune"] }), jobTenant: () => undefined,
+    })
+    w.deps.background = (id, rule, run) => gate.background(id, rule, run)
+    return { gate, read, change: (role: Role) => { access = role } }
+  }
+
+  const mass = { eventTypes: ["intune.massChange"], massChange: { deleted: 1, changed: null, changeTypes: [] } }
+
+  it.each([...ROLES, "none", "operators"] as const)("delivers both live alerts on a timer for %s", async access => {
+    const w = world({ graph: () => async () => ({ status: 200, body: { value: fixture.events } }) })
+    const { gate, read } = connect(w, access)
+    const channel = await addWebhook(w)
+    await addRule(w, [channel.id], mass)
+    await addRule(w, [channel.id], { eventTypes: ["intune.change"] })
+    saveAuditWatch(w.deps, TENANT_A, { enabled: true }, { actor: null, reason: "test" })
+    const received: string[] = []
+    const server = createServer(async (request, response) => {
+      let body = ""
+      for await (const chunk of request) body += chunk
+      received.push(JSON.parse(body).type)
+      response.writeHead(204).end()
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    try {
+      const address = server.address() as AddressInfo
+      w.deps.externalFetch = (_url, init) => fetch(`http://127.0.0.1:${address.port}/hook`, init)
+      await tick(w.deps)
+      expect(received.sort()).toEqual(["intune.change", "intune.massChange"])
+      expect(read).not.toHaveBeenCalled()
+      // Every role can list backups. Use its real view to inspect personal deliveries.
+      const metadata = {}
+      const request = new Request("https://desktop.test/api/list-backups", { method: "POST", body: JSON.stringify({ tenantId: TENANT_A }) })
+      expect(await gate.guard(request, undefined, metadata)).toBeNull()
+      const entries = executionMetadata.run(metadata, () => visibleOutbox(w.deps, TENANT_A))
+      expect(entries.map(entry => [entry.origin, entry.state, entry.attempts])).toEqual([["personal", "sent", 1], ["personal", "sent", 1]])
+    } finally {
+      server.close()
+    }
+  })
+
+  async function comparisons(access: Role | "none" | "operators" = "viewer") {
+    const w = world({ webhookStatus: 503 })
+    const service = connect(w, access)
+    const channel = await addWebhook(w)
+    await addRule(w, [channel.id], mass)
+    await addRule(w, [channel.id], { eventTypes: ["drift.detected"] })
+    await service.gate.background(TENANT_A, "history.read", async () => {
+      const empty = { count: 0, items: [] }
+      await emitBackupMassChange(w.deps, TENANT_A, { deleted: { count: 1, items: [{ title: "Private" }] }, updated: empty, created: empty }, "backup", NOW.toISOString())
+      await emitDriftOutcome(w.deps, TENANT_A, { jobId: "scan", finishedAt: NOW.toISOString(), added: 1, modified: 0, deleted: 0 })
+      const entries = visibleOutbox(w.deps, TENANT_A)
+      expect(entries.map(entry => entry.origin)).toEqual(["history", "history"])
+      expect(entries.every(entry => entry.state === "pending")).toBe(true)
+    })
+    w.setStatus(204)
+    w.posts.length = 0
+    service.read.mockClear()
+    return { ...w, ...service }
+  }
+
+  it.each(["viewer", "none", "operators"] as const)("delivers both comparisons for an unchanged %s view", async access => {
+    const w = await comparisons(access)
+    w.advance(600_000)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 2, failed: 0 })
+    expect(w.read).toHaveBeenCalledTimes(access === "viewer" ? 1 : 0)
+    expect(w.posts).toHaveLength(2)
+  })
+
+  it.each(["restoreOperator", "auditor"] as const)("closes both comparisons even during backoff after switching to %s", async role => {
+    const w = await comparisons()
+    w.change(role)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 0, failed: 2 })
+    expect(outboxOf(w.deps, TENANT_A).map(entry => entry.lastError)).toEqual([ACCESS_ERRORS.denied, ACCESS_ERRORS.denied])
+    w.advance(600_000)
+    await flushOutbox(w.deps, TENANT_A)
+    expect(w.read).toHaveBeenCalledTimes(1)
+    expect(w.posts).toHaveLength(0)
+    if (role === "restoreOperator") await w.gate.background(TENANT_A, "history.read", async () => {
+      expect(visibleOutbox(w.deps, TENANT_A)).toEqual([])
+    })
+  })
+
+  it("holds both comparisons through an outage and retries after a single fresh check", async () => {
+    const w = await comparisons()
+    w.advance(600_000)
+    w.read.mockRejectedValueOnce(new Error("offline"))
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 0, failed: 0 })
+    expect(w.posts).toHaveLength(0)
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 2, failed: 0 })
+    expect(w.read).toHaveBeenCalledTimes(2)
+  })
+
+  it("counts hidden legacy comparisons until they fail and release queue capacity", async () => {
+    const w = await comparisons()
+    const [legacy] = outboxOf(w.deps, TENANT_A)
+    const waiting = { state: "pending", nextAttemptAt: "2099-01-01", envelope: { type: "intune.change" } }
+    seedRecords(w.deps, DOMAINS.notificationOutbox, TENANT_A, [
+      ...Array(MAX_RECORDS - 1).fill(waiting), { ...waiting, envelope: legacy!.envelope },
+    ])
+    const status = () => w.gate.background(TENANT_A, "history.read", async () =>
+      (await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })).body)
+    const enqueue = () => emitBackupOutcome(w.deps, TENANT_A, {
+      status: "Failed", backupFolder: null, finishedAt: NOW.toISOString(), naturalKey: "full", trigger: "manual", totalPolicies: null,
+    })
+    await addRule(w, [channelsOf(w.deps, TENANT_A)[0]!.id], { eventTypes: ["backup.failed"] })
+    const full = await status()
+    expect(full.deliveryQueueFull).toBe(true)
+    await expect(enqueue()).rejects.toThrow("queue is full")
+    expect(JSON.stringify(full.deliveries)).not.toContain("intune.massChange")
+    expect(await flushOutbox(w.deps, TENANT_A)).toEqual({ sent: 0, failed: 1 })
+    expect((await status()).deliveryQueueFull).toBe(false)
+    expect(w.posts).toHaveLength(0)
+    expect((await enqueue()).created).toBe(1)
   })
 })
 

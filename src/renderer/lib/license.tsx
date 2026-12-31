@@ -64,7 +64,9 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh().catch(() => {})
     const unsubscribe = bridge.license.onChanged((nextStatus) => {
-      if (!hasLoaded.current) { pendingStatus.current = nextStatus; return }
+      // An extension or a refusal can arrive while a read of the old status is in flight.
+      if (refreshing.current) pendingStatus.current = nextStatus
+      if (!hasLoaded.current) return
       setStatus(nextStatus)
       void refreshInternalCisBenchmarks()
     })
@@ -75,6 +77,20 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       clearInterval(timer)
     }
   }, [refresh])
+
+  // Re-read the main process decision at the signed expiry or the opening of
+  // the extension window. Otherwise the previous plan can linger until the poll.
+  useEffect(() => {
+    if (!status) return
+    const now = Date.now()
+    const deadlines = status.tenants.flatMap(t => [t.expiresAt, t.trialEndsAt, t.trialExtensionAvailableAt, t.trialResumeUntil])
+      .map(value => Date.parse(value ?? "")).filter(time => time > now)
+    if (!deadlines.length) return
+    const next = Math.min(...deadlines) - now
+    if (next > 5 * 60 * 1000) return
+    const timer = setTimeout(() => void refresh().catch(() => {}), next)
+    return () => clearTimeout(timer)
+  }, [status, refresh])
 
   // Main sends a new status after every sign-in and sign-out, so the account store is read again
   // with each one. A failed read counts no account as signed in, which leaves the status's own

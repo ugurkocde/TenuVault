@@ -174,6 +174,7 @@ function hoursAgo(time: Date, now: Date): string {
 
 /** A stored health finding (domain health-findings). `status` mirrors `state` for listings. */
 export interface HealthFinding {
+  historyView?: string
   key: string
   family: CheckFamily
   check: string

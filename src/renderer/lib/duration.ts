@@ -15,6 +15,11 @@ export function elapsedText(seconds: number): string {
   return seconds < 60 ? durationText({ second: seconds }) : durationText({ minute: Math.floor(seconds / 60), second: seconds % 60 })
 }
 
+/** Brokered listings count manifest entries without reading file lengths. */
+export function backupSizeText(backup: { shared?: boolean; size?: number }): string {
+  return backup.size == null || (backup.shared && backup.size === 0) ? uiText("backup.notRecorded") : sizeText(backup.size)
+}
+
 /** File size such as "22.5 MB", with the decimal separator of the interface language. */
 export function sizeText(bytes: number): string {
   const units = ["common.sizeInB", "common.sizeInKb", "common.sizeInMb", "common.sizeInGb"]

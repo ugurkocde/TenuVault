@@ -4,6 +4,8 @@ import type { AuditArchiveWindow } from "../../../shared/intune/audit-archive"
 
 /** A backup as /api/list-backups describes it. */
 export interface BackupSummary {
+  shared?: boolean
+  redacted?: boolean
   id: string
   timestamp: string
   profile?: string

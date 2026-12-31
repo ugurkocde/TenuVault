@@ -9,6 +9,7 @@ import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/
 import { includedTypes, normalizeScope, presetOf, scopeForPreset, type BackupScope, type ScopePreset } from "../../shared/intune/scope"
 
 import { BACKUP_SERVICE_AREAS } from "../lib/backup-service"
+import { BackupScopeSummary, type ScopeContext } from "./BackupScopeSummary"
 
 const PRESETS: Array<{ id: ScopePreset; title: UiKey; text: UiKey }> = [
   { id: "policies", title: uiSource("settings.everythingExceptApps"), text: uiSource("settings.configurationFromAllEnabledServices") },
@@ -16,7 +17,7 @@ const PRESETS: Array<{ id: ScopePreset; title: UiKey; text: UiKey }> = [
   { id: "custom", title: uiSource("settings.custom"), text: uiSource("settings.chooseAreasAndIndividualTypes") },
 ]
 
-interface BackupScopePickerProps {
+interface BackupScopePickerProps extends ScopeContext {
   selection?: ServiceSelection
   value: BackupScope
   onChange: (scope: BackupScope) => void
@@ -30,7 +31,7 @@ interface BackupScopePickerProps {
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** Chooses what a backup covers: a preset, or areas and types. */
-export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChange, counts, uncounted = [], disabled }: BackupScopePickerProps) {
+export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChange, counts, uncounted = [], disabled, tenantId, readerCoverage }: BackupScopePickerProps) {
   const ui = useUiText()
   const preset = presetOf(value)
   const [custom, setCustom] = useState(preset === "custom")
@@ -88,6 +89,8 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
           </label>
         ))}
       </div>
+
+      <BackupScopeSummary value={value} selection={selection} tenantId={tenantId} readerCoverage={readerCoverage} disabled={disabled} />
 
       {selectedPreset === "custom" && (
         <div className="flex justify-end gap-2">

@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../api/execution-metadata"
 import { backupBeforeWrite } from "../../backup/before-write"
 import type { FeatureDeps, RecoveryScope } from "../deps"
 import { FeatureError } from "../route"
@@ -28,9 +29,10 @@ export async function requirePreChangeBackup(deps: FeatureDeps, tenantId: string
     }
   }
   return backupBeforeWrite({
-    workflow: "change-set", post, startBody: {}, folders,
+    tenant: tenantId, workflow: "change-set", post, startBody: {}, folders,
     now: () => deps.now().getTime(),
     polling: BACKUP_POLLING,
-    error: (message, status) => new FeatureError(message, status),
+    error: (message, status) => new FeatureError(executionMetadata.getStore()?.governed && status === 502
+      ? [message, "Check write access to backup storage."].join(" ") : message, status),
   })
 }

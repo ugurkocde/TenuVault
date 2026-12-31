@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises"
 import { escapeHtml as html, pageCounter } from "../../shared/oib/report-html"
 import { brandName, themeCssVariables, type BrandTheme } from "../../shared/pdf/theme"
 import type { FeatureDeps } from "../features/deps"
@@ -50,6 +51,8 @@ thead {break-inside:avoid; break-after:avoid}
 tr {break-inside:avoid}
 tr.long {break-inside:auto}
 .targets {break-inside:avoid}
+.compact p {padding:1.5mm 2mm; font-size:9.5pt; line-height:1.5; white-space:pre-wrap; background:var(--zebra)}
+.compact small {margin-top:2mm}
 td {white-space:pre-wrap; font-size:9.5pt}
 td:first-child {font-weight:550}
 tbody tr:nth-child(even) {background:var(--zebra)}
@@ -79,25 +82,45 @@ function row(...cells: string[]) {
   return `<tr${long ? ' class="long"' : ""}>${cells.map(cell => `<td>${html(cell)}</td>`).join("")}</tr>`
 }
 
-function configuration(item: Section["items"][number]) {
+function configuration(item: Section["items"][number], compact: boolean) {
+  const heading = `<h3>${html(item.name)}</h3><div class="identity">ID: ${html(item.id)}</div>`
+  // Thousands of tagged tables make the viewer build a large accessibility
+  // tree. Keep the same headings and text in a more compact reading order.
+  if (compact) {
+    const fields = item.fields.map(([label, value]) => `${label}: ${value}`).join("\n")
+    const targets = item.assignments.join("\n")
+    return `${heading}<div class="compact">${fields ? `<p>${html(fields)}</p>` : ""}
+      ${targets ? `<small>Assignments (${item.assignments.length})</small><p>${html(targets)}</p>` : ""}</div>`
+  }
   const fields = item.fields.map(([label, value]) => row(label, value)).join("")
   const targets = item.assignments.map(value => row(value)).join("")
-  return `<h3>${html(item.name)}</h3><div class="identity">ID: ${html(item.id)}</div>
+  return `${heading}
     ${fields ? `<table><thead><tr><th style="width:37%">Setting</th><th>Value</th></tr></thead><tbody>${fields}</tbody></table>` : ""}
     ${targets ? `<table class="${item.assignments.length <= 4 && targets.length < 700 ? "targets" : ""}"><thead><tr><th>Assignments (${item.assignments.length})</th></tr></thead><tbody>${targets}</tbody></table>` : ""}`
 }
 
-function section(s: Section, index: number) {
+async function section(s: Section, index: number, compact: boolean, signal: AbortSignal) {
+  const items: string[] = []
+  for (const item of s.items) {
+    items.push(configuration(item, compact))
+    if (items.length % 64 === 0) await setImmediate(undefined, { signal })
+  }
   return `<section id="section-${index}"><div class="section-title">
     <small>${s.product} &nbsp; / &nbsp; ${s.status} &nbsp; / &nbsp; Configurations: ${s.count}</small>
     <h2>${html(s.label)}</h2></div>
     ${s.notes.map(note => `<p class="warning">${html(note)}</p>`).join("")}
-    ${s.items.map(configuration).join("")}
+    ${items.join("")}
     ${!s.items.length && s.status === "Complete" ? "<p>No configurations found.</p>" : ""}
   </section>`
 }
 
 export async function printLivePdf(data: LiveReport, theme: BrandTheme, print: NonNullable<FeatureDeps["printPdf"]>, signal: AbortSignal) {
+  const rows = data.sections.reduce((sum, s) => sum + s.items.reduce((n, item) => n + item.fields.length + item.assignments.length + 1, 0), 0)
+  const sections: string[] = []
+  for (const [index, entry] of data.sections.entries()) {
+    sections.push(await section(entry, index, rows > 20_000, signal))
+  }
+  signal.throwIfAborted()
   const brand = brandName(theme)
   const vars = Object.entries(themeCssVariables(theme)).map(([key, value]) => key + ":" + value).join(";")
   const tenant = shorten(data.tenant, 90)
@@ -127,7 +150,7 @@ export async function printLivePdf(data: LiveReport, theme: BrandTheme, print: N
     ${tenant !== data.tenant ? `<p>${html(data.tenant)}</p>` : ""}
     <table><thead><tr><th style="width:54%">Section</th><th style="width:20%">Collection</th><th class="number">Configurations</th></tr></thead>
     <tbody>${contents}</tbody></table>
-    ${data.sections.map(section).join("")}
+    ${sections.join("")}
     </body></html>`
   return Buffer.from(await print(source, {
     pageSize: "A4", printBackground: true, preferCSSPageSize: true, displayHeaderFooter: false,

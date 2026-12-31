@@ -28,6 +28,11 @@ export class BackupScopes {
     return saved ? { scope: normalizeScope(saved), saved: true } : { scope: DEFAULT_SCOPE, saved: false }
   }
 
+  /** For one atomic write with the service selection and Azure revision. */
+  scopeEntries(tenantId: string, scope: BackupScope): Record<string, string> {
+    return { [KEY]: JSON.stringify({ ...this.read(), [tenantId.toLowerCase()]: normalizeScope(scope) }) }
+  }
+
   set(tenantId: string, scope: BackupScope): BackupScopeSetting {
     const all = this.read()
     all[tenantId.toLowerCase()] = normalizeScope(scope)

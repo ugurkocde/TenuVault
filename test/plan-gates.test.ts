@@ -184,6 +184,8 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     for (const action of ["workspace-open", "workspace-load", "cis-sample-pdf", "cis-setting-names"]) {
       expect(await community(post({ action, frameworkId }))).toBeNull()
     }
+    expect(await community(post({ action: "discard" }, "/api/cis-remediation"))).toBeNull()
+    expect(await unlicensed(post({ action: "discard" }, "/api/cis-remediation"))).toBeNull()
     expect(await community(post({ action: "rollback-apply" }, "/api/cis-remediation"))).toBeNull()
   })
 

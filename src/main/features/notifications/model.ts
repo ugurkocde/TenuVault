@@ -112,6 +112,8 @@ export type OutboxState = "pending" | "sent" | "failed"
  * the envelope eventId, also sent as a header on webhooks.
  */
 export interface OutboxRecord {
+  origin?: "personal" | "history"
+  historyView?: string
   channelId: string
   channelTitle: string
   eventId: string

@@ -1211,17 +1211,23 @@ describe("onboarding service choices", () => {
     state.checkPermissions.mockImplementationOnce(() => new Promise(() => {}))
     const container = await render(createElement(OnboardingPage))
     vi.useFakeTimers()
+    // The DOM can schedule its own rendering frame during unmount.
+    const scheduled = vi.spyOn(globalThis, "setTimeout")
+    const cleared = vi.spyOn(globalThis, "clearTimeout")
     try {
       await act(async () => button(container, "Sign in with Microsoft")!.click())
-      // Let the transition frame finish before counting the permission timer.
       await act(async () => vi.advanceTimersByTime(20))
       expect(container.textContent).toContain("Checking permissions")
-      expect(vi.getTimerCount()).toBe(1)
+      const timers = scheduled.mock.calls.flatMap(([, delay], i) => delay === 20_000 ? [scheduled.mock.results[i]!.value] : [])
+      expect(timers).toHaveLength(1)
+      expect(cleared).not.toHaveBeenCalledWith(timers[0])
       act(() => roots.pop()!.unmount())
-      expect(vi.getTimerCount()).toBe(0)
+      expect(cleared).toHaveBeenCalledWith(timers[0])
       await act(async () => vi.advanceTimersByTime(20_000))
       expect(container.textContent).toBe("")
     } finally {
+      scheduled.mockRestore()
+      cleared.mockRestore()
       vi.useRealTimers()
     }
   })
@@ -1235,22 +1241,26 @@ describe("onboarding service choices", () => {
     const onRender = vi.fn()
     const container = await render(createElement(Profiler, { id: "permission-wait", onRender }, createElement(OnboardingPage)))
     vi.useFakeTimers()
+    // The DOM can schedule its own rendering frame during unmount.
+    const scheduled = vi.spyOn(globalThis, "setTimeout")
+    const cleared = vi.spyOn(globalThis, "clearTimeout")
     try {
       await act(async () => button(container, "Sign in with Microsoft")!.click())
       await act(async () => vi.advanceTimersByTime(0))
       expect(container.textContent).toContain("Checking permissions")
-      expect(vi.getTimerCount()).toBe(1)
+      const timers = scheduled.mock.calls.flatMap(([, delay], i) => delay === 20_000 ? [scheduled.mock.results[i]!.value] : [])
+      expect(timers).toHaveLength(1)
+      expect(cleared).not.toHaveBeenCalledWith(timers[0])
       await act(async () => vi.advanceTimersByTime(5000))
       await act(async () => button(container, "Back")!.click())
       await act(async () => vi.advanceTimersByTime(0))
       expect(state.checkPermissions).toHaveBeenCalledTimes(1)
-      expect(vi.getTimerCount()).toBe(0)
+      expect(cleared).toHaveBeenCalledWith(timers[0])
       await act(async () => vi.advanceTimersByTime(15_000))
-      expect(vi.getTimerCount()).toBe(0)
       await act(async () => button(container, "Back")!.click())
       expect(container.querySelector("#setup-step-0")).not.toBeNull()
       await act(async () => vi.advanceTimersByTime(0))
-      expect(vi.getTimerCount()).toBe(0)
+      expect(scheduled.mock.calls.filter(([, delay]) => delay === 20_000)).toHaveLength(1)
       const content = container.textContent
       const commits = onRender.mock.calls.length
       await act(async () => { for (const answer of answers) answer({ missing: ["Policy.Read.All"] }) })
@@ -1261,6 +1271,8 @@ describe("onboarding service choices", () => {
       expect(state.addTenant).not.toHaveBeenCalled()
       expect(state.enrollOwnApp).not.toHaveBeenCalled()
     } finally {
+      scheduled.mockRestore()
+      cleared.mockRestore()
       vi.useRealTimers()
     }
   })

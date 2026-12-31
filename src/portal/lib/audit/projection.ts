@@ -1,3 +1,4 @@
+import { ACCESS_RULES, ACTIVITY_ACTIONS, normalizeAssignments, WORKLOADS } from "../../../shared/managed-access"
 import { isGraphPropertyName } from './graph-property-schema'
 import { sha256Hex } from '../../../shared/notifications/envelope'
 import { isGuid } from '../../../shared/security'
@@ -31,10 +32,11 @@ const numericDetails = [
   'attempt', 'operations', 'verified', 'uncertain', 'pending', 'deleted', 'reassigned', 'assignedPolicies',
 ]
 const enums: Record<string, readonly string[]> = {
+  permission: ACCESS_RULES,
   route: ['/api/restore-backup', '/api/restore-directory', '/api/restore-configuration', '/api/revert-policy', '/api/oib', '/api/frameworks', '/api/promotion', '/api/baseline-upgrades', '/api/custom-baselines', '/api/standards', '/api/cis-remediation', '/api/recovery-drill', '/api/identity-recovery', '/api/notifications', '/api/audit/cleanup', '/api/audit/logs'],
   trigger: ['manual', 'mcp', 'scheduled'],
   outcome: ['started', 'succeeded', 'failed', 'partial', 'refused', 'cancelled'],
-  format: ['csv', 'json', 'pdf'],
+  format: ['csv', 'json', 'pdf', 'docx', 'zip'],
   source: ['windows-service', 'desktop', 'desktop-frameworks', 'desktop-oib', 'desktop-change-sets', 'schedule', 'desktop-governance'],
   method: ['POST'],
   path: ['/api/backup/start', '/api/download-backup'],
@@ -47,8 +49,9 @@ const enums: Record<string, readonly string[]> = {
 }
 const stableDetails = [ 'operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
 const fixedActions = new Set([
-  'Accept audit gap', 'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused', 'Write failed',
-  'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
+  'Desktop operation', 'Change desktop access', 'Windows service activity', 'Accept audit gap', 'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused', 'Write failed',
+  'Export tenant documentation', 'Export period evidence', 'Export scheduled documentation',
+  'Sync Azure backup settings', 'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
   'Activate license', 'Replace license', 'Remove license', 'Change license sharing', 'Change retention',
   'Change storage', 'Change schedule', 'Change sign-in method', 'Change app sign-in',
   'Start backup', 'Download backup', 'Complete backup', 'Restore backup in place', 'Restore backup as policy copies',
@@ -142,6 +145,14 @@ export function projectJob(job: AuditJob): AuditJob {
 export function projectDetails(input?: AuditDetails): AuditDetails | undefined {
   if (!input) return undefined
   const safe: AuditDetails = {}
+  if (input.source === "windows-service" && ACTIVITY_ACTIONS.includes(input.serviceAction)) {
+    safe.serviceAction = input.serviceAction
+    if (Number.isSafeInteger(input.revision) && input.revision > 0) safe.revision = input.revision
+    if (Array.isArray(input.workloads)) safe.workloads = WORKLOADS.filter(id => input.workloads.includes(id))
+    for (const key of ["added", "removed"]) {
+      try { if (input[key]) safe[key] = normalizeAssignments(input[key]) } catch { /* Omit malformed details. */ }
+    }
+  }
   if (typeof input.originalAccount === 'string' && /^(?:[a-z0-9]{3,24}|tvlocal-[a-f0-9-]{36})$/.test(input.originalAccount)) safe.originalAccount = input.originalAccount
   if (typeof input.cutoff === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input.cutoff)) safe.cutoff = input.cutoff
   for (const key of numericDetails) if (Number.isSafeInteger(input[key]) && input[key] >= 0) safe[key] = input[key]
@@ -156,6 +167,9 @@ export function projectDetails(input?: AuditDetails): AuditDetails | undefined {
 export function projectEntry(entry: AuditLogEntry): AuditLogEntry {
   const action = fixedActions.has(entry.action) ? entry.action : getEventTypeDisplay(entry.eventType)
   return {
+    desktopReceivedAt: entry.windowsSid && typeof entry.desktopReceivedAt === "string" && Number.isFinite(Date.parse(entry.desktopReceivedAt))
+      ? new Date(entry.desktopReceivedAt).toISOString() : undefined,
+    windowsSid: typeof entry.windowsSid === "string" && /^S-1-[0-9-]{3,180}$/.test(entry.windowsSid) ? entry.windowsSid : undefined,
     id: /^[a-zA-Z0-9-]{1,128}$/.test(entry.id) ? entry.id : auditId(entry.id) ?? "unknown", timestamp: entry.timestamp, eventType: entry.eventType, severity: entry.severity, result: entry.result,
     user: {
       id: identity(entry.user?.id) ?? 'unknown', email: identity(entry.user?.email) ?? '',

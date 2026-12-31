@@ -722,7 +722,7 @@ async function requireReusable(body: RecordJson, tenant: string, folder: string,
 async function backUp(body: RecordJson, tenant: string, folders: string[], report: (update: Partial<OibProgress> & { stage: string }) => void): Promise<string> {
   const scope = normalizeScope({ excluded: INTUNE_TYPES.map((type) => type.folder).filter((folder) => !folders.includes(folder)) })
   return backupBeforeWrite({
-    workflow: "oib",
+    tenant, workflow: "oib",
     post: (path, extra) => post(path, path === "/api/list-backup-contents" ? storageBody(body, tenant, extra) : extra),
     startBody: { tenantId: body.tenantId!, appId: body.appId!, storageAccountName: body.storageAccountName!, scope },
     folders,

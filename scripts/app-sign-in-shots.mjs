@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { createDevToolsConnector } from "./devtools-client.mjs"
 
 const electronPath = createRequire(import.meta.url)("electron")
 const appPath = resolve(process.env.SHOT_APP_PATH ?? join(import.meta.dirname, ".."))
@@ -49,23 +50,12 @@ mkdirSync(output, { recursive: true })
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const args = [appPath, "--proxy-server=http://127.0.0.1:1", `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
 let log = ""
 for (const stream of [app.stdout, app.stderr]) stream.on("data", (data) => { log += data })
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
-async function connect(url, pick) {
-  let address
-  for (let i = 0; i < 80 && !address; i++) { address = await fetch(url).then((r) => r.json()).then((list) => list.find(pick)?.webSocketDebuggerUrl).catch(() => undefined); if (!address) await sleep(250) }
-  if (!address) throw new Error(`No debug target. ${log.slice(-2000)}`)
-  const socket = new WebSocket(address), pending = new Map()
-  await new Promise((done, fail) => { socket.addEventListener("open", done, { once: true }); socket.addEventListener("error", fail, { once: true }) })
-  socket.addEventListener("message", (event) => { const message = JSON.parse(event.data); pending.get(message.id)?.(message); pending.delete(message.id) })
-  let id = 0
-  const send = (method, params = {}) => new Promise((done, fail) => { const key = ++id; const timer = setTimeout(() => fail(new Error(`${method} timed out`)), 20_000); pending.set(key, (message) => { clearTimeout(timer); message.error ? fail(new Error(message.error.message)) : done(message.result) }); socket.send(JSON.stringify({ id: key, method, params })) })
-  const evaluate = async (expression) => { const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text); return result.result.value }
-  return { send, evaluate, close: () => socket.close() }
-}
+const connect = createDevToolsConnector(() => log, 20_000)
 const ELECTRON = `process.getBuiltinModule("module").createRequire(process.cwd() + "/x.cjs")("electron")`
 let failed = 0
 try {
@@ -129,7 +119,7 @@ try {
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, "base64"))
     console.log([name, ...await overflow(anchor)].join("\n  "))
   }
-  page.close(); main.close()
+  page.ws.close(); main.ws.close()
 } catch (error) { console.error(error); failed++ } finally {
   app.kill()
   await sleep(500)

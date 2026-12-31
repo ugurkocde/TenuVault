@@ -40,6 +40,21 @@ it.each([
   }
 })
 
+it.each([
+  ["Export tenant documentation", "docx", "manual"],
+  ["Export period evidence", "zip", "manual"],
+  ["Export scheduled documentation", "pdf", "scheduled"],
+])("preserves the action and format for %s in the audit queue", async (action, format, trigger) => {
+  const { operationAudit } = await import("../src/main/api/operation-audit")
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  setMainAuditSink(new AuditSink({
+    bind: id => ({ tenantId: id, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  operationAudit(tenantId, action, { format })("succeeded")
+  expect(pendingEvents("store")).toMatchObject([{ action, details: { format, trigger } }])
+})
+
 it("records license outcomes per tenant without recording values or blocking on delivery", async () => {
   const { auditChange } = await import("../src/main/api/operation-audit")
   vi.spyOn(console, "warn").mockImplementation(() => {})

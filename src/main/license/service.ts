@@ -2291,7 +2291,9 @@ export class LicenseService {
         auditLog: payload?.auditLog,
         cisRemediation: payload?.cisRemediation,
         tenants: payload?.tenants ?? null,
-        expiresAt: payload ? new Date(payload.exp * 1000).toISOString() : null,
+        // Reflect entitlementCurrent: a trial stops at its signed end even if the
+        // offline token lasts longer. Paid keys keep their offline grace.
+        expiresAt: payload ? new Date((tenantTrial ? Math.min(payload.exp, payload.keyExp!) : payload.exp) * 1000).toISOString() : null,
         validUntil: tenantValidUntil,
         trial: tenantTrial,
         trialPlan: tenantTrial ? payload.plan : !payload ? this.trialPlan(tenantId) : undefined,
