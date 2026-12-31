@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 import { enrollmentPolicy } from "../../shared/intune/entra-scope"
-import { enrollmentOff, keepRegistration, keepUrls } from "../restore/enrollment-scope"
+import { enrollmentGroupCheck, enrollmentGroupUnconfirmed, enrollmentOff, enrollmentStillOff, keepRegistration, keepUrls } from "../restore/enrollment-scope"
 import { isLargeBackup } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { typeForFolder } from "../../shared/intune/registry"
@@ -146,7 +146,8 @@ function mcpMapRestoreResults(routeResult: McpRestoreRouteResult, plan: McpPrevi
     // Only relay fixed enrollment notices. Never return raw errors or arbitrary warning text.
     const notices = item && enrollmentPolicy(item.mcpFolderName)
       ? [keepUrls, keepRegistration].filter(text => Array.isArray(entry.warnings) && entry.warnings.includes(text)) : []
-    if (item && enrollmentPolicy(item.mcpFolderName) && errorText?.endsWith(enrollmentOff)) notices.push(enrollmentOff)
+    const enrollmentNotice = item && enrollmentPolicy(item.mcpFolderName) && [enrollmentOff, enrollmentStillOff, enrollmentGroupUnconfirmed, enrollmentGroupCheck].find(text => errorText?.endsWith(text))
+    if (enrollmentNotice) notices.push(enrollmentNotice)
     else if (errorText) notices.push("Review this item in TenuVault for details.")
     const drifted = errorText?.startsWith("skipped_drifted") === true
     const approval = entry.approval != null || typeof entry.approvalId === "string"

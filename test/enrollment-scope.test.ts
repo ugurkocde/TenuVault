@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest"
 import { memoryStore } from "./helpers"
+import { documentLanguage, nativeText } from "../src/main/language"
 import { configurationPayload } from "../src/main/restore/entra-configuration"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
 import { setObjectIdMapStore } from "../src/main/restore/object-id-map"
@@ -21,7 +22,7 @@ function world(folder = mdm, scope = "selected", app = false, permission = "Poli
   const policy: Item = { id, appliesTo: scope, discoveryUrl: "original", displayName: "Example", isValid: true }
   const groups = new Set(scope === "selected" ? [a] : [])
   const writes: unknown[] = []
-  const flags = { missing: false, unreadable: false, losePause: false, refuseAdd: false, refuseDelete: false, duplicate: false, disjoint: false, lost: false }
+  const flags = { missing: false, unreadable: false, losePause: false, refuseAdd: false, refuseDelete: false, duplicate: false, disjoint: false, lost: false, unansweredAdd: false, offlineAfterAdd: false }
   const fetcher = vi.fn<typeof fetch>(async (url, init) => {
     const method = init!.method!, body = init?.body && JSON.parse(String(init.body))
     if (url === "https://graph.microsoft.com/beta/directoryObjects/getByIds") {
@@ -42,6 +43,8 @@ function world(folder = mdm, scope = "selected", app = false, permission = "Poli
     }
     if (method === "POST") {
       if (flags.refuseAdd) return new Response(null, { status: 403 })
+      if (flags.offlineAfterAdd) { flags.unreadable = true; throw new Error("Offline") }
+      if (flags.unansweredAdd) return new Response(null, { status: 503 })
       policy.appliesTo = "selected"; groups.add(body["@odata.id"].split("/").at(-1))
       if (flags.duplicate) return new Response(null, { status: 400 })
       if (flags.lost) throw new Error("Answer lost")
@@ -53,7 +56,8 @@ function world(folder = mdm, scope = "selected", app = false, permission = "Poli
     return new Response(null, { status: 204 })
   })
   const token = `h.${Buffer.from(JSON.stringify({ tid: tenant, oid: userId, appid: clientId, ...app ? { roles: [permission] } : { scp: permission } })).toString("base64url")}.s`
-  const service = new IdentityRestoreService(new GuardedRunJournal(store), new RecoveryAccounts(store), async () => ({ token, tenantId: tenant, userId, clientId }), fetcher)
+  const journal = new GuardedRunJournal(store)
+  const service = new IdentityRestoreService(journal, new RecoveryAccounts(store), async () => ({ token, tenantId: tenant, userId, clientId }), fetcher)
   async function restore(snapshot: Item, allowRemoval = true, confirm = true) {
     const request = { path: `backup/${folder}/Policy.json`, snapshot: { id, ...snapshot }, origin: "restore" as const }
     const run = await service.prepare(tenant, request, "update", undefined, allowRemoval)
@@ -62,7 +66,7 @@ function world(folder = mdm, scope = "selected", app = false, permission = "Poli
     const result = await service.restore(tenant, { ...request, runId: run.id })
     return { ...result, resultWarnings: result.warnings, changes: review.changes, warnings: review.warnings }
   }
-  return { flags, restore, writes, fetcher, service }
+  return { flags, restore, writes, fetcher, service, journal, policy }
 }
 
 it.each([mdm, mam])("%s reports skipped settings in review and results without sending them", async folder => {
@@ -102,6 +106,56 @@ it("reports enrollment is off after the first group is refused and retries from 
   flags.refuseAdd = false
   expect((await restore(selected([b]))).success).toBe(true)
   expect(writes).toEqual([["PATCH", "", { appliesTo: "none" }], ...Array(2).fill(["POST", "/includedGroups/$ref", { "@odata.id": "https://graph.microsoft.com/beta/groups/" + b }])])
+})
+it("reports enrollment still off when the retry from None gets no answer", async () => {
+  const { restore, writes, flags, journal } = world(mdm, "all")
+  flags.refuseAdd = true
+  expect((await restore(selected([b]))).error).toContain("Automatic enrollment is now off")
+  flags.refuseAdd = false
+  flags.unansweredAdd = true
+  const result = await restore(selected([b]))
+  expect(result.error).toMatch(/1 of 1.*Automatic enrollment is currently off.*unconfirmed.*Entra/)
+  expect(journal.load(tenant, result.guardedRunId!)!.entries[0]).toMatchObject({ state: "uncertain", reason: result.error })
+  expect(writes).toHaveLength(3)
+})
+it("reports the observed pause without settling or replaying an unanswered group add", async () => {
+  const { restore, writes, flags, service, journal, policy } = world(mdm, "all")
+  flags.unansweredAdd = true
+  const result = await restore(selected([b]))
+  const runId = result.guardedRunId!
+  const saved = () => journal.load(tenant, runId)!.entries[0]!
+  expect(result.partial).toBe(true)
+  expect(result.error).toMatch(/2 of 2.*Automatic enrollment is currently off.*unconfirmed.*scope.*groups.*Entra/)
+  expect(saved()).toMatchObject({ state: "uncertain", reason: result.error, sent: selected([b]) })
+  await service.reconcile(tenant, runId)
+  expect(saved()).toMatchObject({ state: "uncertain", reason: result.error })
+  expect((await restore(selected([b]))).error).toContain("earlier restore")
+  policy.appliesTo = "all"
+  await service.reconcile(tenant, runId)
+  expect(saved().state).toBe("uncertain")
+  expect(saved().reason).not.toMatch(/is currently off|may still be off/)
+  expect(saved().reason).toMatch(/2 of 2.*unconfirmed.*scope.*groups.*Entra/)
+  policy.appliesTo = "none"
+  await service.reconcile(tenant, runId)
+  expect(saved().reason).toBe(result.error)
+  expect(writes).toEqual([["PATCH", "", { appliesTo: "none" }], ["POST", "/includedGroups/$ref", { "@odata.id": "https://graph.microsoft.com/beta/groups/" + b }]])
+})
+it.each(["all", "none"])("verifies a group add after a lost response when starting from %s", async scope => {
+  const { restore, writes, flags } = world(mam, scope)
+  flags.lost = true
+  expect(await restore(selected([b]))).toMatchObject({ success: true, error: undefined })
+  expect(writes).toHaveLength(scope === "all" ? 2 : 1)
+})
+it.each(["all", "none"])("avoids guessing the current scope when read-back is unavailable after starting from %s", async scope => {
+  const { restore, flags, journal } = world(mam, scope)
+  flags.offlineAfterAdd = true
+  const result = await restore(selected([b]))
+  expect(result.error).toMatch(/Automatic enrollment was off.*unconfirmed.*Entra/)
+  expect(journal.load(tenant, result.guardedRunId!)!.entries[0]).toMatchObject({ state: "uncertain", reason: result.error })
+  const german = await documentLanguage("de")
+  const translated = german(() => nativeText(result.error!))
+  expect(translated).toContain(b)
+  expect(translated).not.toMatch(/Enrollment change|Add group|was off|unconfirmed/)
 })
 it("verifies a lost pause response before telling the admin to continue", async () => {
   const { restore, writes, flags } = world(mam, "all")

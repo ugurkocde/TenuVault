@@ -22,6 +22,15 @@ export function enrollmentNotices(snapshot: Item, live: Item): string[] {
 }
 
 export const enrollmentOff = "Automatic enrollment is now off. Preview this policy again and confirm the restore to add the selected groups."
+export const enrollmentStillOff = "Automatic enrollment is currently off according to Microsoft Graph. The group change is unconfirmed. Check the enrollment scope and included groups in Microsoft Entra."
+export const enrollmentGroupUnconfirmed = "Automatic enrollment was off before TenuVault started adding groups and may still be off. The group change is unconfirmed. Check the current enrollment scope and included groups in Microsoft Entra."
+export const enrollmentGroupCheck = "The group change is unconfirmed. Check the enrollment scope and included groups in Microsoft Entra."
+
+// From All the plan pauses first. From None, including a retry after a refusal, enrollment is already off.
+export function addsGroupsFromOff(before: Item | null | undefined, target?: Item): boolean {
+  return (before?.appliesTo === "all" || before?.appliesTo === "none") && target?.appliesTo === "selected"
+}
+
 const root = "https://graph.microsoft.com/beta/"
 const metadata = ["id", "displayName", "description", "isValid", "@odata.context", "@odata.type", "@odata.etag"]
 const refuse = (message: string): never => { throw new RestoreSafetyError(message) }
