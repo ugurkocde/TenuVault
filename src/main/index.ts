@@ -1533,7 +1533,7 @@ async function bootstrap(): Promise<void> {
       if ((await gate.status(tenantId))?.account === storageAccountName) {
         return { deliver: async item => {
           await submitDesktopAudit(storageAccountName, item,
-            () => managedRequest(managedExecutable, tenantId, { action: "audit", entry: item }, null),
+            entry => managedRequest(managedExecutable, tenantId, { action: "audit", entry }, null),
             () => auditFacts(appStore).gap(tenantId, "queue", 1))
         } }
       }

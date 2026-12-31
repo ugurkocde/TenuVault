@@ -5,7 +5,7 @@ import { ACCESS_ERRORS, type HistoryRequest, type AccessSnapshot, type ActivityP
 import type { RecoveryPage } from "./copies"
 import { execFile, spawn } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
-import { compatibleService, MANAGED_PROTOCOL, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
+import { compatibleService, MANAGED_PROTOCOL, MAX_DESKTOP_AUDIT_BYTES, SERVICE_BUSY, type ManagedAction, type ManagedStatus } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 
 export interface ManagedResponse {
@@ -37,14 +37,33 @@ export async function managedRequest(executable: string, tenant: string, request
   return result
 }
 
-export async function submitDesktopAudit(account: string, entry: AuditLogEntry, send: () => Promise<unknown>, gap: () => void) {
-  const oversized = Buffer.byteLength(JSON.stringify(entry)) > 60000
+function desktopAuditPayload(entry: AuditLogEntry) {
+  if (Buffer.byteLength(JSON.stringify(entry)) <= MAX_DESKTOP_AUDIT_BYTES) return entry
+  if (!entry.job?.items) return
+  // Keep the same ordered prefix on every immutable PUT, leaving the outbox intact.
+  const items: typeof entry.job.items = []
+  const trimmed = { ...entry, job: { ...entry.job, items, detailsIncomplete: true } }
+  let bytes = Buffer.byteLength(JSON.stringify(trimmed))
+  if (bytes > MAX_DESKTOP_AUDIT_BYTES) {
+    const root = { ...entry, job: { ...entry.job, items: undefined, detailsIncomplete: true } }
+    return Buffer.byteLength(JSON.stringify(root)) <= MAX_DESKTOP_AUDIT_BYTES ? root : undefined
+  }
+  for (const item of entry.job.items) {
+    bytes += Buffer.byteLength(JSON.stringify(item)) + (items.length ? 1 : 0)
+    if (bytes > MAX_DESKTOP_AUDIT_BYTES) break
+    items.push(item)
+  }
+  return trimmed
+}
+
+export async function submitDesktopAudit(account: string, entry: AuditLogEntry, send: (payload: AuditLogEntry) => Promise<unknown>, gap: () => void) {
+  const payload = desktopAuditPayload(entry)
   try {
-    if (oversized) throw new Error(ACCESS_ERRORS.invalid)
-    await send()
+    if (!payload) throw new Error(ACCESS_ERRORS.invalid)
+    await send(payload)
   } catch (error) {
     // Clock skew can clear on retry. A malformed entry or an oversized frame cannot.
-    if (oversized || (error as { code?: string })?.code === "invalid" && Date.parse(entry.timestamp) <= Date.now())
+    if (!payload || (error as { code?: string })?.code === "invalid" && Date.parse(entry.timestamp) <= Date.now())
       quarantineRejected(account, entry, gap)
     throw error
   }
