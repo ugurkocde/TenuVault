@@ -308,8 +308,9 @@ jobs:
           - name: macOS
             os: macos-latest
             # One builder process writes the shared feed for both architectures.
-            # Trial concurrent signing here before changing the release workflow.
-            target: --mac -c.concurrency.jobs=2
+            # Build one architecture at a time: parallel DMG builds share the dmgbuild cache folder
+            # and have failed with ENOENT on it.
+            target: --mac
             app: dist/mac-arm64/TenuVault.app/Contents/MacOS/TenuVault
     runs-on: ${{ matrix.os }}
     steps: &installer_steps
