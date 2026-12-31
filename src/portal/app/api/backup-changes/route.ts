@@ -1,3 +1,4 @@
+import { ACCESS_ERRORS, historyVerificationFailed } from "../../../../shared/managed-access"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
@@ -6,6 +7,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { listLargeBackupPages, listOrdinaryBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
 import { backupChangeSearch, comparable, type BackupFingerprint } from "../../../../shared/intune/backup-changes"
+import { serviceComparison } from "../../../../shared/redaction"
 import { compareObjects } from "../detect-drifts/route"
 import { withoutUnreadAssignments } from "../../../../shared/intune/read"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
@@ -76,7 +78,7 @@ export async function POST(request: NextRequest) {
       const metadata = candidate.ok && (!mcp || candidate.owned) ? candidate.metadata as BackupFingerprint | null : null
       if (metadata && comparable(metadata) && search.add({ id, metadata })) break
     }
-    const { changes, comparedWith, baselineByFolder, unknownTypes, legacyReadFailure } = search.result()
+    const { changes, redacted, comparedWith, baselineByFolder, unknownTypes, legacyReadFailure } = search.result()
     if (mcp) {
       return NextResponse.json({ backupId, comparedWith, baselineByFolder, warnings, unknownTypes, legacyReadFailure })
     }
@@ -85,22 +87,36 @@ export async function POST(request: NextRequest) {
     }
 
     let detailed = 0
-    const items = await Promise.all(
+    const compared = await Promise.all(
       changes.map(async (change) => {
         const type = typeForFolder(change.folder)
         const name = (change.file ?? "").replace(/\.json$/, "")
         const base = { ...change, name, typeLabel: type?.label ?? change.folder, area: type?.area ?? "Other" }
-        if (change.change !== "modified" || detailed++ >= MAX_DETAILED) return base
+        if (change.change !== "modified") return base
+        const hidden = redacted.has(change.folder)
+        if (hidden && !warnings.includes("Redacted values were not compared.")) warnings.push("Redacted values were not compared.")
+        if (detailed++ >= MAX_DETAILED) return hidden ? null : base
+        const checked = async (path: string) => {
+          try { return await read(path) }
+          catch (error) {
+            if (!historyVerificationFailed(error)) throw error
+            warnings.push(path + ": " + ACCESS_ERRORS.unverified)
+            return undefined
+          }
+        }
         const [before, after] = await Promise.all([
-          read(`${baselineByFolder[change.folder]}/${change.folder}/${change.previousFile}`),
-          read(`${backupId}/${change.folder}/${change.file}`),
+          checked(`${baselineByFolder[change.folder]}/${change.folder}/${change.previousFile}`),
+          checked(`${backupId}/${change.folder}/${change.file}`),
         ])
-        if (!before || !after) return base
+        if (before === undefined || after === undefined) return null
+        if (!before || !after) return hidden ? null : base
         // Field level changes, capped so one large policy does not flood the response.
-        const fields = compareObjects(...withoutUnreadAssignments(type, before, after)).slice(0, 50)
+        const fields = compareObjects(...serviceComparison(hidden, ...withoutUnreadAssignments(type, before, after))).slice(0, 50)
+        if (hidden && !fields.length) return null
         return { ...base, fields }
       }),
     )
+    const items = compared.filter(row => row !== null)
     const order = { removed: 0, modified: 1, added: 2 }
     items.sort((a, b) => order[a.change] - order[b.change] || a.typeLabel.localeCompare(b.typeLabel) || a.name.localeCompare(b.name))
     return NextResponse.json({ backupId, comparedWith, baselineByFolder, changes: items, warnings, ...(unknownTypes.length ? { unknownTypes } : {}), ...(legacyReadFailure ? { legacyReadFailure } : {}) })

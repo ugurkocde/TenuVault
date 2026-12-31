@@ -40,7 +40,7 @@ export interface RestoreNotice {
   message: string | null
 }
 
-function parseObject(text: string): Record<string, unknown> | null {
+export function parseObject(text: string): Record<string, unknown> | null {
   try {
     const value: unknown = JSON.parse(text)
     return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null

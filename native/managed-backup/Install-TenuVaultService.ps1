@@ -1,16 +1,22 @@
 #Requires -RunAsAdministrator
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact='High')]
 param(
     [Parameter(Mandatory, ParameterSetName='Tenant')][Guid]$TenantId,
     [Parameter(Mandatory, ParameterSetName='Automatic')][switch]$UpdateAll,
+    [Parameter(ParameterSetName='Tenant')][switch]$EnableRoles,
+    [Parameter(ParameterSetName='Tenant')][string]$AdministratorGroup,
+    [Parameter(ParameterSetName='Tenant')][switch]$KeepOperatorAccess,
+    [Parameter(ParameterSetName='Tenant')][switch]$ResetAccess,
     [string]$OperatorGroup,
     [string]$AzureStorageAccount,
     [string]$SecondaryFolder,
+    [string]$AdditionalFolder,
     [string]$S3Bucket,
     [string]$S3Region,
     [string]$S3Prefix,
     [string]$S3AccountId,
     [string]$S3KmsKey,
+    [ValidateSet("json", "encrypted")][string]$S3Format = "encrypted",
     [string]$AwsProfile,
     [string]$AwsConfigFile,
     [Parameter(ParameterSetName='Tenant')][switch]$Update,
@@ -19,12 +25,19 @@ param(
 $ErrorActionPreference = 'Stop'
 # Load modules only from this PowerShell's own directory and the machine path. A PSModulePath inherited
 # from another PowerShell edition breaks built-in cmdlets, and user module folders must not load as SYSTEM.
-$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+if (!$WhatIfPreference) { $env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
 if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
         [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
     throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
 }
 
+if (($EnableRoles -and $ResetAccess) -or ($KeepOperatorAccess -and !$EnableRoles) -or
+    (($EnableRoles -or $ResetAccess) -ne [bool]$AdministratorGroup) -or ($Remove -and ($EnableRoles -or $ResetAccess))) {
+    throw 'Choose -EnableRoles or -ResetAccess with -AdministratorGroup. Only -EnableRoles accepts -KeepOperatorAccess.'
+}
+$deploymentArguments = @($PSBoundParameters.Keys | Where-Object { $_ -in @('OperatorGroup','AzureStorageAccount','SecondaryFolder','AdditionalFolder','S3Bucket','S3Region','S3Prefix','S3AccountId','S3KmsKey','S3Format','AwsProfile','AwsConfigFile') })
+if (($UpdateAll -or $Remove) -and $deploymentArguments.Count) { throw 'Change deployment options only during installation.' }
+if ($EnableRoles -and $OperatorGroup) { throw 'Specify only the administrator group when installing with roles.' }
 $programFiles = [Environment]::GetFolderPath('ProgramFiles')
 $taskName = 'TenuVault Backup Service Updates'
 $source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
@@ -34,21 +47,34 @@ function Get-TenantServices {
         $_.Name -match '^TenuVaultBackup-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$'
     }
 }
-function Assert-ProtectedPath([string]$Path) {
+function Assert-ProtectedPath([string]$Path, [switch]$ServiceData) {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the installation.' }
     $acl = Get-Acl -LiteralPath $Path
     # Administrators, LocalSystem and TrustedInstaller. Ignore inherit-only creator rules.
     $trusted = @('S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
-    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+    $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    if ($ServiceData) {
+        $location = $Path -replace '[\x00-\x1f\x7f]', '?'
+        $repair = "Before reading pending recovery data, verify the snapshot and restore ownership by Administrators or SYSTEM. Disable inheritance and restrict write access to Administrators, SYSTEM and the tenant service, then retry."
+        if ($owner -notin @('S-1-5-32-544','S-1-5-18')) { throw "Unexpected owner $owner on $location. $repair" }
+        # The service SID can retain Modify after removal. showsid also works without registration.
+        $sid = (& sc.exe showsid $item.Name | Out-String) -match 'S-1-5-80-(?:[0-9]+-){4}[0-9]+'
+        if ($LASTEXITCODE -or !$sid) { throw "Cannot verify the service identity on $location (owner $owner). $repair" }
+        $trusted = @('S-1-5-32-544','S-1-5-18',$Matches[0])
+    } elseif ($owner -notin $trusted) {
         throw 'The installation must be owned by administrators or Windows.'
     }
     foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
             !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-            $rule.IdentityReference.Value -notin $trusted) { throw 'The installation must be administrator-controlled.' }
+            $rule.IdentityReference.Value -notin $trusted) {
+            if ($ServiceData) { throw "Unexpected write access for $($rule.IdentityReference.Value) on $location. $repair" }
+            throw 'The installation must be administrator-controlled.'
+        }
     }
+    if ($ServiceData -and !$acl.AreAccessRulesProtected) { throw "Inherited permissions on $location (owner $owner). $repair" }
 }
 function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdentifier]$Owner) {
     # Reset each child before descending. Existing files can have their own owner and explicit rules.
@@ -284,7 +310,7 @@ function Remove-ServiceFiles {
     if (!(Test-Path -LiteralPath $bin)) { return }
     # Older workers can leave Chromium processes behind. Match only this tenant's image.
     $image = Join-Path $bin 'app\TenuVault.exe'
-    foreach ($worker in Get-Process -Name TenuVault -ErrorAction SilentlyContinue) {
+    foreach ($worker in [Diagnostics.Process]::GetProcessesByName('TenuVault')) {
         try {
             if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
             if (!$worker.HasExited) { $worker.Kill() }
@@ -357,16 +383,20 @@ function Update-ServiceFiles {
             Move-ServiceDirectory $stage $bin
             Start-CheckedService
         } catch {
-            Stop-Service -Name $name
-            if (Test-Path $backup) {
-                if (Test-Path $bin) { Move-ServiceDirectory $bin $stage }
-                Move-ServiceDirectory $backup $bin
-            }
-            Start-CheckedService
+            $failure = $_
+            try {
+                Stop-Service -Name $name
+                if (Test-Path -LiteralPath $backup) {
+                    if (Test-Path -LiteralPath $bin) { Move-ServiceDirectory $bin $stage }
+                    Move-ServiceDirectory $backup $bin
+                }
+                Start-CheckedService
+            } catch { throw "$failure Update rollback failed. Check $bin and $backup. $_" }
             throw
         }
-        Remove-Item -LiteralPath $backup -Force -Recurse -ErrorAction Continue
-    } finally { if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }
+        try { Remove-Item -LiteralPath $backup -Force -Recurse }
+        catch { Write-Warning "Updated the service but could not remove $backup. $_" }
+    } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }
 }
 
 function Invoke-TenantUpdate([Guid]$TenantId) {
@@ -378,6 +408,7 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
     $attempt = [DateTime]::UtcNow.ToString('o')
     $version = $null
     try {
+        Assert-ServiceRecovery (Join-Path $env:ProgramData $name) $existing
         $candidate = Join-Path $install 'TenuVault.exe'
         Assert-ProtectedPath $candidate
         $publisher = Get-UpdateSignature -LiteralPath $candidate
@@ -393,10 +424,447 @@ function Invoke-TenantUpdate([Guid]$TenantId) {
         if ($UpdateAll -and (Compare-AppVersion $version $installed) -le 0) { return }
         Update-ServiceFiles
     } catch {
-        Write-UpdateResult 'failed' $_.Exception.Message
+        try { Write-UpdateResult 'failed' $_.Exception.Message }
+        catch { Write-Warning "Could not record update failure. $_" }
         throw
     }
     Write-UpdateResult 'updated'
+}
+function Get-AccessRegistration([string]$Image) {
+    if ($Image -cnotmatch '^(?<base>"[^"]+" service [a-f0-9-]{36} (?<sid>S-1-[0-9-]+))(?<roles> roles)?\z') {
+        throw 'Unexpected service registration.'
+    }
+    return @{ Operator=$Matches.sid; Roles=[bool]$Matches.roles; Base=$Matches.base }
+}
+function Assert-DatabaseMode([string]$Root, [bool]$Roles) {
+    $file = Join-Path $Root 'managed.sqlite'
+    if (!(Test-Path -LiteralPath $file)) { return }
+    $stream = [IO.File]::OpenRead($file)
+    try {
+        $header = [byte[]]::new(64)
+        if ($stream.Read($header,0,64) -ne 64 -or [Text.Encoding]::ASCII.GetString($header,0,16) -cne "SQLite format 3`0") {
+            throw 'Cannot determine the saved service database version.'
+        }
+        if ($header[60] -or $header[61] -or $header[62] -or $header[63] -gt 5) { throw 'Unsupported service database.' }
+        $savedRoles = $header[63] -in @(3,5)
+        if (!$Roles -and ($savedRoles -or
+            (Test-Path -LiteralPath "$file-wal") -or (Test-Path -LiteralPath "$file-journal"))) {
+            throw 'Saved access data requires -EnableRoles and -AdministratorGroup.'
+        }
+    } finally { $stream.Dispose() }
+    return $savedRoles
+}
+function Set-ServiceImage([string]$Image) {
+    $result = Invoke-CimMethod -InputObject (Get-CimInstance Win32_Service -Filter "Name='$name'") -MethodName Change -Arguments @{PathName=$Image}
+    if ($null -eq $result -or $result.ReturnValue -ne 0) { throw 'Windows refused the service registration change.' }
+}
+function Set-AccessDeployment([string]$Path, [string]$Administrator, [string]$Operator, [bool]$Reset) {
+    $config = [IO.File]::ReadAllText($Path) | ConvertFrom-Json
+    $access = @{ administrator=$Administrator; actor=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    if ($Operator) { $access.operator = $Operator }
+    if ($Reset) { $access.resetId = [Guid]::NewGuid().ToString() }
+    $config | Add-Member -NotePropertyName access -NotePropertyValue $access -Force
+    [IO.File]::WriteAllText($Path,($config | ConvertTo-Json -Compress -Depth 10))
+}
+function Wait-ServiceWorkers([string]$Directory) {
+    $image = Join-Path $Directory 'app\TenuVault.exe'
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($worker in [Diagnostics.Process]::GetProcessesByName('TenuVault')) {
+        try {
+            if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$worker.WaitForExit([Math]::Max(0,10000 - [int]$clock.ElapsedMilliseconds))) {
+                throw "Timed out waiting for $image to exit."
+            }
+        } catch [InvalidOperationException] {
+            if (!$worker.HasExited) { throw }
+        } finally { $worker.Dispose() }
+    }
+}
+function Invoke-ServiceFile([scriptblock]$Operation) {
+    for ($retry = 0; ; $retry++) {
+        try { & $Operation; return }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            # Sharing, locking, delete-pending and ERROR_UNABLE_TO_REMOVE_REPLACED.
+            # Do not retry 1176/1177: Replace may already have renamed files.
+            $cause = $_.Exception.GetBaseException()
+            $transient = $cause -is [UnauthorizedAccessException] -or
+                $cause.HResult -in @(0x80070020,0x80070021,0x80070497) -or
+                ([Environment]::OSVersion.Platform -ne 'Win32NT' -and $cause.HResult -in @(11,35))
+            if (!$transient -or $retry -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+function Get-ServiceFileHash([string]$Path) {
+    # Open directly so the original sharing error reaches the retry loop.
+    Invoke-ServiceFile {
+        $stream = [IO.File]::OpenRead($Path)
+        try { (Get-FileHash -InputStream $stream -Algorithm SHA256 -ErrorAction Stop).Hash }
+        finally { $stream.Dispose() }
+    }
+}
+function Copy-ServiceFile([string]$LiteralPath, [string]$Destination, [switch]$Force) {
+    [IO.File]::Copy($LiteralPath,$Destination,[bool]$Force)
+}
+function Remove-ServiceSnapshot([string]$Snapshot) {
+    try { Remove-Item -LiteralPath $Snapshot -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warning "Could not remove $Snapshot. It holds service key state. Delete this folder after resolving the cleanup error. $_" -WarningAction Continue }
+}
+function Assert-ServiceCopy($Entry, [string]$Path) {
+    if ((Get-Item -LiteralPath $Path -Force).Length -ne $Entry.Length -or
+        (Get-ServiceFileHash $Path) -cne $Entry.Hash) {
+        throw "Service file verification failed for $Path."
+    }
+}
+function Get-ServiceDataFiles {
+    'deployment.json','service.key','state.bin','managed.sqlite','managed.sqlite-wal','managed.sqlite-shm','managed.sqlite-journal'
+}
+function Assert-SnapshotSpace([string]$Root) {
+    # Allow for sidecar growth and filesystem metadata while the worker stops.
+    $required = 64MB
+    foreach ($file in Get-ServiceDataFiles) {
+        $path = Join-Path $Root $file
+        if (Test-Path -LiteralPath $path) { $required += (Get-Item -LiteralPath $path -Force).Length }
+    }
+    if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($Root)).AvailableFreeSpace -lt $required) {
+        throw "Free at least $required bytes on the service data volume before continuing."
+    }
+}
+function Move-ServiceFile([string]$Source, [string]$Destination) {
+    # Both directories are children of the same protected service data root.
+    [IO.File]::Move($Source,$Destination)
+}
+function Save-ServiceData([string]$Root, [string]$Snapshot, [switch]$Move) {
+    [void](New-Item $Snapshot -ItemType Directory -ErrorAction Stop)
+    $entries = @()
+    foreach ($file in Get-ServiceDataFiles) {
+        $path = Join-Path $Root $file
+        $saved = Join-Path $Snapshot $file
+        try { $attributes = [IO.File]::GetAttributes($path) }
+        catch [IO.FileNotFoundException] {
+            $entries += @{ Path=$path; Saved=$saved; Absent=$true }
+            continue
+        }
+        if ($attributes -band [IO.FileAttributes]'Directory,ReparsePoint') { throw "Unexpected service file at $path." }
+        $entry = @{ Path=$path; Saved=$saved; Length=(Get-Item -LiteralPath $path -Force).Length
+            Hash=(Get-ServiceFileHash $path) }
+        if (!$entry.Hash) { throw "Cannot hash $path." }
+        if ($Move) { Invoke-ServiceFile { Move-ServiceFile $path $saved } }
+        else { Invoke-ServiceFile { Copy-ServiceFile $path $saved } }
+        Assert-ServiceCopy $entry $saved
+        $entries += $entry
+    }
+    return $entries
+}
+function Restore-ServiceData($Entries) {
+    # Validate the entire snapshot before overwriting anything, including SQLite sidecars.
+    foreach ($entry in $Entries) {
+        if (!$entry.Absent) { Assert-ServiceCopy $entry $entry.Saved }
+    }
+    # A worker can stage new copies before a subsequent health or ACL check
+    # fails. Keep a verified set of that generation before replacing its queue.
+    $database = $Entries | Where-Object { $_.Path -match '[\\/]managed\.sqlite$' }
+    if (!$database.Absent -and (Test-Path -LiteralPath $database.Path)) {
+        $changed = (Get-ServiceFileHash $database.Path) -cne $database.Hash
+        foreach ($entry in $Entries) {
+            if ($entry.Path -notmatch '[\\/](managed\.sqlite-(wal|journal)|service\.key|state\.bin)$') { continue }
+            if ((Test-Path -LiteralPath $entry.Path) -and ($entry.Absent -or (Get-ServiceFileHash $entry.Path) -cne $entry.Hash)) {
+                $changed = $true
+            }
+        }
+        if ($changed) {
+            $directory = Split-Path $database.Path -Parent
+            $retained = Join-Path $directory ('failed-' + [Guid]::NewGuid())
+            try { $null = Save-ServiceData $directory $retained -Move }
+            catch { throw "Keep the failed worker files in $directory and $retained. $_" }
+            Write-Warning "Kept the failed worker's state at $retained. Check for new queued copies before deleting it." -WarningAction Continue
+        }
+    }
+    foreach ($entry in $Entries) {
+        if ($entry.Absent) {
+            # A first start can create the only copy of a key or database.
+            if (($entry.Path -match '[\\/](service\.key|state\.bin|managed\.sqlite)$' -or ($database.Absent -and $entry.Path -match 'managed\.sqlite-')) -and (Test-Path -LiteralPath $entry.Path)) {
+                $created = @{ Length=(Get-Item -LiteralPath $entry.Path -Force).Length; Hash=(Get-ServiceFileHash $entry.Path) }
+                Invoke-ServiceFile { Move-ServiceFile $entry.Path $entry.Saved }
+                Assert-ServiceCopy $created $entry.Saved
+                $entry.Retained = $true
+            } else { Invoke-ServiceFile { [IO.File]::Delete($entry.Path) } }
+        } else {
+            if (Test-Path -LiteralPath $entry.Path) {
+                if ((Get-ServiceFileHash $entry.Path) -ceq $entry.Hash) { continue }
+                Invoke-ServiceFile { [IO.File]::Replace($entry.Saved,$entry.Path,[System.Management.Automation.Language.NullString]::Value) }
+            } else {
+                Invoke-ServiceFile { Move-ServiceFile $entry.Saved $entry.Path }
+            }
+            Assert-ServiceCopy $entry $entry.Path
+        }
+    }
+}
+function Assert-RoleAccess([string]$Image, [string]$History, [string]$Operator) {
+    if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $Image) {
+        throw 'Windows did not register the service in roles mode.'
+    }
+    # Host administrators retain their inherited full control of ProgramData.
+    $acl = Get-Acl -LiteralPath $History
+    foreach ($rule in $acl.GetAccessRules($true,($Operator -ne 'S-1-5-32-544'),[Security.Principal.SecurityIdentifier])) {
+        if ($rule.IdentityReference.Value -eq $Operator -and $rule.AccessControlType -eq 'Allow' -and
+            ($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ReadData)) {
+            throw 'The previous operator group still has read access to Backups.'
+        }
+    }
+}
+function Get-ServiceStartMode($Service) {
+    switch ($Service.StartMode) {
+        'Auto' { if ($Service.DelayedAutoStart) { return 'delayed-auto' }; return 'auto' }
+        'Manual' { return 'demand' }
+        'Disabled' { return 'disabled' }
+        default { throw 'Cannot determine the service start mode.' }
+    }
+}
+function Set-ServiceStartMode([string]$Mode) {
+    & sc.exe config $name start= $Mode | Out-Null
+    if ($LASTEXITCODE -or (Get-ServiceStartMode (Get-CimInstance Win32_Service -Filter "Name='$name'")) -ne $Mode) {
+        throw "Cannot set $name start mode to $Mode."
+    }
+}
+function Write-ServiceRecovery([string]$Snapshot, $Entries, $Registration, $Acl) {
+    $record = @{ Files=$Entries; WasRunning=($Registration.State -eq 'Running') }
+    if ($Registration) {
+        $record.StartMode = Get-ServiceStartMode $Registration
+        $record.Image = $Registration.PathName
+        $record.BackupsAcl = $Acl.Sddl
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Depth 4))
+    $stream = [IO.File]::Open((Join-Path $Snapshot 'rollback.tmp'),'CreateNew','Write','None')
+    try {
+        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Flush($true)
+    } finally { $stream.Dispose() }
+    Move-ServiceRecovery $Snapshot 'rollback.tmp' 'rollback.json'
+}
+function Move-ServiceRecovery([string]$Snapshot, [string]$From, [string]$To) {
+    Invoke-ServiceFile { [IO.File]::Move((Join-Path $Snapshot $From),(Join-Path $Snapshot $To)) }
+}
+function Start-ServiceGeneration([string]$Snapshot, [string]$Mode) {
+    # The complete generation can now change independently of its snapshot, including on reboot.
+    Move-ServiceRecovery $Snapshot 'rollback.json' 'rollback.started.json'
+    Set-ServiceStartMode $Mode
+}
+function Protect-ServiceRollback([string]$Snapshot) {
+    # Disable and stop before marking recovery pending so a reboot cannot start a writer.
+    Set-ServiceStartMode disabled
+    Stop-Service -Name $name
+    Wait-ServiceWorkers $bin
+    if (Test-Path -LiteralPath (Join-Path $Snapshot 'rollback.started.json') -ErrorAction Stop) {
+        Move-ServiceRecovery $Snapshot 'rollback.started.json' 'rollback.json'
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $Snapshot 'rollback.json') -PathType Leaf)) { throw 'Missing rollback manifest.' }
+}
+function Complete-ServiceRecovery([string]$Snapshot, [string]$Outcome) {
+    try { Move-ServiceRecovery $Snapshot 'rollback.started.json' 'rollback.complete.json' }
+    catch {
+        Write-Warning "$Outcome succeeded. Could not retire $Snapshot\rollback.started.json. Keep the current service data. $_" -WarningAction Continue
+    }
+}
+function Get-HealthyServiceCommand {
+    'Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName ''rollback.complete.json'' -ErrorAction Stop'
+}
+function Get-ServiceRecoveryCommands {
+    @'
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $snapshot -Parent
+$name = Split-Path $root -Leaf
+$r = Get-Content -LiteralPath "$snapshot\rollback.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($r.Files.Count -ne 7) { throw 'Incomplete file list.' }
+foreach ($file in $r.Files) {
+    if ($file.Absent) {
+        if (Test-Path -LiteralPath $file.Path) { throw "Set aside $($file.Path)." }
+    } elseif ((Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -cne $file.Hash) {
+        throw "Check $($file.Path)."
+    }
+}
+$service = Get-CimInstance Win32_Service -Filter "Name='$name'"
+if ($service) {
+    if (!$r.Image -or $service.State -ne 'Stopped' -or $service.StartMode -ne 'Disabled') { throw 'Remove a failed installation or stop and disable the service first.' }
+    $result = Invoke-CimMethod -InputObject $service -MethodName Change -Arguments @{PathName=[string]$r.Image}
+    if ($result.ReturnValue -ne 0) { throw 'Registration change failed.' }
+    $acl = Get-Acl -LiteralPath "$root\Backups"
+    $acl.SetSecurityDescriptorSddlForm($r.BackupsAcl)
+    Set-Acl -LiteralPath "$root\Backups" -AclObject $acl
+    if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $r.Image -or (Get-Acl -LiteralPath "$root\Backups").Sddl -cne $r.BackupsAcl) { throw 'Check registration and permissions.' }
+}
+Rename-Item -LiteralPath "$snapshot\rollback.json" -NewName 'rollback.complete.json'
+if ($service) {
+    & sc.exe config $name start= $r.StartMode
+    if ($LASTEXITCODE) { throw 'Start mode change failed.' }
+    if ($r.WasRunning) { Start-Service -Name $name }
+}
+'@
+}
+function Get-ServiceRecoverySteps([string]$Snapshot) {
+    if (![IO.File]::Exists((Join-Path $Snapshot 'rollback.json'))) {
+        return "Keep $Snapshot and the current database and keys. No pending manifest is available. Verify the registration, files and start mode before restarting a disabled service. If the service is running and healthy, keep its current state."
+    }
+    $quoted = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Snapshot)
+    return @"
+Keep $Snapshot and failed-* folders. Check the actual service state and choose only one path.
+If the service is running and healthy, verify its mode, access, history and queue. Keep the current database and keys. Retire only a stale pending manifest:
+`$snapshot = '$quoted'
+$(Get-HealthyServiceCommand)
+
+Only for confirmed partial data: stop and disable the service if registered. Remove a failed installation with -Remove. Preserve differing live files and files marked Absent separately before restoring originals from Saved. Verify each Path against Hash with SHA256. Recover missing originals from backup. Only after verifying the complete set and the recorded registration, run in elevated PowerShell:
+`$snapshot = '$quoted'
+$(Get-ServiceRecoveryCommands)
+"@
+}
+function Assert-ServiceRecovery([string]$Root, $Registration) {
+    if (!(Test-Path -LiteralPath $Root -ErrorAction Stop)) { return }
+    $directory = Get-Item -LiteralPath $Root -Force -ErrorAction Stop
+    if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unexpected service directory $Root." }
+    foreach ($folder in Get-ChildItem -LiteralPath $Root -Directory -Force -ErrorAction Stop) {
+        if ($folder.Name -notmatch '^(switch|install)-') { continue }
+        $snapshot = $folder.FullName
+        if ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the service snapshot directory.' }
+        $manifest = Join-Path $snapshot 'rollback.json'
+        # Check only for presence until the root is trusted. Reinstalls can repair a loose ACL when no recovery is pending.
+        if (!(Test-Path -LiteralPath $manifest -ErrorAction Stop)) { continue }
+        Assert-ProtectedPath $Root -ServiceData
+        if ($folder.Name -notmatch '^(switch|install)-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\z') {
+            throw 'Unexpected recovery folder name. Inspect the switch and install folders under the service data root before retrying.'
+        }
+        try {
+            if ((Get-Item -LiteralPath $manifest -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link.' }
+            $record = [IO.File]::ReadAllText($manifest) | ConvertFrom-Json -ErrorAction Stop
+            $files = @(Get-ServiceDataFiles)
+            if ($record.Files -isnot [array] -or $record.Files.Count -ne $files.Count -or $record.WasRunning -isnot [bool]) { throw 'Incomplete file list or service state.' }
+            $switching = $folder.Name -like 'switch-*'
+            if ($switching) {
+                if ($record.BackupsAcl -isnot [string] -or !$record.BackupsAcl -or $record.StartMode -notin @('auto','delayed-auto','demand','disabled')) { throw 'Incomplete registration.' }
+                $null = Get-AccessRegistration $record.Image
+            } elseif ($record.WasRunning -or $record.Image -or $record.StartMode -or $record.BackupsAcl) { throw 'Unexpected installation registration.' }
+            for ($i=0; $i -lt $files.Count; $i++) {
+                $entry = $record.Files[$i]
+                if ($entry.Path -isnot [string] -or $entry.Saved -isnot [string] -or
+                    $entry.Path -ne (Join-Path $Root $files[$i]) -or $entry.Saved -ne (Join-Path $snapshot $files[$i]) -or
+                    ($null -ne $entry.Absent -and $entry.Absent -isnot [bool]) -or
+                    ($entry.Absent -and ($entry.Hash -or $entry.PSObject.Properties['Length'])) -or
+                    (!$entry.Absent -and ($entry.Hash -isnot [string] -or $entry.Hash -notmatch '^[0-9a-f]{64}$' -or
+                    !$entry.PSObject.Properties['Length'] -or ($entry.Length -isnot [int] -and $entry.Length -isnot [long]) -or $entry.Length -lt 0))) {
+                    throw 'Invalid file entry.'
+                }
+            }
+        } catch { throw "Damaged recovery manifest at $manifest. Preserve the current data. Keep a healthy service running or leave a stopped service disabled. Restore a trusted manifest or verify the entire live set against saved copies before moving the damaged manifest aside. $_" }
+        try {
+            foreach ($entry in $record.Files) {
+                if ($entry.Absent) {
+                    if (Test-Path -LiteralPath $entry.Path -ErrorAction Stop) { throw "Unexpected file $($entry.Path)." }
+                } else {
+                    if ([IO.File]::GetAttributes($entry.Path) -band [IO.FileAttributes]'Directory,ReparsePoint') { throw 'Unexpected service file.' }
+                    Assert-ServiceCopy $entry $entry.Path
+                }
+            }
+            if ($Registration -and (!$switching -or $Registration.PathName -cne $record.Image -or
+                (Get-ServiceStartMode $Registration) -ne $record.StartMode -or
+                (Get-Acl -LiteralPath (Join-Path $Root 'Backups')).Sddl -cne $record.BackupsAcl)) { throw 'Service configuration differs.' }
+        } catch { throw "Unfinished service recovery. $_ $(Get-ServiceRecoverySteps $snapshot)" }
+        Move-ServiceRecovery $snapshot 'rollback.json' 'rollback.complete.json'
+    }
+}
+function Set-RoleAccess([string]$Administrator) {
+    $registration = Get-AccessRegistration $existing.PathName
+    if ($registration.Roles -ne [bool]$ResetAccess) { throw 'Use -EnableRoles for operators, or -ResetAccess for an existing roles service.' }
+    if ($KeepOperatorAccess) { Assert-OperatorGroup $registration.Operator }
+    $history = Join-Path $root 'Backups'
+    $deployment = Join-Path $root 'deployment.json'
+    $snapshot = Join-Path $root ('switch-' + [Guid]::NewGuid())
+    $wasRunning = $existing.State -eq 'Running'
+    $startMode = Get-ServiceStartMode $existing
+    Assert-SnapshotSpace $root
+    Stop-Service -Name $name
+    $entries = $null
+    $disabled = $false
+    try {
+        foreach ($path in @($root,$history)) {
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw 'Unexpected link in the service data directory.'
+            }
+        }
+        $oldAcl = Get-Acl -LiteralPath $history
+        Wait-ServiceWorkers $bin
+        $saved = Save-ServiceData $root $snapshot
+        $disabled = $true
+        Set-ServiceStartMode disabled
+        Write-ServiceRecovery $snapshot $saved $existing $oldAcl
+        $entries = $saved
+        $acl = Get-Acl -LiteralPath $history
+        foreach ($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
+            if ($rule.IdentityReference.Value -eq $registration.Operator -and $rule.AccessControlType -eq 'Allow') {
+                $acl.RemoveAccessRuleSpecific($rule)
+            }
+        }
+        Set-Acl -LiteralPath $history -AclObject $acl
+        $keep = if ($KeepOperatorAccess) { $registration.Operator } else { '' }
+        Set-AccessDeployment $deployment $Administrator $keep ([bool]$ResetAccess)
+        $image = $registration.Base + ' roles'
+        Set-ServiceImage $image
+        Start-ServiceGeneration $snapshot $startMode
+        Start-CheckedService
+        Assert-RoleAccess $image $history $registration.Operator
+    } catch {
+        $failure = $_
+        try {
+            if ($entries) {
+                Protect-ServiceRollback $snapshot
+                Set-Acl -LiteralPath $history -AclObject $oldAcl
+                Set-ServiceImage $existing.PathName
+                if ((Get-CimInstance Win32_Service -Filter "Name='$name'").PathName -cne $existing.PathName -or
+                    (Get-Acl -LiteralPath $history).Sddl -cne $oldAcl.Sddl) {
+                    throw 'Could not verify the restored registration and backup permissions.'
+                }
+                Restore-ServiceData $entries
+                Start-ServiceGeneration $snapshot $startMode
+            } elseif ($disabled) { Set-ServiceStartMode $startMode }
+            $disabled = $false
+            if ($wasRunning) { Start-CheckedService }
+            if ($entries) { Complete-ServiceRecovery $snapshot 'Rollback' }
+        } catch {
+            if ($disabled) {
+                throw "$failure Rollback failed. $name may be Disabled. Check its state before recovery. $_ $(Get-ServiceRecoverySteps $snapshot)"
+            }
+            throw "$failure Rollback failed. Keep the snapshot at $snapshot. $_"
+        }
+        if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
+        if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
+        throw
+    }
+    Complete-ServiceRecovery $snapshot 'Service change'
+    Remove-ServiceSnapshot $snapshot
+}
+
+function Get-CopyDestinations([string]$PrimaryFolder) {
+    # Check spelling without connecting to a share. The service checks aliases and access on enrollment.
+    $paths = @()
+    if (!$AzureStorageAccount) { $paths += [IO.Path]::GetFullPath($PrimaryFolder).TrimEnd('\') + '\' }
+    foreach ($directory in @($SecondaryFolder,$AdditionalFolder)) {
+        if (!$directory) { continue }
+        if ($directory -notmatch '^(?:[A-Za-z]:\\|\\\\[^\\/?]+\\[^\\/?]+(?:\\|$))') { throw 'Choose an absolute secondary folder.' }
+        $path = [IO.Path]::GetFullPath($directory).TrimEnd('\') + '\'
+        foreach ($other in $paths) {
+            if ($path.StartsWith($other,[StringComparison]::OrdinalIgnoreCase) -or $other.StartsWith($path,[StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Choose separate folders for the primary backup and each copy.'
+            }
+        }
+        $paths += $path
+        # Preserve the configured spelling because it is part of the destination ID.
+        @{ kind='folder'; root=$directory }
+    }
+    if ($S3Bucket) {
+        if (!$S3Region -or !$S3Prefix -or !$S3AccountId) { throw 'Specify the region, prefix and AWS account.' }
+        if ($S3Format -eq "json") {
+            Write-Warning "S3 readers can see sensitive settings in JSON backups. Use -S3Format encrypted for TenuVault encryption."
+        }
+        @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey; format=$S3Format.ToLowerInvariant() }
+    }
 }
 function Install-OrRemoveService {
     $name = "TenuVaultBackup-$TenantId"
@@ -407,14 +875,25 @@ function Install-OrRemoveService {
     if ($Remove) {
         if ($existing) { Remove-Registration }
         Remove-ServiceFiles
-        if (!(Get-TenantServices | Where-Object { $_.Name -ne $name }) -and (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
+        if (!(Get-TenantServices | Where-Object { $_.Name -ne $name }) -and (Get-ScheduledTask | Where-Object { $_.TaskPath -eq '\' -and $_.TaskName -eq $taskName })) {
             Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false
         }
         Write-Output "Kept encrypted data in $root."
         return
     }
+    Assert-ServiceRecovery $root $existing
+    if ($EnableRoles -or $ResetAccess) {
+        $administrator = Resolve-OperatorGroupSid $AdministratorGroup
+        Assert-OperatorGroup $administrator
+        if ($existing) {
+            if ($deploymentArguments.Count) { throw 'Change access separately from deployment options.' }
+            Set-RoleAccess $administrator
+            return
+        }
+        if ($ResetAccess -or $KeepOperatorAccess) { throw 'This access change requires an installed service.' }
+    }
     if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
-    if (!$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
+    if (!$OperatorGroup -and !$EnableRoles) { throw 'Specify a trusted Windows operator group.' }
     if ($AwsProfile -and $AwsProfile -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid AWS profile.' }
     if ($AwsConfigFile -and !$AwsConfigFile.StartsWith($programFiles + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Use an administrator-controlled AWS config file under Program Files.' }
     if ($AwsConfigFile) {
@@ -424,12 +903,11 @@ function Install-OrRemoveService {
         }
     }
     if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
-    if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
-    if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
-    if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
-    $sid = Resolve-OperatorGroupSid $OperatorGroup
+    $targets = @(Get-CopyDestinations (Join-Path $root 'Backups'))
+    $sid = if ($OperatorGroup) { Resolve-OperatorGroupSid $OperatorGroup } else { $administrator }
     Assert-OperatorGroup $sid
-    if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
+    if ($existing) { throw 'Remove the existing service before changing its deployment settings.' }
+    if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
     $admin = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
@@ -437,10 +915,12 @@ function Install-OrRemoveService {
     foreach ($principal in @($admin, [Security.Principal.SecurityIdentifier]'S-1-5-18')) {
         $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
     }
+    $savedRoles = $false
     if (Test-Path $root) {
         $directory = Get-Item -LiteralPath $root -Force
         if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
+        $savedRoles = Assert-DatabaseMode $root ([bool]$EnableRoles)
         Set-Acl -LiteralPath $root -AclObject $acl
         Reset-ServiceContents $root $admin
     } else {
@@ -448,16 +928,22 @@ function Install-OrRemoveService {
             [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
         } else { [void][IO.Directory]::CreateDirectory($root,$acl) }
     }
-    if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
     [void](New-Item $bin -ItemType Directory)
     $registered = $false
+    $snapshot = Join-Path $root ('install-' + [Guid]::NewGuid())
+    $entries = $null
     try {
+        Assert-SnapshotSpace $root
         Copy-ServiceFiles $bin
+        Wait-ServiceWorkers $bin
+        $entries = Save-ServiceData $root $snapshot
+        Write-ServiceRecovery $snapshot $entries $null $null
         $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
+        if ($EnableRoles) { $line += ' roles' }
         # Omit the password for the virtual service account.
         $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
             Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
-            StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+            StartMode='Disabled'; DesktopInteract=$false; StartName="NT SERVICE\$name"
         }
         if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
         $registered = $true
@@ -473,26 +959,54 @@ function Install-OrRemoveService {
         foreach ($rule in $historyAcl.Access) {
             if (!$rule.IsInherited) { $historyAcl.RemoveAccessRuleSpecific($rule) }
         }
-        if (!$AzureStorageAccount) {
+        if (!$AzureStorageAccount -and !$EnableRoles) {
             $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
         }
         Set-Acl -LiteralPath $history -AclObject $historyAcl
-        $target = $null
-        if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
-        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
-        $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
+        $config = @{ account=$AzureStorageAccount; destinations=$targets; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress -Depth 4
         [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
+        if ($EnableRoles) { Set-AccessDeployment (Join-Path $root 'deployment.json') $administrator '' ([bool]$savedRoles) }
         & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot configure service recovery.' }
+        Start-ServiceGeneration $snapshot auto
         Start-CheckedService
+        if ($EnableRoles) { Assert-RoleAccess $line $history $sid }
         Register-UpdateTask
     } catch {
-        if ($registered) { Remove-Registration }
-        Remove-ServiceFiles
+        $failure = $_
+        try {
+            if ($registered) {
+                Protect-ServiceRollback $snapshot
+                Remove-Registration
+                Restore-ServiceData $entries
+                Move-ServiceRecovery $snapshot 'rollback.json' 'rollback.started.json'
+                Complete-ServiceRecovery $snapshot 'Installation rollback'
+            }
+            Remove-ServiceFiles
+        } catch { throw "$failure Installation rollback failed. $_ $(Get-ServiceRecoverySteps $snapshot)" }
+        if ($entries | Where-Object { $_.Retained }) { throw "$failure New service data was preserved at $snapshot." }
+        if (Test-Path -LiteralPath $snapshot) { Remove-ServiceSnapshot $snapshot }
         throw
     }
+    Complete-ServiceRecovery $snapshot 'Service change'
+    Remove-ServiceSnapshot $snapshot
+    if ($savedRoles) { Write-Output "Recorded an access reset adding $AdministratorGroup as Administrator. Existing assignments were retained." }
     Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
 }
 
+if ($EnableRoles -or $ResetAccess) {
+    $change = if ($ResetAccess) { "Add $AdministratorGroup as Administrator and retain existing assignments" }
+        elseif ($KeepOperatorAccess) { "Enable roles with $AdministratorGroup as Administrator and retain all operator permissions through the service" }
+        else { "Enable roles with $AdministratorGroup as Administrator and remove previous operator access" }
+    if ($EnableRoles) { $change += ". Reinstalling over saved roles records an access reset and retains existing assignments" }
+    if (!$PSCmdlet.ShouldProcess("TenuVaultBackup-$TenantId",$change)) { return }
+} elseif ($PSBoundParameters['Confirm'] -or $WhatIfPreference -or $ConfirmPreference -in @('Low','Medium')) {
+    # Preserve unattended updates and ordinary installs unless confirmation was requested.
+    $change = if ($Remove) { 'Remove service' } elseif ($Update -or $UpdateAll) { 'Update service' } else { 'Install service' }
+    $target = if ($UpdateAll) { 'All TenuVault backup services' } else { "TenuVaultBackup-$TenantId" }
+    if (!$PSCmdlet.ShouldProcess($target,$change)) { return }
+}
+$ConfirmPreference = 'None'
 if (!$Remove) { Assert-InstallPath }
 # Serialize task, manual changes and last-service removal across Windows sessions.
 $lockPath = Join-Path $programFiles 'TenuVaultBackup.lock'

@@ -7,6 +7,15 @@ import { isFailedItemBackup } from "./backup-names"
  * /api/detect-drifts route, the background scan in the main process and the drift page.
  */
 
+/** The exact saved policy and, for replacement, live state reviewed in the Drift wizard.
+ * A null live hash means Graph confirmed absence. A copy does not inspect a live target. */
+export interface DriftRestoreReview {
+  path: string
+  sourceId: string
+  sourceHash: string
+  liveHash?: string | null
+}
+
 export interface DriftChange {
   /** Path of the changed property, such as settings[<definition ID>].settingInstance.choiceSettingValue.value. */
   field: string
@@ -53,6 +62,8 @@ export interface Drift {
    * for modified and deleted items (what a revert restores), in the comparison for added items.
    */
   backupFile?: string
+  /** The baseline has readable Intune assignments the restore wizard can review. */
+  reviewAssignments?: true
   changes?: DriftChange[]
   /**
    * Why the backed-up version cannot be created again, which blocks Recreate and Restore as copy:
@@ -126,7 +137,7 @@ export interface SettingNames {
 export interface DriftResult {
   /** Inventory folders requiring bounded index comparison, including in generated reports. */
   largeFolders?: string[]
-  /** Verified companion pair when a report compares a mixed run. */
+  /** Verified companion pair for the separate inventory comparison of a mixed run. */
   inventoryBackups?: { baseline: string; comparison: string; baselineByFolder?: Record<string, string> }
   profile?: string
   baselineByFolder?: Record<string, string>

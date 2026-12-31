@@ -199,6 +199,11 @@ export class DirectoryRestoreService {
     const area = folder === "Users" || folder === DEVICE_REVIEW_FOLDER ? "usersAndDevices" : "groups"
     if (!setting?.enabled || setting.access !== "restore" || setting.areas[area] !== true) fail(`Enable Entra ID and the ${folder} area with Backup and restore access before restoring.`)
   }
+  savedPath(tenant: string, id: string) {
+    const { run } = this.load(tenant, id)
+    if (run.id !== id || restoreTenantKey(run.tenant) !== restoreTenantKey(tenant) || !run.source?.path) fail("This directory preview is unavailable.")
+    return run.source!.path
+  }
   private load(tenant: string, id: string): DirectoryPage {
     if (!isGuid(id)) fail("Select a saved directory preview.")
     const raw = this.store.get(key(tenant, id))

@@ -1,4 +1,5 @@
 import { managedAudit } from "../src/main/managed-backup/audit"
+import { submitDesktopAudit } from "../src/main/managed-backup/client"
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
@@ -8,7 +9,7 @@ import { BackupEngine } from "../src/main/backup/engine"
 import { POST as auditLogs } from "../src/portal/app/api/audit/logs/route"
 import { AuditContainerMissingError, AuditStorageService } from "../src/portal/lib/audit/storage"
 import { auditExportCSV, auditExportJSON } from "../src/portal/lib/audit/export"
-import { pendingEvents, setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
+import { pendingEvents, queueEvent, setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
 import { createAuditLogger } from "../src/portal/lib/audit/logger"
 import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditLogEntry } from "../src/portal/lib/audit/types"
 import { graphCaller, Restorer, type GraphCall } from "../src/portal/lib/policies/graph-restore"
@@ -819,6 +820,61 @@ it("replays Windows service events once after restart and lost acknowledgments",
   const records = await remote.service.queryAllLogs(dateFilter)
   expect(records.map(row => row.eventType).sort()).toEqual(["BACKUP_COMPLETED", "BACKUP_STARTED"])
   expect(records.every(row => row.job?.operationId === run.id && row.details?.source === "windows-service")).toBe(true)
+})
+
+it("retries an oversized desktop restore with the same item prefix and keeps its full counts in shared history", async () => {
+  const remote = storage(), gap = vi.fn()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "", graph: async () => "" }
+  const service = managedAudit(memoryStore(), tenantId, storageAccountName, "1.0", fetch, () => reader)
+  setAuditOutboxStore(memoryStore())
+  const value = job(Array.from({ length: 500 }, () => ({
+    folder: "DeviceConfigurations", outcome: "updated", sourceId: randomUUID(), targetId: randomUUID(),
+  })))
+  value.counts = { updated: 500 }
+  queueEvent(storageAccountName, { ...input(value), id: randomUUID(), timestamp: new Date().toISOString(),
+    result: AuditResult.SUCCESS, severity: AuditSeverity.INFO, user: { ...binding.user, name: "王".repeat(80), tenantId },
+    context: { ipAddress: "", userAgent: "" } })
+  const original = pendingEvents(storageAccountName)[0]!
+  const send = vi.fn(async (entry: AuditLogEntry) => {
+    await service.desktop(entry, "S-1-5-21-1122")
+    if (send.mock.calls.length === 1) throw new Error("Lost service reply")
+  })
+  await expect(submitDesktopAudit(storageAccountName, original, send, gap)).rejects.toThrow("Lost service reply")
+  expect(pendingEvents(storageAccountName)[0]?.job?.items).toHaveLength(500)
+  await submitDesktopAudit(storageAccountName, pendingEvents(storageAccountName)[0]!, send, gap)
+  expect(send.mock.calls[0]).toEqual(send.mock.calls[1])
+  expect(Buffer.byteLength(JSON.stringify(send.mock.calls[0]![0]))).toBeLessThanOrEqual(60_000)
+  expect(gap).not.toHaveBeenCalled()
+  expect(pendingEvents(storageAccountName)).toEqual([])
+  const entries = await remote.service.queryAllLogs(dateFilter)
+  expect(entries).toHaveLength(1)
+  const saved = entries[0]!.job!
+  expect(saved).toMatchObject({ counts: value.counts, detailsIncomplete: true })
+  expect(saved.items!.length).toBeGreaterThan(100)
+  expect(saved.items!.length).toBeLessThan(500)
+  expect(saved.items).toEqual(original.job!.items!.slice(0, saved.items!.length))
+})
+
+it("sends counts alone when no item fits and quarantines an oversized root", async () => {
+  const store = memoryStore(), gap = vi.fn(), send = vi.fn(async (_entry: AuditLogEntry) => {})
+  setAuditOutboxStore(store)
+  const changes = Array.from({ length: 160 }, () => ({ operation: "update" as const, catalogVerified: true as const,
+    settingDefinitionId: "device_" + "a".repeat(200) }))
+  const value = job([{ folder: "ConfigurationPolicies", outcome: "updated", planned: changes, applied: changes }])
+  value.counts = { updated: 1 }
+  const entry = { ...input(value), id: randomUUID(), timestamp: new Date().toISOString(),
+    result: AuditResult.SUCCESS, severity: AuditSeverity.INFO, user: { ...binding.user, tenantId }, context: { ipAddress: "", userAgent: "" } }
+  queueEvent(storageAccountName, entry)
+  await submitDesktopAudit(storageAccountName, pendingEvents(storageAccountName)[0]!, send, gap)
+  expect(send.mock.calls[0]![0].job).toMatchObject({ counts: value.counts, items: [], detailsIncomplete: true })
+  expect(gap).not.toHaveBeenCalled()
+  const oversized = { ...entry, id: randomUUID(), tags: ["x".repeat(60_000)] }
+  queueEvent(storageAccountName, oversized)
+  await expect(submitDesktopAudit(storageAccountName, oversized, send, gap)).rejects.toThrow()
+  expect(send).toHaveBeenCalledOnce()
+  expect(gap).toHaveBeenCalledOnce()
+  expect(store.keys().some(key => key.includes(".quarantine."))).toBe(true)
+  expect(pendingEvents(storageAccountName)).toEqual([])
 })
 
 it("previews root entry counts and keeps the root discoverable after a detail deletion fails", async () => {

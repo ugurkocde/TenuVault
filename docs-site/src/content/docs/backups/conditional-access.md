@@ -3,7 +3,7 @@ title: "Entra ID: Conditional Access backups"
 description: Back up, restore and detect drift in Entra Conditional Access policies, named locations and authentication strengths, and the permissions each step needs.
 faq:
   - question: "Does TenuVault back up Conditional Access policies?"
-    answer: "Yes, as an opt-in service. Turn on Entra Conditional Access for the tenant in Settings, under Services and permissions. TenuVault then backs up Conditional Access policies, named locations and custom authentication strengths with every backup, keeps them as long as your retention allows, and compares them between backups like Intune policies."
+    answer: "Yes, as an opt-in service. In Settings > Services and permissions, choose the tenant and turn on Conditional Access in the row below Entra ID. TenuVault then backs up Conditional Access policies, named locations and custom authentication strengths with every backup, keeps them as long as your retention allows, and compares them between backups like Intune policies."
   - question: "Which permissions does a Conditional Access backup need?"
     answer: "Backups need the delegated Policy.Read.All permission, which the TenuVault setup script already requests. Restores additionally need Policy.ReadWrite.ConditionalAccess, which the script adds only with -IncludeConditionalAccessRestore. Your account also needs an Entra role: Security Reader or Global Reader to back up, Conditional Access Administrator or Security Administrator to restore."
   - question: "Can a restore lock admins out?"
@@ -26,13 +26,20 @@ The users, groups and apps a policy points to are saved as references; the objec
 
 ## Turn it on
 
-Conditional Access is a separate service, off for every tenant until you turn it on, so an update never adds Entra policies to your backups unasked.
+Conditional Access is off by default. You can turn it on independently of Entra ID.
 
-1. Open **Settings** > **Services and permissions**.
-2. Choose the tenant and select **Include in backups** for **Entra Conditional Access**.
-3. Check the badges next to it: **Backup** and **Restore** say whether the tenant's app registration has the permissions each needs, and which one is missing.
+1. Open **Settings** > **Services and permissions** and choose the tenant.
+2. Under **Backup services**, turn on **Conditional Access** in the row below **Entra ID**.
+3. Expand **Areas and access** on the **Conditional Access** row. Check the **Backup** and **Restore** columns for each area.
 
-While the service is on but the app registration cannot read it, backups leave the three types out and name the missing permission in the backup log; they do not fail.
+<figure class="docs-screenshot" data-focus="76.81 38.95 18.61 3.51">
+  <a href="/images/screenshots/backup-conditional-access.webp" aria-label="Open full-size screenshot of the Conditional Access row under Backup services">
+    <img src="/images/screenshots/backup-conditional-access.webp" alt="The expanded Conditional Access row shows backup and restore permissions for named locations, authentication strengths and policies." width="2880" height="2280" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Expand Areas and access on the Conditional Access row to compare backup and restore permissions for all three types. The results here are examples.</figcaption>
+</figure>
+
+If the app registration lacks read access, backups skip these three types and name the missing permission in the backup log. The backup continues.
 
 ## Permissions
 
@@ -41,20 +48,17 @@ While the service is on but the app registration cannot read it, backups leave t
 | Back up and detect drift | `Policy.Read.All` (requested by default) | Security Reader, Global Reader, Conditional Access Administrator or Security Administrator |
 | Restore | `Policy.Read.All` and `Policy.ReadWrite.ConditionalAccess` (opt-in) | Conditional Access Administrator or Security Administrator |
 
-To allow restores in a tenant you already connected, add the permission to its existing TenuVault app registration and grant admin consent. That needs a Global Administrator, Privileged Role Administrator, Cloud Application Administrator or Application Administrator. **Services and permissions** offers both ways:
+To request restore access, open **Areas and access** for **Conditional Access** and set **Access to request** to **Backup and restore**. This choice grants no permissions. If you use the TenuVault app, select **Review TenuVault app permission packs**.
 
-* **Open API permissions in Entra**, then **Add a permission** > **Microsoft Graph** > **Delegated permissions** > `Policy.ReadWrite.ConditionalAccess`, and **Grant admin consent**.
-* **Copy Azure CLI commands**, filled in with the tenant and app registration:
+For your own app registration, a Global Administrator, Privileged Role Administrator, Cloud Application Administrator or Application Administrator must grant admin consent. Select [**Add in the app**](/getting-started/app-registration/#add-a-service-an-area-or-restore-access) to review and approve missing permissions. Expand **More options** for manual steps.
 
-```bash
-az login --tenant <tenant ID> --allow-no-subscriptions
-az ad app permission add --id <application (client) ID> --api 00000003-0000-0000-c000-000000000000 --api-permissions ad902697-1014-4ef5-81ef-2b4301988e8c=Scope
-az ad app permission admin-consent --id <application (client) ID>
-```
+* Under **Registration in Entra**, select **Open API permissions in Entra**, then **Add a permission** > **Microsoft Graph** > **Delegated permissions** > `Policy.ReadWrite.ConditionalAccess`. Review all pending permissions first because **Grant admin consent** approves the full set.
+* Under **Azure CLI commands**, select **Copy Azure CLI commands** for this tenant and registration. Review the [CLI requirements and consent safeguards](/security/permissions/#check-what-the-app-registration-allows) before running them.
+* Open **Text for your administrator** to copy a request for the missing permissions.
 
-Do not run `New-TenuVaultDesktopApp.ps1` again for this: it always creates a new app registration. Use its `-IncludeConditionalAccessRestore` switch only when you set up a new one.
+Do not run `New-TenuVaultDesktopApp.ps1` again to add access. It always creates a new app registration. Use its `-IncludeConditionalAccessRestore` switch only when you set up a new one.
 
-Then select **Check again** under **Services and permissions**. TenuVault reads the permissions from the sign-in it already has, so it asks Microsoft for nothing new. It cannot see roles you can activate with Privileged Identity Management until you activate them, so a restore your role does not allow is still refused by Microsoft, with a message that names the role.
+After approval, select **Check again** under **Services and permissions** to refresh permissions. If you use Privileged Identity Management, activate the required role before restoring. Microsoft can still refuse a restore if your role lacks access. The message names the required role.
 
 ## How restores stay safe
 

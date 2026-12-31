@@ -857,7 +857,8 @@ await check("settings sidebar switches sections and names the section in the URL
   await go("#/portal/settings", "Storage and recovery")
   const nav = `document.querySelector('nav[aria-label="Settings sections"]')`
   assert(await waitForCondition(`${nav}?.querySelectorAll("a").length === 10`), "settings sidebar does not list ten sections")
-  assert(await evaluate(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
+  // The sidebar is already on screen from the previous check, so wait for the section to switch.
+  assert(await waitForCondition(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
   await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background backups").click()`)
   assert(await waitForText("Keep backups for"), "background section did not appear after clicking its sidebar entry")
   assert(await evaluate(`location.hash === "#/portal/settings?section=background"`), "section not named in the URL")
@@ -1154,14 +1155,36 @@ await check("several tenants get the overview, switcher and schedule tab", async
   await screenshot("09-schedule-cloud")
 })
 
-await check("secondary copies expose offline recovery and AWS destination settings", async () => {
+await check("backup guide opens scope with disabled areas and the installer boundary", async () => {
+  await go("#/portal/backup", "Backup History")
+  const guide = `[...document.querySelectorAll('details')].find(d => d.querySelector("summary")?.textContent === "Set up backups and practice recovery")`
+  assert(await waitForCondition(`!!${guide}`), "backup guide missing")
+  await evaluate(`(() => {
+    const guide = ${guide}
+    guide.open = true
+    guide.querySelector("button").click()
+  })()`)
+  const preset = `document.querySelectorAll('[role="dialog"] input[name="backup-scope"]')[1]`
+  assert(await waitForCondition(`!!${preset}`), "manual scope did not open")
+  await evaluate(`${preset}.click()`)
+  assert(await waitForText("Off in Services and permissions") && await waitForText("macOS PKG"), "scope does not explain disabled services and installer limits")
+  await screenshot("09-scope-guide")
+  await evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Cancel').click()`)
+  assert(await waitForCondition(`!document.querySelector('[role="dialog"]')`), "backup dialog stayed open")
+})
+
+await check("Community keeps secondary recovery available without paid setup", async () => {
   await go("#/portal/settings?section=storage", "Storage and recovery")
   await evaluate(`[...document.querySelectorAll('nav[aria-label="Settings sections"] a')].find(a => a.textContent.trim() === "Storage and recovery").click()`)
-  assert(await waitForText("Open encrypted copy"), "offline recovery missing")
-  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
-  assert(await waitForText("AWS account ID") && await waitForText("Review S3 destination"), "S3 configuration missing")
-  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Recover from Amazon S3")).click()`)
-  assert(await waitForText("Review and import from S3") && await waitForText("Read-only recovery"), "read-only recovery missing")
+  assert(await waitForText("Recover a backup"), "recovery missing")
+  if (!licenseKey) {
+    assert(await waitForText("You can still recover existing copies"), "Community plan requirements missing")
+    assert(await evaluate(`![...document.querySelectorAll("#secondary-copies button")].some(b => b.innerText.trim() === "Amazon S3")`), "Community offered S3 enrollment")
+  }
+  assert(await waitForText("Recover without Microsoft sign-in"), "offline recovery entry missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Recover a backup").click()`)
+  assert(await waitForText("Verify recoverability") && await waitForText("Review and import locally") && await waitForText("Import recovery index"), "read-only recovery missing")
+  assert(await evaluate(`[...document.querySelectorAll("select option")].some(o => o.value === "disk" && o.textContent === "File on disk")`), "offline recovery missing")
 })
 
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {

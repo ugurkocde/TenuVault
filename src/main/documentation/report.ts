@@ -24,7 +24,10 @@ export function prepareReport(format: DocumentFormat, branding?: PdfBranding) {
 
 export function createReportText(mode: "paragraph" | "value") {
   const paragraph = mode === "paragraph"
-  const limit = paragraph ? 25_000 : 60_000
+  // Live documents count both the label and the value of every setting.
+  // Budget for 160,000 rows, with a separate cap on the actual text.
+  const limit = paragraph ? 25_000 : 320_000
+  const maxCharacters = paragraph ? 2_000_000 : 12_000_000
   let count = 0
   let characters = 0
   let lines = 0
@@ -32,7 +35,7 @@ export function createReportText(mode: "paragraph" | "value") {
     if (++count > limit || value.length > MAX_VALUE_LENGTH) throw new DocumentationError("Report is too large. Select fewer sections.")
     const text = value.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").replace(/(?!\n)[\p{Cc}\p{Cs}\ufffe\uffff]/gu, "�")
     characters += text.length
-    if (characters > 2_000_000 || text.length > MAX_VALUE_LENGTH) throw new DocumentationError("Report is too large. Select fewer sections.")
+    if (characters > maxCharacters || text.length > MAX_VALUE_LENGTH) throw new DocumentationError("Report is too large. Select fewer sections.")
     // Several live values can share a line, so only their explicit breaks count.
     lines += text.split("\n").length - (paragraph ? 0 : 1)
     if (lines > 40_000) throw new DocumentationError("Report has too many lines. Select fewer sections.")
@@ -40,8 +43,9 @@ export function createReportText(mode: "paragraph" | "value") {
   }
 }
 
-export function checkReportOutput(bytes: Buffer, format: DocumentFormat) {
-  if (!bytes.length || bytes.length > 32 * 1024 * 1024 || (format === "pdf" && bytes.toString("latin1", 0, 5) !== "%PDF-")) {
+export function checkReportOutput(bytes: Buffer, format: DocumentFormat, live = false) {
+  const limit = (live ? 128 : 32) * 1024 * 1024
+  if (!bytes.length || bytes.length > limit || (format === "pdf" && bytes.toString("latin1", 0, 5) !== "%PDF-")) {
     throw new DocumentationError("Invalid report size. Select fewer sections.")
   }
   return bytes

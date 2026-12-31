@@ -1,3 +1,5 @@
+import { ACCESS_ERRORS } from "../../../shared/managed-access"
+import { executionMetadata, historyViewFor } from "../../api/execution-metadata"
 import { createHmac } from "node:crypto"
 import { redactAuditActor, resolveIncludeActor } from "../../../shared/notifications/actors"
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
@@ -65,6 +67,18 @@ export function channelsOf(deps: FeatureDeps, tenantId: string): Stored<ChannelR
 
 export function rulesOf(deps: FeatureDeps, tenantId: string): Stored<RuleRecord>[] {
   return deps.records.list<RuleRecord>(DOMAINS.notificationRules, tenantId)
+}
+
+function usesHistory(entry: OutboxRecord) {
+  if (entry.origin) return entry.origin === "history"
+  // Older mass-change alerts could come from either source. Keep the old
+  // restriction when the origin is unknown, even if no view was recorded.
+  return entry.historyView !== undefined || entry.envelope.type === MASS_CHANGE_EVENT || entry.envelope.type === "drift.detected"
+}
+
+export function visibleOutbox(deps: FeatureDeps, tenantId: string, entries = outboxOf(deps, tenantId)) {
+  const view = historyViewFor(tenantId)
+  return entries.filter(entry => !usesHistory(entry) || entry.historyView === view)
 }
 
 export function outboxOf(deps: FeatureDeps, tenantId: string): Stored<OutboxRecord>[] {
@@ -202,12 +216,14 @@ export async function emitBackupMassChange(deps: FeatureDeps, tenant: string, co
     }, backup)
     return envelope ? [{ envelope, alertIds: [rule.id] }] : []
   })
-  await emitAlertPlan(deps, tenant, rules, channelsOf(deps, tenant), plan)
+  await emitAlertPlan(deps, tenant, rules, channelsOf(deps, tenant), plan, { origin: "history" })
 }
+
+type EmitOptions = NotificationOptions & { origin?: OutboxRecord["origin"]; channelIds?: string[]; deferFlush?: boolean }
 
 async function emitAlertPlan(
   deps: FeatureDeps, tenant: string, rules: Stored<RuleRecord>[], channels: Array<Stored<ChannelRecord>>,
-  plan: ReturnType<typeof planChangeAlerts>, options: NotificationOptions & { deferFlush?: boolean } = {},
+  plan: ReturnType<typeof planChangeAlerts>, options: EmitOptions,
 ): Promise<number> {
   let enqueued = 0
   for (const { envelope, alertIds } of plan) {
@@ -231,11 +247,11 @@ export interface EmitResult {
   coveredChannelIds: string[]
 }
 
-export async function emit(deps: FeatureDeps, tenantId: string, envelope: NotificationEnvelope, options: NotificationOptions & { channelIds?: string[]; deferFlush?: boolean } = {}): Promise<number> {
+export async function emit(deps: FeatureDeps, tenantId: string, envelope: NotificationEnvelope, options: EmitOptions = {}): Promise<number> {
   return (await emitDetailed(deps, tenantId, envelope, options)).created
 }
 
-export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope: NotificationEnvelope, options: NotificationOptions & { channelIds?: string[]; deferFlush?: boolean } = {}): Promise<EmitResult> {
+export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope: NotificationEnvelope, options: EmitOptions = {}): Promise<EmitResult> {
   const tenant = tenantId.toLowerCase()
   const channels = channelsOf(deps, tenant)
   const selected = options.channelIds ?? matchingChannelIds(rulesOf(deps, tenant), channels, envelope)
@@ -261,6 +277,8 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
       pruneOutbox(deps, tenant, existing, given, toQueue)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
+          origin: options.origin ?? "personal",
+          historyView: options.origin === "history" ? historyViewFor(tenant) : undefined,
           channelId: channel.id,
           channelTitle: channel.title,
           eventId: envelope.eventId,
@@ -333,6 +351,18 @@ export async function flushNotificationOutboxes(deps: FeatureDeps, signal: Abort
   await untilAborted(Promise.allSettled(running), signal)
 }
 
+// Start with an empty context so a flush triggered by a governed request
+// cannot inherit its old view if the service has since left roles mode.
+async function deliveryView(deps: FeatureDeps, tenant: string) {
+  const background = deps.background
+  if (!background) return { view: historyViewFor(tenant) }
+  try {
+    return await executionMetadata.run({}, () => background(tenant, "history.read", async () => ({ view: historyViewFor(tenant) })))
+  } catch (error) {
+    return error instanceof Error && error.message === ACCESS_ERRORS.denied ? "denied" : "unavailable"
+  }
+}
+
 /**
  * Attempts every due pending intent of a tenant, oldest first. Failures reschedule with backoff.
  * A syslog collector can take seconds per event or not answer at all, so each syslog channel has
@@ -349,8 +379,22 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   sending.set(deps, inFlight)
   const throttled = new Set<string>()
   const now = deps.now()
-  const dueNow = () => outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= deps.now().getTime())
-  const due = dueNow()
+  // Check all pending comparisons together, including deliveries in backoff.
+  // A service outage leaves them queued but must not stop personal alerts.
+  let entries = outboxOf(deps, tenant)
+  const pendingHistory = (entry: Stored<OutboxRecord>) => entry.state === "pending" && usesHistory(entry) && !inFlight.has(entry.id)
+  const checkHistory = entries.some(pendingHistory)
+  const access = checkHistory ? await deliveryView(deps, tenant) : "unavailable"
+  if (checkHistory) entries = outboxOf(deps, tenant)
+  const allowed = (entry: OutboxRecord) => !usesHistory(entry) ||
+    (typeof access === "object" && entry.historyView === access.view)
+  const refused = access === "unavailable" ? [] : entries.filter(entry => pendingHistory(entry) && !allowed(entry))
+  if (refused.length) deps.records.batch(() => {
+    for (const entry of refused) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id,
+      value => ({ ...value, state: "failed", lastError: ACCESS_ERRORS.denied }), { actor: null, reason: ACCESS_ERRORS.denied })
+  })
+  const dueNow = (records = outboxOf(deps, tenant)) => records.filter(entry => entry.state === "pending" && allowed(entry) && Date.parse(entry.nextAttemptAt) <= deps.now().getTime())
+  const due = dueNow(entries)
   for (const [channelKey, until] of cooldown) {
     if (until <= now.getTime()) cooldown.delete(channelKey)
   }
@@ -385,7 +429,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       // Graph backed channels pause while signed out instead of burning their attempts.
       if (channel.kind === "email" && !deps.actor(tenant)) continue
       // Another event may have taken the place of this one while the queue was busy.
-      if (channel.kind === "syslog" && outboxOf(deps, tenant).find((candidate) => candidate.id === entry.id)?.state !== "pending") continue
+      if ((channel.kind === "syslog" || usesHistory(entry)) && outboxOf(deps, tenant).find((candidate) => candidate.id === entry.id)?.state !== "pending") continue
       // The request of this attempt, so the Deliveries view shows what went out even if settings change meanwhile.
       const webhookSentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : {}
       inFlight.add(entry.id)
@@ -463,7 +507,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   const results = await Promise.allSettled(started)
   const failure = results.find((result) => result.status === "rejected")
   if (failure) throw failure.reason
-  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: orphaned })
+  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: orphaned + refused.length })
 }
 
 async function untilAborted(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {
@@ -974,7 +1018,7 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 
 export type WatcherPushResult =
   | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
-  | { ok: false; error: string; status: number }
+  | { ok: false; error: string; status: number; needsAdministrator?: boolean; accessUnverified?: boolean }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 
@@ -1087,6 +1131,7 @@ export function saveWatcherSync(deps: FeatureDeps, tenantId: string, change: Par
 const pushQueues = new Map<string, Promise<unknown>>()
 
 interface WatcherWriteOptions {
+  automatic?: boolean
   requireOwnership?: boolean
   paused?: boolean
   bindings?: WatcherBindings
@@ -1108,6 +1153,16 @@ export function pushWatcherAlerts(deps: FeatureDeps, tenantId: string, actor: st
 }
 
 async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor: string | null, options: WatcherWriteOptions): Promise<WatcherPushResult> {
+  // Keep the connection captured at enqueue time, but check rights when this write reaches the front.
+  if (options.automatic) {
+    try {
+      if (!await deps.canEditConfig(tenantId)) return { ok: false, status: 403, needsAdministrator: true,
+        error: "An Administrator must update the Azure watcher. Until then, it will keep sending the previous alerts." }
+    } catch {
+      return { ok: false, status: 503, accessUnverified: true,
+        error: "TenuVault could not verify your access. The Azure watcher is still sending the previous alerts. Save again or update the watcher later to apply your changes." }
+    }
+  }
   const fail = (error: string, status = 400): WatcherPushResult => {
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)
     return { ok: false, error, status }
@@ -1157,7 +1212,7 @@ export async function syncWatcherAlerts(deps: FeatureDeps, tenantId: string, act
   const mustPause = pauseWhenEmpty && document.state === "paused"
   if (!mustPause && (!licensed || !watch.watcherAlertsSync?.auto)) return null
   if (watcherAlertsHash(document) === watch.watcherAlertsSync?.pushedHash) return null
-  return writeWatcherAlerts(deps, tenantId, actor)
+  return writeWatcherAlerts(deps, tenantId, actor, { automatic: true })
 }
 
 /**
@@ -1300,7 +1355,7 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
 /** Sends a failed delivery again: back to pending with fresh attempts, then flushed. */
 export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxId: string, actor: string | null): Promise<Stored<OutboxRecord> | null> {
   const tenant = tenantId.toLowerCase()
-  const entry = outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId)
+  const entry = visibleOutbox(deps, tenant).find((candidate) => candidate.id === outboxId)
   if (!entry || entry.state !== "failed") return null
   const syslog = channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog"
   deps.records.batch(() => {

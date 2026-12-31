@@ -1,5 +1,5 @@
 import { LiveDocumentation, type SavedFileHandler } from "./live"
-import type { LiveProgress } from "../../shared/documentation"
+import type { LiveExportProgress, LiveProgress } from "../../shared/documentation"
 import { DocumentationError } from "./errors"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
@@ -25,6 +25,8 @@ import { documentRequest, evidenceBatch, evidenceRequest, tenantSchema } from ".
 type Request = DocumentRequest | EvidenceRequest
 type Format = DocumentFormat | "zip"
 interface Context {
+  scheduledView?: (tenant: string, folders?: string[]) => Promise<string | undefined>
+  access?: (tenant: string, evidence: boolean, folders?: string[]) => Promise<void>
   deps: FeatureDeps
   appStore: KeyValueStore
   encrypted: boolean
@@ -77,12 +79,16 @@ export class DocumentationService {
     this.live = new LiveDocumentation(io)
     this.scheduler = new DocumentationScheduler({
       deps: io.deps, store: io.appStore, choose: io.folder, backupFolder: io.backupFolder,
-      authorize: async id => {
+      authorize: async (id, folders) => {
+        const view = io.scheduledView ? await io.scheduledView(id, folders) : await io.access?.(id, false, folders)
         if (!io.encrypted) throw new DocumentationError("Encrypted application storage is required for scheduled documentation.")
         const { tenant } = await this.bind(id, "schedule")
-        return JSON.stringify([tenant.storageAccountName, tenant.clientId])
+        // Preserve the existing direct binding. A change of projection also
+        // pauses publication, even if the profile can still read the folder.
+        return JSON.stringify([tenant.storageAccountName, tenant.clientId, ...(view ? [view] : [])])
       },
       read: async (id, backup, folders) => {
+        await io.access?.(id, false, folders)
         const binding = await this.bind(id, "schedule")
         return this.sources(binding, AbortSignal.timeout(300_000), ({ storage }) =>
           readDocument(storage, backup, folders, io.deps.now().toISOString(), io.deps.appVersion?.() ?? "unknown"))
@@ -142,11 +148,12 @@ export class DocumentationService {
     return this.withJob(key, tenants, (_, startProcessing) => run(startProcessing()))
   }
 
-  private async withJob<T>(key: string, tenants: string[], run: (signal: AbortSignal, startProcessing: () => AbortSignal) => Promise<T>): Promise<T> {
+  private async withJob<T>(key: string, tenants: string[], run: (signal: AbortSignal, startProcessing: () => AbortSignal) => Promise<T>,
+    timeout = 600_000): Promise<T> {
     if (this.jobs.has(key) || this.jobs.size >= 3) throw new DocumentationError("Another report is being prepared. Try again.")
     const job = new AbortController()
     this.jobs.set(key, { controller: job, tenants })
-    try { return await run(job.signal, () => AbortSignal.any([job.signal, AbortSignal.timeout(600_000)])) }
+    try { return await run(job.signal, () => AbortSignal.any([job.signal, AbortSignal.timeout(timeout)])) }
     finally { this.jobs.delete(key) }
   }
 
@@ -183,16 +190,23 @@ export class DocumentationService {
 
   async collect(input: string, workloads: unknown, job: string, progress: (event: LiveProgress) => void = () => {}) {
     const tenantId = tenantSchema.parse(input)
-    return this.running(one.parse(job), [tenantId], signal => this.live.collect(tenantId, workloads, job, signal, progress))
+    // Allow paged inventories and per-policy detail calls to outlive the
+    // normal rendering timeout. The selection lifetime starts after collection.
+    return this.withJob(one.parse(job), [tenantId], (_, startProcessing) =>
+      this.live.collect(tenantId, workloads, job, startProcessing(), progress), 30 * 60_000)
   }
 
-  async exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
+  async searchSettings(handle: string, query: unknown) {
+    return this.live.searchSettings(one.parse(handle), z.string().max(200).trim().min(1).parse(query))
+  }
+
+  async exportLive(handle: string, indexes: unknown, format: unknown, job: string, progress?: (event: LiveExportProgress) => void) {
     return this.withJob(one.parse(job), [this.live.tenantFor(one.parse(handle))], (signal, startProcessing) =>
-      this.live.save(handle, indexes, format, job, signal, startProcessing))
+      this.live.save(handle, indexes, format, job, signal, startProcessing, progress))
   }
 
   savedFile(handle: string, job: string, action: unknown, use: SavedFileHandler) {
-    const command = z.enum(["open", "send"]).parse(action)
+    const command = z.enum(["open", "send", "reveal"]).parse(action)
     return this.live.savedFile(one.parse(handle), one.parse(job), command, use)
   }
 
@@ -208,7 +222,7 @@ export class DocumentationService {
   cancel(id: string) {
     this.jobs.get(id)?.controller.abort()
     this.tickets.delete(id)
-    if (typeof id === "string" && id) this.live.clear(id)
+    if (typeof id === "string" && id) this.live.cancel(id)
   }
   clear(changedTenant?: string) {
     const tenant = isGuid(changedTenant) ? changedTenant.toLowerCase() : undefined
@@ -223,6 +237,7 @@ export class DocumentationService {
 
   private async check(ticket: Ticket, signal: AbortSignal) {
     signal.throwIfAborted()
+    await this.io.access?.(ticket.request.tenantId, "frameworks" in ticket.request, "folders" in ticket.request ? ticket.request.folders : undefined)
     const binding = await this.bind(ticket.request.tenantId, purpose(ticket.request))
     signal.throwIfAborted()
     if (ticket.expires <= this.io.deps.now().getTime() || ticket.identity !== binding.identity) throw stale()

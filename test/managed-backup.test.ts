@@ -22,6 +22,31 @@ it("treats a KMS key change as a different S3 copy location", () => {
 const tenant = randomUUID(), destination = randomUUID()
 const backup = "backup-2026-12-15-010000", large = "backup-large-2026-12-15-010000"
 const date = (time: string) => new Date("2026-12-15T" + time + ":00Z")
+
+it("keeps all three approvals distinct and drops only the unavailable one from a scheduled run", () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const additionalId = randomUUID(), thirdId = randomUUID()
+    const enrolled = new Set<string>([destination, additionalId, thirdId])
+    const policies = new SharedPolicies(db, {
+      authorize: () => "operator", plan: () => "pro", enrolled: (_, id) => enrolled.has(id),
+    }, () => date("00:10").getTime())
+    const draft = { schedule: { tenantId: tenant, enabled: true, frequency: "daily" as const, time: "01:00", timeZone: "UTC" },
+      secondaryId: destination, additionalId, thirdId, scope: { excluded: [] }, retentionDays: 60 }
+    for (const invalid of [{ secondaryId: null }, { additionalId: undefined }, { thirdId: destination }, { thirdId: additionalId },
+      { thirdId: "invalid" }, { thirdId: randomUUID() }]) {
+      expect(() => policies.save(tenant, 0, { ...draft, ...invalid })).toThrow("Destination unavailable")
+    }
+    policies.save(tenant, 0, draft)
+    expect(policies.deliveryDestinations(tenant)).toEqual([destination, additionalId, thirdId])
+    enrolled.delete(additionalId)
+    const run = policies.claim(tenant, date("01:00"))
+    expect(run).toMatchObject({ secondaryUnavailable: true, policy: { secondaryId: destination, additionalId: thirdId, thirdId: undefined } })
+    expect(policies.deliveryDestinations(tenant)).toEqual([destination, thirdId])
+    expect(policies.read(tenant)?.policy).toMatchObject({ secondaryId: destination, additionalId, thirdId })
+  } finally { db.close() }
+})
+
 it("defers blackout slots, ignores pre-enrollment slots and keeps the primary running after secondary removal", () => {
   const db = new DatabaseSync(":memory:")
   try {
@@ -105,7 +130,7 @@ it("normalizes retired workload choices, pauses empty selections and permits a r
     const retired = { ...policy, scope: { excluded: ["retired"] }, selection: { services: [...DEFAULT_SELECTION.services, "old"], areas: { old: ["removed"] } } }
     db.prepare("UPDATE policy_history SET policy=?").run(JSON.stringify(retired))
     expect(policies.read(tenant)?.policy.selection?.services).toEqual(DEFAULT_SELECTION.services)
-    expect(policies.deliveryDestination(tenant)).toBe(destination)
+    expect(policies.deliveryDestinations(tenant)).toEqual([destination])
     expect(() => policies.save(tenant, 1, { ...policy, scope: retired.scope })).toThrow("scope")
     db.prepare("UPDATE policy_history SET policy=?").run(JSON.stringify({ ...retired, selection: { services: ["old"] } }))
     expect(policies.read(tenant)?.policy.schedule.enabled).toBe(false)

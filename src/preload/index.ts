@@ -105,6 +105,14 @@ const bridge: TenuVaultPreloadBridge = {
   backups: {
     cancel: (jobId) => invoke("backups:cancel", jobId),
     importArchive: () => invoke("backups:importArchive"),
+    effectiveAccess: (tenant) => invoke("backups:effectiveAccess", tenant),
+    access: (tenant) => invoke("backups:access", tenant),
+    saveAccess: (tenant, expected, assignments) => invoke("backups:saveAccess", tenant, expected, assignments),
+    resolvePrincipal: (tenant, value) => invoke("backups:resolvePrincipal", tenant, value),
+    activity: (tenant, before) => invoke("backups:activity", tenant, before),
+    runManaged: (tenant) => invoke("backups:runManaged", tenant),
+    saveChannels: (tenant, channels) => invoke("backups:saveChannels", tenant, channels),
+    onAccessChanged: listener => subscribe<string>("backups:accessChanged", listener),
     disconnectManaged: tenant => invoke("backups:disconnectManaged", tenant),
     managed: (tenant, action) => invoke("backups:managed", tenant, action),
     copies: (tenant, action) => invoke("backups:copies", tenant, action),
@@ -121,7 +129,7 @@ const bridge: TenuVaultPreloadBridge = {
     verifyAzureStorage: (tenantId, clientId, storageAccountName, wizardId) =>
       invoke("backups:verifyAzureStorage", tenantId, clientId, storageAccountName, wizardId),
     scope: (tenantId) => invoke("backups:scope", tenantId),
-    setScope: (tenantId, scope) => invoke("backups:setScope", tenantId, scope),
+    setScope: (tenantId, scope, scopeVersion) => invoke("backups:setScope", tenantId, scope, scopeVersion),
     failedAttempts: (tenantId) => invoke("backups:failedAttempts", tenantId),
     liveRuns: (tenantId) => invoke("backups:liveRuns", tenantId),
     onFinished: (listener) => subscribe("backups:finished", listener),
@@ -200,7 +208,7 @@ const bridge: TenuVaultPreloadBridge = {
   updates: {
     status: () => invoke("updates:status"),
     check: () => invoke("updates:check"),
-    install: () => invoke("updates:install"),
+    install: (version) => invoke("updates:install", version),
     onChanged: (listener) => subscribe<UpdateStatus>("updates:changed", listener),
     whatsNew: () => invoke("updates:whatsNew"),
     markWhatsNewSeen: () => invoke("updates:markWhatsNewSeen"),
@@ -227,6 +235,8 @@ const bridge: TenuVaultPreloadBridge = {
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
   settingsTransfer: {
+    azureStatus: tenant => invoke("settings:azureStatus", tenant),
+    azure: (tenant, request) => invoke("settings:azure", tenant, request),
     joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),
     import: (appearance) => invoke("settings:import", appearance),
@@ -235,6 +245,7 @@ const bridge: TenuVaultPreloadBridge = {
   },
   documentation: {
     collect: (tenantId, workloads, job) => invoke("documentation:collect", tenantId, workloads, job),
+    searchSettings: (handle, query) => invoke("documentation:searchSettings", handle, query),
     onProgress: listener => subscribe("documentation:progress", listener),
     exportLive: (handle, indexes, format, job) => invoke("documentation:exportLive", handle, indexes, format, job),
     savedFile: (handle, job, action) => invoke("documentation:savedFile", handle, job, action),

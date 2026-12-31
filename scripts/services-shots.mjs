@@ -63,7 +63,7 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-services-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [process.env.SHOT_APP_PATH ?? desktopDir, "--proxy-server=http://127.0.0.1:1", `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
@@ -153,25 +153,28 @@ try {
       if (sidebarShots) health.services.forEach(service => { service.enabled = !(state === "entra-off" && service.id === "entra") })
       await main.evaluate(`Object.assign(globalThis.__marketingMock, { health: ${JSON.stringify(health)}, loading: ${state === "first-check"}, backup: ${JSON.stringify(incompleteBackupFixture)} })`)
       const route = sidebarShots ? (state === "entra-active" ? "#/portal/backup?service=entra" : "#/portal/backup") : state === "overview-intune-off" ? "#/portal/overview" : state === "dashboard-intune-off" ? "#/portal/dashboard" : (state === "tenants-intune-off" || state === "tenants-list-intune-off") ? "#/portal/tenants" : state === "schedule-intune-off" ? "#/portal/backup?tab=schedule" : state === "backup-list-intune-off" || state === "backup-incomplete" ? "#/portal/backup" : "#/portal/settings?section=services"
-      await send("Emulation.setDeviceMetricsOverride", { width: requestedWidth, height: requestedHeight || (sidebarShots ? 1700 : 1100), deviceScaleFactor: 1, mobile: false })
-      await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = ${JSON.stringify(route)}; location.reload()`)
-      await waitFor(`document.body?.innerText.includes(${JSON.stringify(state === "first-check" ? "Checking connection health" : route.includes("settings") ? "Microsoft Graph sign-in" : state.includes("intune-off") ? "Intune is off" : "Run Backup")})`)
+      await send("Emulation.setDeviceMetricsOverride", { width: requestedWidth, height: requestedHeight || (sidebarShots ? 1700 : 1100), deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1), mobile: false })
+      await evaluate(`localStorage.setItem("tenuvault-appearance", "${theme}"); location.hash = ${JSON.stringify(route)}; globalThis.__shotReloading = true; location.reload()`)
+      await waitFor(`!globalThis.__shotReloading && document.body?.innerText.includes(${JSON.stringify(state === "first-check" ? "Checking connection health" : route.includes("settings") ? "Microsoft Graph sign-in" : state.includes("intune-off") ? "Intune is off" : "Run Backup")})`)
       if (sidebarShots) {
         await waitFor(`document.querySelector('section[aria-label="Services"] a[href$="/portal/backup?service=entra"]') && document.body.innerText.includes("Backup Details")`)
         if (state === "entra-off") await waitFor(`document.querySelector('section[aria-label="Services"]').innerText.includes("Off")`)
         if (state === "entra-active") await waitFor(`document.querySelector('section[aria-label="Services"] a[aria-current="page"]')?.innerText === "Entra ID" && document.querySelector('#backup-service')?.value === "entra"`)
       }
       await evaluate(`document.documentElement.classList.toggle("dark", ${theme === "dark"}); (() => { const style = document.createElement("style"); style.textContent = "*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }"; document.head.appendChild(style) })()`)
-      if (state === "missing-permission" || state === "registration-replaced" || state === "restore-only-gap") await evaluate(`document.querySelector('[data-service="intune"] [data-permission-routes]').open = true; document.querySelectorAll('[data-service="intune"] [data-permission-routes] details').forEach(e => e.open = true)`)
-      if (state === "restore-only-gap") await evaluate(`document.querySelector('[data-service="intune"] > details').open = true`)
+      const permissions = ["missing-permission", "registration-replaced", "restore-only-gap"].includes(state)
+      if (permissions || state === "reader-lost-access" || state === "partly-verified" || state.startsWith("cause-")) {
+        await evaluate(`document.querySelector('[data-service="intune"] [data-service-expand]').click()`)
+      }
+      if (state === "missing-permission") await evaluate(`document.querySelector('[data-service="intune"] [data-permission-routes] details').open = true`)
+      if (state === "reader-lost-access") await evaluate(`document.querySelector('[data-area="configuration"] [data-notice-tone] button').click()`)
+      if (state === "personal-data" || state === "entra-backup-types") await evaluate(`document.querySelector('[data-service="entra"] [data-service-expand]').click()`)
+      if (/^(graph|reader|storage)-/.test(state)) await evaluate(`document.querySelector('[data-connection-health]').open = true`)
       if (state === "entra-backup-types") {
         await waitFor(`document.querySelector('[data-service="entra"]')?.innerText.includes("Backup: Permissions present")`)
         if (await evaluate(`document.querySelector('[data-service="entra"]').innerText.includes("no backup types for Entra ID yet")`)) throw new Error("Entra ID backup types are missing from Services and permissions")
-        await evaluate(`document.querySelector('[data-service="entra"] > details').open = true`)
         if (await evaluate(`["tenantSettings", "authentication", "governance"].some(id => document.querySelector('[data-service="entra"] [data-area="' + id + '"]').innerText.includes("no backup types"))`)) throw new Error("Entra configuration types are missing")
       }
-      if (state === "personal-data") await evaluate(`document.querySelector('[data-service="entra"] > details').open = true`)
-      if (state === "reader-lost-access" || state === "partly-verified" || state.startsWith("cause-")) await evaluate(`document.querySelector('[data-service="intune"] > details').open = true`)
       if (state === "intune-confirmation") {
         await evaluate(`document.querySelector('input[aria-label="Include Intune in backups"]').click()`)
         await waitFor(`document.querySelector('[role="dialog"]')?.innerText.includes("Turn off Intune?")`)
@@ -190,15 +193,15 @@ try {
       }
       // Keep width at 1024 and fit the real scroll surface vertically, so long states are reviewable in one image.
       const height = await evaluate(`Math.min(4200, Math.max(1100, ...[...document.querySelectorAll('main, #services, [role="dialog"]')].map(e => e.scrollHeight + 220)))`)
-      if (!requestedHeight && !sidebarShots && state !== "intune-confirmation" && state !== "backup-list-intune-off" && state !== "schedule-intune-off" && state !== "backup-incomplete") await send("Emulation.setDeviceMetricsOverride", { width: 1024, height, deviceScaleFactor: 1, mobile: false })
+      if (!requestedHeight && !sidebarShots && state !== "intune-confirmation" && state !== "backup-list-intune-off" && state !== "schedule-intune-off" && state !== "backup-incomplete") await send("Emulation.setDeviceMetricsOverride", { width: 1024, height, deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1), mobile: false })
       await evaluate(`[document.scrollingElement, ...document.querySelectorAll('*')].filter(e => e && e.scrollHeight > e.clientHeight + 4 && getComputedStyle(e).overflowY !== "visible").forEach(e => e.scrollTop = 0)`)
       await shot(state, theme)
     }
   }
-  const inventory = sidebarShots ? "# Services sidebar screenshots\n\nFictional tenant and backup metadata, built desktop app, 1024px width and 1700px height, both themes. Generate with `SIDEBAR_SHOTS=1 node scripts/services-shots.mjs`.\n\n" + sidebarScenes.map(state => `* ${state}-light.png, ${state}-dark.png: ${state.replaceAll("-", " ")}.\n`).join("") : "# Services and permissions screenshots\n\nFictional health reports, built desktop app, 1024px width, both themes. Generated with `node scripts/services-shots.mjs`. Storage has its own copy for all 18 supported states.\n\n" + scenes.map(state => `* ${state}-light.png, ${state}-dark.png: ${state === "entra-backup-types" ? "Entra ID enabled with configuration backup types available" : state.replaceAll("-", " ")}.\n`).join("")
+  const inventory = sidebarShots ? "# Services sidebar screenshots\n\nFictional tenant and backup metadata, built desktop app, 1024px width and 1700px height, both themes. Generate with `SIDEBAR_SHOTS=1 node scripts/services-shots.mjs`.\n\n" + selectedScenes.map(state => `* ${state}-light.png, ${state}-dark.png: ${state.replaceAll("-", " ")}.\n`).join("") : "# Services and permissions screenshots\n\nFictional health reports, built desktop app, 1024px width, both themes. Generated with `node scripts/services-shots.mjs`. Storage has its own copy for all 18 supported states.\n\n" + selectedScenes.map(state => `* ${state}-light.png, ${state}-dark.png: ${state === "entra-backup-types" ? "Entra ID enabled with configuration backup types available" : state.replaceAll("-", " ")}.\n`).join("")
   for (const folder of [shotsDir, ...(docsDir ? [docsDir] : [])]) writeFileSync(join(folder, "README.md"), inventory)
   rmSync(join(shotsDir, "failure.png"), { force: true })
-  console.log(`${selectedScenes.length * 2} fixture screenshots saved to ${shotsDir} and ${docsDir}`)
+  console.log(`${selectedScenes.length * 2} fixture screenshots saved to ${[shotsDir, docsDir].filter(Boolean).join(" and ")}`)
 } catch (error) {
   exitCode = 1
   console.error(`FAILED: ${error.stack}`)

@@ -53,11 +53,11 @@ To copy policies to several tenants, or to keep updating the same policies in a 
 
 You can plan at most 25 policies at once.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/changes.webp" aria-label="Open full-size screenshot: changes">
-    <img src="/images/screenshots/changes.webp" alt="Dev to Prod names the source and destination before you select policies and plan" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="71.4 52 23.6 5.7">
+  <a href="/images/screenshots/changes.webp" aria-label="Open full-size screenshot of the Dev to Prod destination">
+    <img src="/images/screenshots/changes.webp" alt="Dev to Prod with a Defender policy selected in Fabrikam and Create a new policy selected for Contoso" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Dev to Prod names the source and destination before you select policies and plan. Initial workspace; no promotion was planned or applied. Select the image to view it full size.</figcaption>
+  <figcaption>For each source policy, choose whether to create a policy or update an existing one. This example would create a new policy in Contoso.</figcaption>
 </figure>
 
 ### Review and apply
@@ -91,11 +91,11 @@ Upgrades need a recorded install to compare against.
 
 Recording stores the exact OpenIntuneBaseline content as the base of later comparisons. When the deployed commit is not recorded, the baseline is recorded with unknown provenance and upgrades are compared manually. To deploy a baseline first, see [OpenIntuneBaseline](/baselines/quick-start/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/baseline-upgrades.webp" aria-label="Open full-size screenshot: baseline upgrades">
-    <img src="/images/screenshots/baseline-upgrades.webp" alt="Baseline upgrades lists installed baselines before comparisons can begin" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="88.8 37.5 8.1 6.8">
+  <a href="/images/screenshots/baseline-upgrades.webp" aria-label="Open full-size screenshot of the Baseline upgrades tab">
+    <img src="/images/screenshots/baseline-upgrades.webp" alt="Record button beside an example OpenIntuneBaseline Windows deployment with eight policies" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Baseline upgrades lists installed baselines before comparisons can begin. Initial workspace with no recorded installs. Select the image to view it full size.</figcaption>
+  <figcaption>Select Record beside the deployment you want to use as the basis for future comparisons. This example deployment is still unrecorded.</figcaption>
 </figure>
 
 ### Compare with a newer version

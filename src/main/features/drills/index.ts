@@ -1,3 +1,4 @@
+import { executionMetadata, historyViewFor } from "../../api/execution-metadata"
 import { randomUUID } from "node:crypto"
 import type { RouteModule } from "../../api/host"
 import { allows, PlanRequired, type Feature } from "../../../shared/plans"
@@ -17,7 +18,7 @@ import {
   pendingCopies,
   type DrillDifference,
   type DrillItem,
-  type DrillRecord,
+  type DrillRecord as DrillEvidence,
 } from "../../../shared/intune/drill"
 import { drillFileName, generateDrillPdf } from "../../../shared/intune/drill-pdf"
 import { readLive, type GraphCall, type RestoreOutcome } from "../../../portal/lib/policies/graph-restore"
@@ -31,6 +32,8 @@ import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { featureRoute, FeatureError, type ActionContext, type Body } from "../route"
+
+type DrillRecord = DrillEvidence & { historyView?: string }
 
 /** Drills kept per tenant. Drills whose copies may still be in the tenant are always kept. */
 export const MAX_DRILLS = 200
@@ -110,7 +113,7 @@ function drillOf(deps: FeatureDeps, tenantId: string, body: Body): Stored<DrillR
   const id = body.drillId
   if (typeof id !== "string" || !id) throw new FeatureError("drillId is required")
   const record = deps.records.get<DrillRecord>(DOMAINS.recoveryDrills, tenantId, id)
-  if (!record) throw new FeatureError("This drill was not found for this tenant.", 404)
+  if (!record || record.historyView !== historyViewFor(tenantId)) throw new FeatureError("This drill was not found for this tenant.", 404)
   return record
 }
 
@@ -174,7 +177,7 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
       }
     })
     const record = deps.records.create<DrillRecord>(DOMAINS.recoveryDrills, tenantId, {
-      status: "running", error: null, startedAt: started.toISOString(),
+      historyView: historyViewFor(tenantId), status: "running", error: null, startedAt: started.toISOString(),
       restoreStartedAt: null, restoreFinishedAt: null, verifyFinishedAt: null, finishedAt: null,
       restoreSeconds: null, restoreReportedSeconds: null, verifySeconds: null, totalSeconds: null,
       backupId, backupTakenAt: null, sourceTenantId: tenantId, targetTenantId: target,
@@ -191,6 +194,7 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
         if (entry?.name) item.name = entry.name
         item.sourceId = typeof entry?.snapshot?.id === "string" ? entry.snapshot.id : null
       }
+      await executionMetadata.getStore()?.recheckAccess?.()
       save({ items, backupTakenAt, backupHadWarnings }, "Recovery drill backup read")
 
       const progressId = typeof body.progressId === "string" && /^[a-zA-Z0-9-]{8,64}$/.test(body.progressId) ? body.progressId : randomUUID()
@@ -243,12 +247,14 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
         restoreReportedSeconds: typeof details.duration === "number" ? details.duration : null,
       }, "Recovery drill restore finished")
 
+      await executionMetadata.getStore()?.recheckAccess?.()
       const graph = await deps.graph(target)
       for (const item of items) {
         if (!item.newId) continue
         const snapshot = snapshots.find((entry) => entry.path === item.path)?.snapshot
         await verifyItem(graph, item, snapshot, otherTenant)
       }
+      await executionMetadata.getStore()?.recheckAccess?.()
       const verifyEnd = deps.now()
       return save({
         items, status: "completed", verifyFinishedAt: verifyEnd.toISOString(), finishedAt: verifyEnd.toISOString(),
@@ -258,6 +264,7 @@ export async function runDrill(context: ActionContext): Promise<Stored<DrillReco
     } catch (error) {
       const failed = save({ items, status: "failed", error: redactText(error instanceof Error ? error.message : String(error)), finishedAt: deps.now().toISOString() }, "Recovery drill failed")
       if (error instanceof PlanRequired) throw error
+      await executionMetadata.getStore()?.recheckAccess?.()
       // A failed drill is evidence too, and may hold copies to delete: it is shown, not only reported.
       return failed
     } finally {
@@ -411,7 +418,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       otherTenants: allows(plan, "bulkActions"),
       prefix: DRILL_PREFIX,
       maxItems: MAX_DRILL_ITEMS,
-      drills: deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, tenantId).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(listed),
+      drills: deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, tenantId).filter(row => row.historyView === historyViewFor(tenantId)).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(listed),
     }),
     "get-drill": ({ tenantId, body }) => ({ drill: view(drillOf(deps, tenantId, body)) }),
     "get-pdf": async ({ tenantId, body }) => {

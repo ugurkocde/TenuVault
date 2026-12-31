@@ -1,3 +1,4 @@
+import { cisAssignmentReview, CIS_ASSIGNMENT_NOTES } from "../../../shared/frameworks/cis-assignments"
 import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useRef } from "react"
 import { groupObservationsByValue, isSelectableFinding, settingDisplayName } from "../../../shared/frameworks/cis-display"
@@ -7,9 +8,13 @@ import { summarizeSetting } from "../../../shared/frameworks/setting-summary"
 import type { SettingNames } from "../../../shared/intune/drift"
 import { settingLine } from "../scores/cis-text"
 
+function hasIncludedTarget({ targeting }: Observation): boolean {
+  return targeting?.state !== "unavailable" && !!targeting?.targets.some(target =>
+    target.kind === "allDevices" || target.kind === "allUsers" || (target.kind === "group" && target.groupId))
+}
+
 export function needsTargeting(finding: Finding): boolean {
-  return finding.status === "Present" && !finding.observed.some(({ targeting }) =>
-    targeting?.targets.some(target => target.kind === "allDevices" || target.kind === "allUsers" || (target.kind === "group" && target.groupId)))
+  return finding.status === "Present" && !finding.observed.some(hasIncludedTarget)
 }
 
 export function openFinding(finding: Finding): boolean {
@@ -19,8 +24,18 @@ export function openFinding(finding: Finding): boolean {
 export function targetingText(observation: Observation): string {
   if (!observation.targeting || observation.targeting.state === "unavailable") return uiText("frameworks.targetingUnavailable")
   if (observation.targeting.state === "unassigned") return uiText("frameworks.targetingUnassigned")
+  if (!hasIncludedTarget(observation)) return uiText("frameworks.hubScopeReview")
   if (observation.targeting.state === "review") return uiText("frameworks.targetingAssignedNeedsReview")
   return uiText("frameworks.targetingAssigned")
+}
+
+export function scopeText(item: Observation, scopeNames?: Record<string, string>): string {
+  const ui = uiText
+  if (item.targeting?.state === "unavailable") return targetingText(item)
+  return item.targeting?.targets.map(target => [
+    target.kind === "allDevices" ? ui("common.allDevices") : target.kind === "allUsers" ? ui("common.allUsers") : target.kind === "exclusion" ? ui("common.excluded") : "",
+    target.groupId && (scopeNames?.[target.groupId.toLowerCase()] ?? target.groupId), target.filterMode === "none" ? "" : target.filterMode, target.filterId,
+  ].filter(Boolean).join(" ")).join(", ") || targetingText(item)
 }
 
 /**
@@ -37,10 +52,8 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
   const settingName = settingDisplayName(finding.settingId, names)
   const detail = useRef<HTMLDetailsElement>(null)
   const manual = useRef<HTMLDetailsElement>(null)
-  const scope = (item: Observation) => item.targeting?.targets.map(target => [
-    target.kind === "allDevices" ? ui("common.allDevices") : target.kind === "allUsers" ? ui("common.allUsers") : target.kind === "exclusion" ? ui("common.excluded") : "",
-    target.groupId && (scopeNames?.[target.groupId.toLowerCase()] ?? target.groupId), target.filterMode, target.filterId,
-  ].filter(Boolean).join(" ")).join(", ") || targetingText(item)
+  const review = cisAssignmentReview(finding)
+  const scope = (item: Observation) => scopeText(item, scopeNames)
   const showManual = () => {
     if (visit && !expanded) return visit(finding.key, true)
     if (!detail.current || !manual.current) return
@@ -56,10 +69,11 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
           {recommendation && <span title={recommendation} className="block truncate text-xs text-gray-600">{recommendation}</span>}
         </span>
         <span><span className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${colors[finding.status]}`}>{uiKnown(finding.status)}</span>
-        {needsTargeting(finding) && <span className="block text-xs text-amber-800 dark:text-amber-300">{ui("frameworks.hubScopeReview")}</span>}
+        {(needsTargeting(finding) || review) && <span className="block text-xs text-amber-800 dark:text-amber-300">{ui("frameworks.hubScopeReview")}</span>}
         {excluded && <span className="block text-xs">{ui("common.excluded")}</span>}</span>
         <span className="min-w-0 pr-2">{finding.observed.length ? finding.observed.map((item, i) => <span className="block" key={i}><span className="block truncate font-medium" title={item.policyName}>{item.policyName}</span><span title={scope(item)} className="block truncate text-xs text-gray-600">{scope(item)}</span></span>) : ui("frameworks.hubNoSetting")}</span>
       </summary>
+      {review && <p className="mb-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{uiKnown(CIS_ASSIGNMENT_NOTES[review.state])}</p>}
       <div className="mb-4 grid gap-4 sm:grid-cols-2 [&>div]:rounded-2xl [&>div]:bg-gray-50 [&>div]:p-4">
         <div><p className="mb-1.5 text-xs font-semibold text-gray-600">{ui("common.recommendedConfiguration")}</p><ul className="space-y-1 border-l-2 border-gray-200 pl-3 text-xs leading-5 text-gray-700">{recommendedLines.map((line, index) => <li key={index} className="whitespace-pre-wrap break-words">{settingLine(line)}</li>)}</ul></div>
         <div><p className="mb-1.5 text-xs font-semibold text-gray-600">{ui("common.observedPoliciesAndConfiguration")}</p>{groups.length ? <div className="divide-y divide-gray-100">{groups.map(group => <div key={group.key} className="py-2 text-xs first:pt-0 last:pb-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="min-w-0 truncate font-medium text-gray-800" title={group.policyNames.join(", ")}>{group.policyNames.join(", ")}</span>{group.observations.length > 1 && <span className="text-gray-500">{ui("frameworks.observationsCountPoliciesWithThis", { observationsCount: group.observations.length })}</span>}<span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${group.matchesRecommended ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>{group.matchesRecommended ? ui("frameworks.matchesRecommended") : ui("frameworks.differs")}</span></div><ul className="mt-1.5 space-y-0.5 leading-5 text-gray-700">{summarizeSetting(group.value, names).map((line, index) => <li key={index} className="whitespace-pre-wrap break-words">{settingLine(line)}</li>)}</ul><p className="mt-1 text-gray-500">{group.observations.map(item => [item.policyName, targetingText(item), scope(item)].join(" · ")).join(", ")}</p></div>)}</div> : <p className="text-xs leading-5 text-gray-600">{ui("frameworks.hubNoSetting")}</p>}</div>
@@ -70,7 +84,7 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
       {onAssign && finding.observed.map((item, index) => <button key={index} type="button" className="my-2 block text-sm font-medium text-blue-700 hover:underline" disabled={disabled} onClick={() => onAssign(item.policyId)}>{ui("oib.manageAssignments")} · {item.policyName}</button>)}
       {openFinding(finding) && <details ref={manual} open={expanded && manualOpen} className="my-3 rounded-2xl bg-gray-50 p-4 text-sm">
         <summary id={expanded ? "hub-manual" : undefined} className="cursor-pointer font-medium">{ui("frameworks.hubManual")}</summary>
-        <p className="mt-2">{needsTargeting(finding) ? ui("frameworks.hubManualScope") : finding.status === "Review" ? ui("frameworks.hubReview") : finding.status === "Missing" ? ui("frameworks.hubCreate") : ui("frameworks.hubEdit")}</p>
+        <p className="mt-2">{needsTargeting(finding) || review ? ui("frameworks.hubManualScope") : finding.status === "Review" ? ui("frameworks.hubReview") : finding.status === "Missing" ? ui("frameworks.hubCreate") : ui("frameworks.hubEdit")}</p>
         {finding.status !== "Review" && finding.status !== "Present" && <p className="mt-2">{ui("frameworks.hubRecheck", { setting: settingName })}</p>}
       </details>}
       <details className="mt-3"><summary className="cursor-pointer text-xs font-medium text-gray-600">{ui("common.details")}</summary>      <p className="break-all font-mono text-xs text-gray-500">{finding.settingId}</p>

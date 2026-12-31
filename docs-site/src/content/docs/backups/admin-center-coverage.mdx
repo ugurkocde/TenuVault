@@ -14,6 +14,13 @@ The same table is in the app: open **Backup & Restore** and select **What's cove
 * **Backed up for reference**: backed up and compared for drift, never written back, because Microsoft Graph does not return what a restore would need.
 * **Not backed up**: not part of a backup. The note says why.
 
+<figure class="docs-screenshot" data-focus="38.1 70.3 16.1 7.6">
+  <a href="/images/screenshots/backup-intune-coverage.webp" aria-label="Open full-size screenshot of an ADMX search in What’s covered">
+    <img src="/images/screenshots/backup-intune-coverage.webp" alt="An ADMX search returns Administrative templates as restorable and Import ADMX as backed up for reference." width="2144" height="1091" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Search for ADMX to see why you need to import the original files in Intune before restoring templates that use them.</figcaption>
+</figure>
+
 ## Endpoint security
 
 <CoverageTable area="Endpoint security" />

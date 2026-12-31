@@ -4,6 +4,18 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  intuneOnly?: boolean
+  governed?: boolean
+  restoreWorkloads?: readonly import("../../shared/managed-access").Workload[]
+  historyView?: string
+  historyViews?: Map<string, string>
+  recheckAccess?: (fresh?: boolean) => Promise<void>
+  requiresOriginal?: boolean
+  brokerCredential?: boolean
+  /** Only the broker populates these, after a successful listing. */
+  sharedFolders?: Set<string>
+  storageCredential?: { origin: string; tenant: string; get: () => Promise<Response> }
+  authorizeParticipants?: (ids: string[]) => Promise<void>
   trigger?: "mcp"
   mcpGraphGrant?: (token: string) => import("../../shared/services/modules").GrantedPermissions | undefined
   correlationId?: string
@@ -44,6 +56,13 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+
+/** Portfolio queries must use each participant's view, including direct tenants. */
+export function historyViewFor(tenant: string) {
+  const context = executionMetadata.getStore()
+  return context?.historyViews ? context.historyViews.get(tenant.toLowerCase()) : context?.historyView
+}
+
 /** Runs work that changes `tenantId` with the admin's sign-in, also where app sign-in is on. */
 export function asAdministrator<T>(tenantId: string, run: () => T): T {
   const parent = executionMetadata.getStore()

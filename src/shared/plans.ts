@@ -131,6 +131,11 @@ export const COMMUNITY_RETENTION_DAYS = 30
 
 const RANK: Record<Plan, number> = { community: 0, pro: 1, msp: 2 }
 
+/** Sending a desktop secondary copy is paid. Reading existing copies stays available. */
+export function allowsSecondaryCopies(plan: Plan | null): boolean {
+  return plan === "pro" || plan === "msp"
+}
+
 /** Existing Pro tokens omit the claim. Only a signed opt-out removes their access. */
 export function allowsAuditLog(plan: Plan | null, auditLog: false | undefined): boolean {
   return plan === "msp" || (plan === "pro" && auditLog !== false)

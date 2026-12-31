@@ -22,7 +22,7 @@ Before you add it, check whether a policy change is simpler: see [Conditional Ac
 | Change Intune | No. TenuVault refuses a reader with any permission beyond the read lists below. When optional permissions change, the Backup Reader card names the change, lists the affected policies and asks you to verify again. |
 | Write backups to Azure Storage | Yes, into the backup containers only. |
 | Delete backups | No, provided it has only the **TenuVault Backup Writer** role (see [Permissions](#permissions)). That role has no delete permission, and if the reader overwrites a blob, blob versioning keeps the previous version for 30 days (`-VersionRetentionDays`), long enough to notice and recover it. A broader storage role assigned to the reader by hand would override this; the storage script warns about such roles and step 3 below includes the IAM check. |
-| Read encrypted OMA-URI values in plain text | Yes. Microsoft documents `DeviceManagementConfiguration.Read.All` as enough to read them, so the certificate gives access to those secret values too. If Microsoft refuses the read, the scheduled backup stores the value masked (`****`) and marks the profile as not restorable from that backup. A manual backup with your sign-in captures it when Microsoft returns the value; if Microsoft refuses that read too, the manual backup fails for that profile. |
+| Read encrypted OMA-URI values in plain text | No. Microsoft returns masked values (`****`) to the read-only Backup Reader. Its backups lack those secrets and cannot restore the affected profiles. A manual backup with your sign-in captures the value when Microsoft returns it. If Microsoft refuses that read too, the manual backup fails for that profile. |
 | Read device categories and device clean-up rules | Only with the optional device inventory permission (see below). Otherwise scheduled backups leave them out and manual backups include them. |
 | Bypass licensing | No. Scheduled backups still need a license that covers the tenant. |
 
@@ -106,15 +106,25 @@ On an Azure virtual machine or an Azure Arc server with Windows, the Backup Read
 
 ## Connection health in Settings
 
-**Settings > Services and permissions** shows the Backup Reader separately from your Graph sign-in and backup storage. It names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
+Open **Settings > Services and permissions**, choose the tenant, then expand **Connection health** below **Backup services**. It opens automatically when a connection needs attention. The **Backup Reader** card names a certificate that expires within 30 days or has already expired, pending verification, changed permissions, a refusal, throttling or an unanswered check. **Open Backup Reader settings** takes you to the setup, verification and renewal controls in Background backups.
 
-![Certificate expiry shown independently of the admin sign-in and storage](/images/services/reader-expiring-light.png)
+<figure class="docs-screenshot" data-focus="60.14 77.7 16.46 6.6">
+  <a href="/images/screenshots/backup-reader-expiring.webp" aria-label="Open full-size screenshot of a Backup Reader certificate warning">
+    <img src="/images/screenshots/backup-reader-expiring.webp" alt="The Backup Reader card shows ten days until certificate expiry and a link to its settings." width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example the certificate expires in ten days. Open Backup Reader settings to renew it.</figcaption>
+</figure>
 
 An expired certificate makes the reader unavailable, so scheduled backups fall back to your sign-in. That sign-in must still work. A permission change keeps only what the verified reader permissions still cover until you confirm the intended change with your administrator and verify again.
 
 Expand a service's **Areas and access** to see the date and sign-in of its last backup verification. When the reader lost access but your manual backup still reads the policies, both are shown. Fixing your own permissions does not fix the reader's application permissions. A type left out by the reader by design needs no repair; a type that needs a signed-in admin requires a manual backup.
 
-![A reader loss alongside successful verification with the admin's sign-in](/images/services/reader-lost-access-light.png)
+<figure class="docs-screenshot" data-focus="43.82 52.08 18.89 2.98">
+  <a href="/images/screenshots/backup-reader-access.webp" aria-label="Open full-size screenshot of the expanded Backup Reader access warning">
+    <img src="/images/screenshots/backup-reader-access.webp" alt="Details lists ConfigurationPolicies and CompliancePolicies as unreadable by the Backup Reader." width="2880" height="2016" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>In this example the admin can still read both policy types. Expand Details to see which types the Backup Reader could no longer read and why.</figcaption>
+</figure>
 
 A successful read keeps **Verified by the last backup on [date] with your sign-in** or **with the Backup Reader**. When selected types could not be read, the card names the date, sign-in and unread types, without saying that the entire backup failed. Opening Services refreshes the current connection's report, and changing the signed-in account clears the previous account's verification. Storage has a separate token check; only a backup proves that files can be written to the selected folder or storage account.
 
@@ -174,11 +184,11 @@ Having these values ready saves a round of messages with each administrator:
 1. Open **Settings** > **Background backups**, find the **Backup Reader** card, choose the tenant and select **Set up the Backup Reader**.
 2. Select **Save certificate**. This saves the public certificate as a `.cer` file. The private key stays encrypted on this computer and TenuVault cannot show or export it, so nobody needs to ask you for it.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Backup Reader setup starts in Settings, under Background backups" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.6 83.3 16 3.8">
+  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot of Backup Reader setup in Background backups">
+    <img src="/images/screenshots/settings-background.webp" alt="Certificate from TenuVault is selected above the Set up the Backup Reader button for Contoso Ltd." width="2880" height="3280" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Backup Reader setup starts in Settings, under Background backups. This example has no reader configured. Select the image to view it full size.</figcaption>
+  <figcaption>To create a new certificate, leave Certificate from TenuVault selected and choose Set up the Backup Reader. The other credential options appear on Windows.</figcaption>
 </figure>
 
 ### Step 2, your Entra administrator: create the app registration
@@ -226,7 +236,7 @@ They run the command from the request. The role assignment to the Backup Reader 
 
 ## How Backup Reader backups differ
 
-* **Masked values.** If Microsoft refuses to return an encrypted OMA-URI value in plain text, the profile is saved with `****` and listed in the backup's metadata. They count as a warning. Restoring such a profile from that backup is blocked, because it would send `****` to devices. Run a manual backup with your sign-in to capture the values when Microsoft returns them; retention keeps the newest backup that has them in plain text.
+* **Masked values.** Microsoft masks encrypted OMA-URI values for the Backup Reader. TenuVault saves `****` and lists the affected profiles in the backup metadata as a warning. Restoring such a profile from that backup is blocked, because it would send `****` to devices. Run a manual backup with your sign-in to capture the values when Microsoft returns them; retention keeps the newest backup that has them in plain text.
 * **Left-out types.** Without the device inventory permission, device categories and device clean-up rules are left out and listed as "not readable by the Backup Reader". A change that writes those types needs a backup that has them, which TenuVault makes with your sign-in before the change anyway.
 * **Retention in Azure Storage.** The Backup Reader cannot delete, so expired backups stay until the next backup made with your sign-in, which applies retention to all backups of the tenant with the usual protections. Backups on this device follow retention as usual.
 * **Audit trail.** Each physical run records a terminal event as the Backup Reader service principal, including when you are signed out. The backup and audit event share a run ID. A device backup writes audit to encrypted local storage. For Azure backups, run `New-TenuVaultStorage.ps1` again with the same storage account and `-BackupReaderAppId`, wait for Azure role propagation and select **Test again**. Each test creates and reads a fresh canary in `audit-logs` to verify that the Reader still has create access. It checks that Azure denies overwriting the audit blob and deleting either test blob. The backup probe reuses `producer-tests/<tenant ID>/backup-reader.json`. The storage owner can expire the audit canaries under `producer-tests/<tenant ID>/`. The Backup Writer can overwrite current backup blobs. The storage owner chooses versioning or immutability. A warning about excessive permissions means a broader or inherited grant needs review. Existing backups keep their original history.

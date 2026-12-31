@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { DEFAULT_MASS_CHANGE, MASS_CHANGE_EVENT, MASS_CHANGE_CLOUD_RUNBOOK_VERSION, MASS_CHANGE_RUNBOOK_VERSION, MASS_CHANGE_TYPES, MAX_MASS_CHANGE_THRESHOLD, parseMassChange, type MassChangeThresholds, type MassChangeType } from "../../../shared/notifications/mass-change"
@@ -978,6 +979,7 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
     onSuccess: (_result, on) => { toast(on ? ui("notifications.theWatcherNowGetsYour") : ui("notifications.theWatcherGetsYourAlerts"), "success"); onChanged() },
     onError: (error) => { failed(error); onChanged() },
   })
+  const denied = useTenantAccess(tenant.credentials?.tenantId).reason("config.edit")
   if (!data.auditWatch?.externalWatcher) return null
   const sync = data.watcherAlerts
   const current = sync?.current ?? "none"
@@ -1027,14 +1029,14 @@ function WatcherSyncCard({ tenant, data, onChanged }: { tenant: Tenant; data: No
       {sync?.lastError && <p className="text-sm text-red-700" role="alert">{uiKnown(sync.lastError)}</p>}
       {failedAfterPush && <p className="text-sm text-red-700" role="alert">{ui("notifications.theLastUpdateDidNot", { error: uiKnown(sync!.error) })}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={push.isPending || pause.isPending || !data.licensed} onClick={() => push.mutate()}><RotateCw className="h-4 w-4" aria-hidden="true" />{push.isPending ? ui("notifications.updating") : sync?.paused ? ui("notifications.resumeWatcher") : ui("notifications.updateWatcher")}</Button>
-        <Button type="button" size="sm" variant="outline" disabled={pause.isPending || push.isPending || sync?.paused} onClick={() => pause.mutate()}><Pause className="h-4 w-4" aria-hidden="true" />{pause.isPending ? ui("notifications.pausing") : ui("notifications.pauseWatcher")}</Button>
-        <Button type="button" size="sm" variant="outline" disabled={copy.isPending || !data.licensed} onClick={() => copy.mutate()}><Copy className="h-4 w-4" aria-hidden="true" />{ui("notifications.copyForAzureWatcher")}</Button>
+        <Button type="button" size="sm" title={denied} disabled={!!denied || push.isPending || pause.isPending || !data.licensed} onClick={() => push.mutate()}><RotateCw className="h-4 w-4" aria-hidden="true" />{push.isPending ? ui("notifications.updating") : sync?.paused ? ui("notifications.resumeWatcher") : ui("notifications.updateWatcher")}</Button>
+        <Button type="button" size="sm" variant="outline" title={denied} disabled={!!denied || pause.isPending || push.isPending || sync?.paused} onClick={() => pause.mutate()}><Pause className="h-4 w-4" aria-hidden="true" />{pause.isPending ? ui("notifications.pausing") : ui("notifications.pauseWatcher")}</Button>
+        <Button type="button" size="sm" variant="outline" title={denied} disabled={!!denied || copy.isPending || !data.licensed} onClick={() => copy.mutate()}><Copy className="h-4 w-4" aria-hidden="true" />{ui("notifications.copyForAzureWatcher")}</Button>
         <Button type="button" size="sm" variant="ghost" disabled={check.isPending || !data.licensed} onClick={() => check.mutate()}>{check.isPending ? ui("common.checking") : ui("common.checkNow")}</Button>
         {checkedAt && <span className="text-xs text-gray-500">{ui("common.checkedCheckedAt", { checkedAt: formatTime(checkedAt) })}</span>}
       </div>
       <label className="flex items-start gap-2 text-sm text-gray-700">
-        <input type="checkbox" className="mt-0.5 size-4 accent-coral-600" checked={sync?.auto ?? false} disabled={auto.isPending || pause.isPending || sync?.paused || !data.licensed} onChange={(event) => auto.mutate(event.target.checked)} />
+        <input type="checkbox" className="mt-0.5 size-4 accent-coral-600" checked={sync?.auto ?? false} title={denied} disabled={!!denied || auto.isPending || pause.isPending || sync?.paused || !data.licensed} onChange={(event) => auto.mutate(event.target.checked)} />
         <span>{ui("notifications.updateTheWatcherWheneverIts")}<span className="block text-xs text-gray-500">{ui("notifications.writesTheAlertsToAlerts")}</span></span>
       </label>
     </Tile>
@@ -1051,6 +1053,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
   const blockersOf = useAlertBlockers(tenant, data, onChanged)
   const known = new Set(channels.map((channel) => channel.id))
   const channelTitle = (id: string) => channels.find((channel) => channel.id === id)?.title ?? ui("notifications.removedChannel")
+  const denied = useTenantAccess(tenant.credentials?.tenantId).reason("config.edit")
   const copyForWatcher = useCopyForWatcher(tenant)
   useEffect(() => {
     if (prefill && licensed) {
@@ -1070,9 +1073,9 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
         </div>
         <div className="flex flex-wrap gap-2">
           <SetupWizardButton tenant={tenant} data={data} onChanged={onChanged} />
-          <Button type="button" variant="ghost" size="sm" disabled={!licensed || rules.length === 0 || copyForWatcher.isPending} onClick={() => copyForWatcher.mutate()}><Copy className="h-4 w-4" aria-hidden="true" />{ui("notifications.copyForAzureWatcher")}</Button>
+          <Button type="button" variant="ghost" size="sm" title={denied} disabled={!!denied || !licensed || rules.length === 0 || copyForWatcher.isPending} onClick={() => copyForWatcher.mutate()}><Copy className="h-4 w-4" aria-hidden="true" />{ui("notifications.copyForAzureWatcher")}</Button>
           {otherTenants.length > 0 && (
-            <Button type="button" variant="ghost" size="sm" disabled={!licensed || rules.length === 0} onClick={() => setCopying(true)}>
+            <Button type="button" variant="ghost" size="sm" title={denied} disabled={!!denied || !licensed || rules.length === 0} onClick={() => setCopying(true)}>
               <Building2 className="h-4 w-4" aria-hidden="true" />{ui("notifications.copyToOtherTenants")}
               {!canUse(plan, "portfolio") && plan !== null && <PlanBadge feature="portfolio" />}
             </Button>
@@ -1598,6 +1601,7 @@ function CopyAlertsDialog({ tenant, rules, tenants, plan, onClose }: { tenant: T
   const ui = useUiText()
   const [ruleIds, setRuleIds] = useState<string[]>(rules.map((rule) => rule.id))
   const [targetIds, setTargetIds] = useState<string[]>([])
+  const { forTenant } = useTenantAccess(tenants.map(candidate => candidate.credentials!.tenantId))
   const allowed = canUse(plan, "portfolio")
   const copy = useMutation({ mutationFn: () => notificationsApi.copyRules(tenant, ruleIds, targetIds), onError: failed })
   const toggle = (list: string[], set: (next: string[]) => void, id: string, on: boolean) => set(on ? [...list, id] : list.filter((entry) => entry !== id))
@@ -1636,14 +1640,14 @@ function CopyAlertsDialog({ tenant, rules, tenants, plan, onClose }: { tenant: T
               <legend className="text-sm text-gray-700">{ui("notifications.copyTo")}</legend>
               {tenants.map((candidate) => (
                 <label key={candidate.id} className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" className="size-4 accent-coral-600" checked={targetIds.includes(candidate.credentials!.tenantId)} onChange={(event) => toggle(targetIds, setTargetIds, candidate.credentials!.tenantId, event.target.checked)} />
+                  <input type="checkbox" className="size-4 accent-coral-600" disabled={!!forTenant(candidate.credentials!.tenantId, "config.edit")} checked={targetIds.includes(candidate.credentials!.tenantId)} onChange={(event) => toggle(targetIds, setTargetIds, candidate.credentials!.tenantId, event.target.checked)} />
                   {candidate.name}
                 </label>
               ))}
             </fieldset>
             <div className="flex flex-wrap justify-end gap-2">
               <Button type="button" variant="outline" onClick={onClose}>{ui("common.cancel")}</Button>
-              <Button type="submit" disabled={!allowed || copy.isPending || ruleIds.length === 0 || targetIds.length === 0}>{copy.isPending ? ui("common.copying") : ui("notifications.copyAlerts")}</Button>
+              <Button type="submit" disabled={!allowed || targetIds.some(id => forTenant(id, "config.edit")) || copy.isPending || ruleIds.length === 0 || targetIds.length === 0}>{copy.isPending ? ui("common.copying") : ui("notifications.copyAlerts")}</Button>
             </div>
           </form>
         )}

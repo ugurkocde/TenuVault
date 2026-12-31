@@ -95,12 +95,21 @@ The original property path is shown in small print under each name. Values show 
 
 A change marked **Reverted** was already reverted with TenuVault. A change marked **Result of Revert** appeared because you reverted the item between the two backups; no action is needed.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/drift-results.webp" aria-label="Open full-size screenshot: drift results">
-    <img src="/images/screenshots/drift-results.webp" alt="Drift results group added, modified and deleted policies, with filters for reviewing changes" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.7 74.4 14.2 6.9">
+  <a href="/images/screenshots/drift-results.webp" aria-label="Open full-size screenshot of the expanded compliance policy">
+    <img src="/images/screenshots/drift-results.webp" alt="The iOS compliance policy is expanded to show the OS version and passcode length before and after the change" width="2800" height="2500" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Drift results group added, modified and deleted policies, with filters for reviewing changes. Example comparison data. Select the image to view it full size.</figcaption>
+  <figcaption>Expand a modified policy to compare the values. In this example the minimum passcode length fell from six characters to four.</figcaption>
 </figure>
+
+### Find a deleted group or a change in membership
+
+Turn on [Entra ID Groups](/backups/entra/) before taking the first backup. A snapshot of a group referenced by an Intune assignment helps restore that assignment. Detecting changes to the group itself requires the separate Groups inventory.
+
+1. Compare two backups that both read Groups in full. For a backup that also contains policies, TenuVault verifies its linked inventory before comparing it.
+2. Under **Directory objects**, choose **Groups**. This list has its own pages and counts. Check the coverage notice for missing or incomplete inventories.
+3. For a changed group, choose **Compare members** to see how many members joined or left and the first 100 object IDs in each list. TenuVault checks both saved member lists before showing the result. Membership details stay out of the saved policy results and the CSV and JSON exports.
+4. On Pro or Enterprise, choose **Review this group** for a changed or deleted group. [Review the group and its members](/restore/identity/#groups) against the live tenant and approve each eligible change separately. The review uses the older snapshot for Groups.
 
 ## What drift detection compares
 
@@ -135,16 +144,23 @@ On Community, a completed comparison shows a note only when at least one changed
 
 ## Act on a change
 
-For **modified** and **deleted** policies that were not reverted yet, the expanded card offers two actions:
+For **modified** and **deleted** policies that have yet to be reverted, the expanded card offers these actions.
 
 | Button | What it does | Plans |
 | --- | --- | --- |
 | **Revert** (modified policies) | Puts the existing policy back to its backed-up version. The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are. | Pro and Enterprise |
 | **Recreate** (deleted policies) | Recreates the policy from the backup under its original name. Assignments are not restored. | Pro and Enterprise |
+| **Review restore with assignments** | Opens the restore wizard for that policy in the same tenant with **Replace in place** and **Restore assignments** selected. Available for supported Intune policies with readable saved assignments. | Pro and Enterprise |
 | **Restore previous version as copy** (modified policies) | Creates a new, unassigned policy with the "[Restored]" prefix and the backed-up settings. The current policy stays intact. | All plans |
 | **Restore as copy** (deleted policies) | Creates the deleted policy again as a new, unassigned policy with the "[Restored]" prefix | All plans |
 
-To run an action:
+To restore a single policy and its assignments, choose **Review restore with assignments**. Check the policy and choose **Next**, then **Review**. Check the proposed changes to the live policy and its group targets, including exclusions. [Remap or recreate missing assigned groups](/restore/modes/#missing-assigned-groups) if needed. Confirm the changes before restoring. This uses the restore wizard and records the restore in the audit trail. Run a new backup to compare the resulting configuration.
+
+TenuVault verifies the saved policy and the reviewed live state, including assignments, before changing groups. It checks the live policy again before replacing it. If the policy changed, review it again. Any group changes already applied appear in the results.
+
+Switching to **Create copies** clears **Restore assignments**. To assign a copy, select that option again and confirm the assignments on the review screen.
+
+For a direct revert, recreate or copy, follow these steps.
 
 1. Click the action button.
 2. Read the confirmation, which names the item and what will happen.
@@ -162,7 +178,7 @@ An action that Intune cannot run is greyed out and shows its reason under the bu
 When TenuVault picks the two backups to compare, it skips backups it cannot open, such as older encrypted ones without their key. A backup you choose yourself that cannot be opened says why.
 :::
 
-For restoring several policies, choosing assignments or restoring into another tenant, use the restore wizard instead. See [Restore supported configuration](/restore/).
+For several policies or a copy into another tenant, open the [restore wizard](/restore/) from **Backup & Restore**.
 
 ## Export a drift report
 
@@ -171,7 +187,7 @@ Click **Export** and choose:
 * **CSV, one row per changed setting**: the columns Item, Item type, Change, Severity, Previous name, Setting, Setting path, Before and After, plus the policy's ID. Added and deleted policies get one row without a setting.
 * **JSON**: the tenant, when the comparison ran, the two compared backups, the number of added, modified and deleted policies, files that could not be read, and every policy with its changed settings (readable values and the values as stored). Values of secret settings, such as passwords and encrypted values, are replaced with a redacted marker in both formats
 
-CSV and JSON include any types left out of the comparison and warn when an older backup could not identify the type of a failed read. You can export those notices even when the compared types show no changes. Drift alerts carry the same notices. Inventory stored in separate companion backups is outside the interactive policy comparison. Change reports show whether that inventory was compared.
+CSV and JSON include any types left out of the policy comparison and warn when an older backup could not identify the type of a failed read. You can export those notices even when the compared types show no changes. Drift alerts carry the same notices. Directory inventories are compared separately on the page. Change reports show whether that inventory was compared.
 
 The export holds the changes the page shows. While a filter is active, the menu says how many changes it exports, only those changes are written, the file name ends in `-filtered`, and the JSON file names the filter in its `filter` field, for example `search: firewall; change: modified`. Clear the filters to export every change.
 
@@ -200,6 +216,7 @@ Backup History uses the same comparison coverage as **View Changes**. When there
 | Drift detection and export | Yes | Yes | Yes |
 | Restore a copy from a drift | Yes | Yes | Yes |
 | **Revert** and **Recreate** | No | Yes | Yes |
+| Restore with assignments and individual group recovery | No | Yes | Yes |
 | **Check all** across tenants | No | No | Yes |
 
 ## Related pages

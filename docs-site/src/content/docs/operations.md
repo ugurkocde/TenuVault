@@ -52,11 +52,11 @@ A review reads stored evidence, so a review on its own does not make old evidenc
 
 The readiness tile shows whether scheduling is **Ready**, **Off**, **Sign-in required** or **Not licensed**, with the reason and the next due time. Reviews run only while TenuVault runs; the last review time is always shown, so a review that could not run is visible instead of silent.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/operations.webp" aria-label="Open full-size screenshot: operations">
-    <img src="/images/screenshots/operations.webp" alt="Health review groups review status, scheduling and notifications" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="23.2 34.8 24.8 5.1">
+  <a href="/images/screenshots/operations.webp" aria-label="Open full-size screenshot of the health review schedule">
+    <img src="/images/screenshots/operations.webp" alt="Operations with Review on a schedule cleared and an interval of 24 hours" width="2800" height="2120" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Health review groups review status, scheduling and notifications. Initial workspace with no review run or notifications configured. Select the image to view it full size.</figcaption>
+  <figcaption>Choose the interval and tick Review on a schedule. In this example scheduling is off and no review has run.</figcaption>
 </figure>
 
 ## Work through findings

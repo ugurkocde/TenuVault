@@ -1,3 +1,5 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
+import { CIS_ASSIGNMENT_NOTICE } from "../../../shared/frameworks/cis-assignments"
 import { getDeployment } from "../cis-remediation/api"
 import { useScopeNames } from "./useScopeNames"
 import { AssignmentDialog, type AssignmentTarget } from "./AssignmentPicker"
@@ -456,7 +458,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const { status: licenseStatus } = useLicense()
   const tenants = useTenants()
   const hasPortfolio = plan === "msp" || tenants.some(tenant => tenant.credentials?.tenantId && tenantPlan(tenantLicense(licenseStatus, tenant.credentials.tenantId)) === "msp")
-  const canRemediate = allowsCisRemediation(plan, tenantLicense(licenseStatus, credentials?.tenantId)?.cisRemediation)
+  const denied = useTenantAccess(credentials?.tenantId).reason("restore", ["intune"])
+  const canRemediate = !denied && allowsCisRemediation(plan, tenantLicense(licenseStatus, credentials?.tenantId)?.cisRemediation)
   // The plan the page explains, shared with the sidebar entry: the signed-in tenant's own plan, or the
   // machine plan when no signed-in tenant is selected; undefined while it is not known yet.
   const selectedPlan = useSelectedTenantPlan()
@@ -943,17 +946,18 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }
   // Fix keeps distinct finding keys. Exclusions instead apply to every occurrence
   // of a policy name and setting within the same benchmark, version and level.
-  const actionable = findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key))
+  const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
+  const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
+  const protectedFinding = (f: Finding) => excludedKeys.has(f.key) || (!!readiness && activeIdentities.size > 0 && activeIdentities.has(identityOf(f)))
+  const actionable = findings.filter(f => isSelectableFinding(f) && !protectedFinding(f))
   const selectedActions = actionable.filter(f => selected.has(f.key))
   const selectedKeys = new Set(selectedActions.map(f => f.key))
   const visibleKeys = new Set(findings.map(f => f.key))
   const selectedPolicies = new Set(selectedActions.map(f => f.policyIndex))
   // Deploying a complete policy must never bring back hidden or excluded settings.
   const policyFindings = assessment?.findings.filter(f => selectedPolicies.has(f.policyIndex)) ?? []
-  const policyHasExclusion = policyFindings.some(f => excludedKeys.has(f.key)) || (!selectedKeys.size && findings.some(f => selected.has(f.key) && excludedKeys.has(f.key)))
+  const policyHasExclusion = policyFindings.some(f => protectedFinding(f)) || (!selectedKeys.size && findings.some(f => selected.has(f.key) && protectedFinding(f)))
   const policyHasHidden = policyFindings.some(f => !visibleKeys.has(f.key))
-  const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
-  const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
   const hiddenIdentities = new Set(readiness && selectedActions.length ? assessment?.findings.filter(f => !visibleKeys.has(f.key) && f.status !== "Present").map(identityOf) : [])
   const candidates = readiness ? new Map(selectedActions.map(f => [identityOf(f), f] as const)) : new Map<string, Finding>()
   const sharedExclusion = [...candidates.keys()].some(key => hiddenIdentities.has(key) && !activeIdentities.has(key))
@@ -1305,12 +1309,13 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {contentStage === "results" && readiness && !selectedFinding && <section className="flex flex-wrap items-center gap-6 rounded-3xl bg-white px-7 py-5">
       {readiness.levels.filter(level => level.assessedSettings).map(level => {
         const head = levelHeadline(level)
-        return <div key={level.level}><p className="text-4xl font-medium tabular-nums tracking-tight">{rateText(head.rate)}</p><p className="text-xs text-gray-600">{uiKnown(head.label)}</p></div>
+        return <div key={level.level}><p className="text-4xl font-medium tabular-nums tracking-tight">{rateText(head.rate)}</p><p className="text-xs text-gray-600">{uiKnown(head.label)}</p>{head.exclusions > 0 && <p className="text-xs text-gray-600">{exclusionsLabel(head)}</p>}</div>
       })}
       <div className="border-l pl-5 text-sm"><strong>{openCount === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
-      {assessment && firstGap && <button className={cn(primary, "ml-auto")} disabled={!!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
+      {assessment && firstGap && <button className={cn(primary, "ml-auto")} title={denied} disabled={!!denied || !!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
         {fixable.length && (searching || filter === "Owned") ? ui("frameworks.hubFixShown", { count: fixable.length }) : fixable.length === 1 ? ui("frameworks.hubFix") : fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
       </button>}
+      <p className="w-full text-xs text-gray-600">{uiKnown(CIS_ASSIGNMENT_NOTICE)}</p>
     </section>}
     {isCis && contentStage === "setup" && assessment && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       <div>
@@ -1572,7 +1577,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
               <span className="text-xs font-normal text-gray-600">{ui("frameworks.countFindings", { count: group.total })} · {statusMixLabel(group.counts)}</span>
             </h3>}
             {group.findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={!!selectedFinding} visit={visitFinding}
-            selectable={!historical && cisAllowed} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
+            selectable={!historical && cisAllowed} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !protectedFinding(f) ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
           </Fragment>)}
         </div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
@@ -1748,22 +1753,22 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
             {ui("frameworks.hubPolicyHidden")}
             <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button>
           </p>
-          : <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selectedKeys} readOnly={historical} onPlanned={goHistory} />
+          : <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selectedKeys} readOnly={historical || !!denied} onPlanned={goHistory} />
         ) : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
-        : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
+        : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} title={denied} disabled={!!denied || !chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}
     {canRemediate && selectedTenant && assignmentTarget && assessment?.runId === assignmentTarget.runId && !historical &&
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) goHistory(id) }} />}
     {canRemediate && selectedTenant && fix && fix.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase() &&
-      <FixDialog historyAlert={historyAlert} tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
+      <FixDialog scopeNames={scopeNames} historyAlert={historyAlert} tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
         onApplied={setAppliedAt} onCheck={watchCheck} onClose={(id, _checkedRun, rollback) => {
           setFix(null)
           if (id) goHistory(id, rollback)
         }} />}
     {contentStage === "results" && savedBlock}
     {isCis && !(cisLocked && (contentStage === "home" || contentStage === "setup")) && <CisCertificationNote framework={framework} home={contentStage === "home"} />}
-    {preview && !framework.comparisonOnly && <section aria-labelledby="preview-title" className="mt-5 rounded-3xl border-2 border-blue-200 bg-white p-7"><h2 id="preview-title" className="text-xl font-medium tracking-tight">{ui("frameworks.3ReviewUnassignedPolicies")}</h2><p className="mt-2 text-sm text-gray-600"><UiText id="frameworks.createCountNewPoliciesIn" values={{ count: payloads.length, selectedTenantName: selectedTenant?.name }} components={{ strong: <strong /> }} /></p><details className="mt-4"><summary className="cursor-pointer text-sm font-medium">{ui("frameworks.inspectTheExactPolicyPayloads")}</summary><pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-gray-950 p-4 text-xs text-gray-100">{JSON.stringify(payloads, null, 2)}</pre></details><label className="mt-5 flex items-start gap-3 text-sm"><input type="checkbox" checked={confirmed} disabled={!!busy || !!creation} onChange={e => setConfirmed(e.target.checked)} className="mt-1 h-4 min-h-0 w-4 shrink-0" /><span>{ui("frameworks.iReviewedTheseRecommendationsAnd", { selectedTenantName: selectedTenant?.name })}</span></label><button className={`${primary} mt-4`} disabled={!confirmed || !!busy || !!creation} onClick={() => void perform(ui("frameworks.recheckingTenantPoliciesAndCreating"), async () => {
+    {preview && !denied && !framework.comparisonOnly && <section aria-labelledby="preview-title" className="mt-5 rounded-3xl border-2 border-blue-200 bg-white p-7"><h2 id="preview-title" className="text-xl font-medium tracking-tight">{ui("frameworks.3ReviewUnassignedPolicies")}</h2><p className="mt-2 text-sm text-gray-600"><UiText id="frameworks.createCountNewPoliciesIn" values={{ count: payloads.length, selectedTenantName: selectedTenant?.name }} components={{ strong: <strong /> }} /></p><details className="mt-4"><summary className="cursor-pointer text-sm font-medium">{ui("frameworks.inspectTheExactPolicyPayloads")}</summary><pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-gray-950 p-4 text-xs text-gray-100">{JSON.stringify(payloads, null, 2)}</pre></details><label className="mt-5 flex items-start gap-3 text-sm"><input type="checkbox" checked={confirmed} disabled={!!busy || !!creation} onChange={e => setConfirmed(e.target.checked)} className="mt-1 h-4 min-h-0 w-4 shrink-0" /><span>{ui("frameworks.iReviewedTheseRecommendationsAnd", { selectedTenantName: selectedTenant?.name })}</span></label><button className={`${primary} mt-4`} disabled={!confirmed || !!busy || !!creation} onClick={() => void perform(ui("frameworks.recheckingTenantPoliciesAndCreating"), async () => {
       const result = await request<NonNullable<typeof creation>>({ action: "create", tenantId: credentials!.tenantId, appId: credentials!.appId, storageAccountName: selectedTenant?.resources?.storageAccountName, runId: assessment!.runId, keys: [...selected], confirmUnassigned: true }); setCreation(result); setWorkspace(await workspaceRequest("workspace-load"))
     })}>{ui("frameworks.createCountUnassignedPolicies", { count: payloads.length })}</button>
     {creation && <div role="status" className={`mt-4 rounded-3xl p-5 text-sm ${creation.success ? "bg-green-50 text-green-900" : "bg-amber-50 text-amber-950"}`}><strong>{creation.success ? ui("frameworks.unassignedPoliciesCreatedAssignmentAnd") : ui("frameworks.somePoliciesCouldNotBe")}</strong><ul className="mt-3 space-y-2">{creation.results.map((r, i) => <li key={i}>{r.name}: {uiKnown(r.error) || ui("frameworks.createdRId", { rId: r.id })}</li>)}</ul>{creation.warning && <p className="mt-3">{uiKnown(creation.warning)}</p>}</div>}</section>}

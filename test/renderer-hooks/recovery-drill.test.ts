@@ -156,3 +156,29 @@ it("says there is no usable backup when only unfinished ones exist", async () =>
   expect(container.textContent).toContain("No usable backup yet")
   expect(button("Choose items")!.disabled).toBe(true)
 })
+
+it("allows an Intune-only operator to drill locally and blocks a target without Intune restore", async () => {
+  Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true })
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess: async (id: string) => ({ governed: true, available: true, mode: "roles",
+      rights: { restore: [id === TENANT ? "intune" : "entra"] } }), onAccessChanged: () => () => {},
+  } } })
+  try {
+    for (const local of [true, false]) {
+      const container = await render("msp")
+      const select = [...container.querySelectorAll("select")].find(entry => entry.value === TENANT)!
+      if (!local) await act(async () => {
+        select.selectedIndex = 1
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+      await act(async () => button("Choose items")!.click())
+      await settle()
+      await act(async () => container.querySelector<HTMLButtonElement>('[role="checkbox"]')!.click())
+      expect(button("Start timed drill")!.disabled).toBe(!local)
+      act(() => roots.pop()!.unmount())
+    }
+  } finally {
+    Reflect.deleteProperty(window, "tenuvault")
+    Reflect.deleteProperty(navigator, "platform")
+  }
+})

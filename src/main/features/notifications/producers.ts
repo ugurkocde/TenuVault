@@ -89,7 +89,7 @@ export async function emitDriftOutcome(deps: FeatureDeps, tenantId: string, outc
     ...outcome,
     source: "desktop",
   })
-  const detailed = await emitDetailed(deps, tenantId, envelope, options)
+  const detailed = await emitDetailed(deps, tenantId, envelope, { ...options, origin: "history" })
   return { created: detailed.created, localCreated: localCreated(deps, tenantId, detailed.coveredChannelIds) }
 }
 

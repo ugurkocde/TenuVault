@@ -48,6 +48,13 @@ A new tenant is connected with an administrator's sign-in as usual. Turn app sig
 
 **Turn off** returns the tenant to your own sign-in. The Backup Reader stays and keeps running scheduled backups.
 
+<figure class="docs-screenshot" data-focus="81.2 62.5 13.1 7.3">
+  <a href="/images/screenshots/app-sign-in.webp" aria-label="Open full-size screenshot of the Use app sign-in button in the Sign-in settings for Contoso">
+    <img src="/images/screenshots/app-sign-in.webp" alt="The Use app sign-in button in the Sign-in settings for Contoso" width="1716" height="912" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>After you verify the Backup Reader, select Use app sign-in for the tenant you want it to read.</figcaption>
+</figure>
+
 ## What to know
 
 * **Permissions decide what is read.** Types the Backup Reader has no permission for are left out of every backup, not only scheduled ones. Add the permission and verify the reader again to include them.

@@ -1,3 +1,4 @@
+import { ACCESS_ERRORS, historyTransportFailed, historyVerificationFailed } from "../../../../shared/managed-access"
 import { backupStoragePath } from "../../../../shared/backup-storage"
 import { recoveryReadiness, type RecoveryReadiness } from "../../../../shared/intune/recovery"
 import { type NextRequest, NextResponse } from "next/server"
@@ -13,6 +14,8 @@ import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-avai
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
 import { sameSnapshot } from "../../../../shared/intune/compare"
 import { assignmentsUnread } from "../../../../shared/intune/read"
+import type { DriftRestoreReview } from "../../../../shared/intune/drift"
+import { liveStateHash } from "../../../../shared/intune/live-state-hash"
 import { checksRestorePermission, restorePermissionBlocker } from "../../../../shared/services/modules"
 import { grantedPermissions } from "../../../../shared/services/token"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
@@ -30,6 +33,7 @@ export interface PreviewItem {
   replaceBlocker?: string
   readiness?: RecoveryReadiness
   snapshot?: Item
+  driftReview?: DriftRestoreReview
   /** The item in the tenant now, when `live` was requested: deleted, identical, or changed since the backup. */
   live?: "missing" | "same" | "changed" | "error"
   /** Only the assignments differ from the backup. */
@@ -57,6 +61,14 @@ async function token(tenantId: string, appId: string, clientSecret: string, scop
  * Reads each snapshot for its name and restore blockers and, with `live`, the object in the tenant.
  */
 export async function POST(request: NextRequest) {
+  return readItems(request, false)
+}
+
+export async function readHistorySnapshots(request: NextRequest) {
+  return readItems(request, true)
+}
+
+async function readItems(request: NextRequest, history: boolean) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
   const { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live, assignments } = body as {
     tenantId?: string; appId?: string; clientSecret?: string; storageAccountName?: string; backupId?: string; paths?: unknown; live?: unknown; assignments?: boolean
@@ -72,7 +84,7 @@ export async function POST(request: NextRequest) {
   try {
     const client = appId ?? ""
     const secret = clientSecret ?? ""
-    const reviewable = paths.filter(path => !backupOnlyRestoreMessage(String(path).split("/")[1] ?? ""))
+    const reviewable = history ? [] : paths.filter(path => !backupOnlyRestoreMessage(String(path).split("/")[1] ?? ""))
     const [storageToken, graphToken] = await Promise.all([
       token(tenantId, client, secret, "https://storage.azure.com/.default"),
       // Check the app registration's permissions for these folders even without a live comparison.
@@ -92,6 +104,20 @@ export async function POST(request: NextRequest) {
     })
     const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
+    if (history) {
+      const items = await mapLimit(paths as string[], CONCURRENCY, async path => {
+        const folder = path.split("/")[1]!
+        try {
+          const response = await readBlob(path)
+          if (response.ok) return { folder, snapshot: await response.json() }
+        } catch (error) {
+          if (historyTransportFailed(error)) throw error
+          if (historyVerificationFailed(error)) return { folder, error: ACCESS_ERRORS.unverified }
+        }
+        return { folder, error: "The backup file could not be read." }
+      })
+      return NextResponse.json({ backupId, items })
+    }
     // A backup that records no tenant cannot change live policies; it can still be restored as a copy.
     const ownership = owned.owned ? undefined : UNTAGGED_BACKUP
     const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => token(tenantId, client, secret, "https://graph.microsoft.com/.default", true) })
@@ -118,12 +144,24 @@ export async function POST(request: NextRequest) {
       const details = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot) }
       const item: PreviewItem = { ...details, ...restoreCapabilities(type, snapshot) }
       if (ownership) item.replaceBlocker = ownership
+      if (body.driftReview === true) {
+        if (!owned.owned || paths.length !== 1 || typeof snapshot.id !== "string" || !type.assign || type.assign === "post" ||
+          !Array.isArray(snapshot.assignments) || assignmentsUnread(type, snapshot)) throw new Error("Review the saved policy again.")
+        item.driftReview = { path, sourceId: snapshot.id, sourceHash: liveStateHash(snapshot) }
+      }
       if (live !== true || typeof snapshot.id !== "string") return item
       try {
         // An object added again under a new ID (such as an Autopilot device imported again) is found by the type's locateBy property.
         const resolved = await resolveReplacement(graph, type, snapshot, !ownership)
-        if (!resolved) return { ...item, live: "missing" }
+        if (!resolved) {
+          if (item.driftReview) item.driftReview.liveHash = null
+          return { ...item, live: "missing" }
+        }
         const current = resolved.object
+        if (item.driftReview) {
+          if (!Array.isArray(current.assignments) || assignmentsUnread(type, current)) throw new Error("The current assignments could not be verified.")
+          item.driftReview.liveHash = liveStateHash(current)
+        }
         item.liveId = resolved.id
         Object.assign(item, restoreCapabilities(type, resolved.profileSource ?? snapshot, current))
         if (ownership) item.replaceBlocker = ownership
@@ -146,6 +184,9 @@ export async function POST(request: NextRequest) {
     const items = await mapLimit(paths as string[], CONCURRENCY, async (path): Promise<PreviewItem> => {
       try { return withPermission(await preview(path), granted, client) }
       catch (error) {
+        if (historyTransportFailed(error)) throw error
+        if (historyVerificationFailed(error)) return { path, folder: path.split("/")[1] ?? "", live: "error",
+          error: ACCESS_ERRORS.unverified, blocker: ACCESS_ERRORS.unverified, replaceBlocker: ACCESS_ERRORS.unverified }
         // A backup sealed by an earlier version says which key it needs.
         const sealed = isLegacySealedError(error) ? (error as Error).message : null
         return { path, folder: path.split("/")[1] ?? "", name: path.split("/").pop() ?? path, live: "error", error: sealed ?? "This snapshot could not be read or assessed.", blocker: sealed ?? "This snapshot could not be assessed.", replaceBlocker: sealed ?? "This snapshot could not be assessed." }

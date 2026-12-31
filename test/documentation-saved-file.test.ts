@@ -31,6 +31,25 @@ it("hands the file to the default viewer and keeps any native error private", as
   expect(native.menu).not.toHaveBeenCalled()
 })
 
+it("offers the file in its folder without starting a viewer or a share action", async () => {
+  expect(await useSavedFile(owner, "/example.pdf", "reveal", verify)).toBe("ok")
+  expect(native.showItemInFolder).toHaveBeenCalledWith("/example.pdf")
+  expect(native.openPath).not.toHaveBeenCalled()
+  expect(native.execFile).not.toHaveBeenCalled()
+  expect(native.menu).not.toHaveBeenCalled()
+})
+
+it("reports an unconfirmed viewer launch without retrying when the OS stops responding", async ({ onTestFinished }) => {
+  const controller = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(controller.signal)
+  onTestFinished(() => timeout.mockRestore())
+  native.openPath.mockReturnValueOnce(new Promise(() => {}))
+  const result = useSavedFile(owner, "/example.pdf", "open", verify)
+  controller.abort()
+  expect(await result).toBe("openUnconfirmed")
+  expect(native.openPath).toHaveBeenCalledOnce()
+})
+
 it("opens the native macOS share menu with one file and no message or recipients", async () => {
   platform("darwin")
   expect(await useSavedFile(owner, "/example.docx", "send", verify)).toBe("ok")

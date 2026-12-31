@@ -1,3 +1,4 @@
+import { fromService } from "../../../../shared/history-response"
 import { completeHalf, largeRunProblems, matchingCompanions, ordinaryOnlyManifest, withRunRecord } from "../../../../shared/backup-companion"
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
 import { maskBackupAccountIdentifiers } from "../../../../shared/backup-log"
@@ -9,7 +10,7 @@ import { Readable } from "node:stream"
 import { decodeXml } from "~/lib/storage/list"
 import { csvCell, isSafeArchivePath } from "../../../../shared/security"
 import { isBackupName } from "../../../../shared/intune/backup-names"
-import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, DOWNLOAD_CANCELLED_HEADER, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../../../shared/constants"
+import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, COPY_HOLD, COPY_READY, DOWNLOAD_CANCELLED_HEADER, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../../../shared/constants"
 import { AUDIT_ARCHIVE_FILE, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
 import { readBytesCapped, readJsonCapped } from "../../../../shared/capped-body"
 import { type NextRequest, NextResponse } from "next/server"
@@ -241,6 +242,7 @@ export async function POST(request: NextRequest) {
       const allFiles: ListedFile[] = []
       const seenMarkers = new Set<string>()
       let marker: string | null = null
+      let restarts = 0
       let hasMore = true
 
       while (hasMore) {
@@ -257,6 +259,12 @@ export async function POST(request: NextRequest) {
           },
         })
 
+        if (marker && listResponse.status === 410 && fromService(listResponse) && restarts++ < 2) {
+          allFiles.length = 0
+          seenMarkers.clear()
+          marker = null
+          continue
+        }
         if (!listResponse.ok) {
           throw new Error("Failed to list backup contents")
         }
@@ -270,8 +278,8 @@ export async function POST(request: NextRequest) {
           const nameMatch = blobXml.match(/<Name>(.*?)<\/Name>/)
           if (nameMatch && nameMatch[1]) {
             const blobName = decodeXml(nameMatch[1])
-            // Include all files (skip directories which don't have content)
-            if (blobName && !blobName.endsWith('/') && blobName !== `${backupId}/${BACKUP_OWNER_FILE}` && blobName !== `${backupId}/${BACKUP_RUN_RECORD_FILE}`) {
+            // Storage coordination records belong to this primary and must stay out of portable archives.
+            if (blobName && !blobName.endsWith('/') && ![BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, COPY_HOLD, COPY_READY].some(name => blobName === `${backupId}/${name}`)) {
               const sizeMatch = blobXml.match(/<Content-Length>(\d+)<\/Content-Length>/)
               const size = sizeMatch ? Number(sizeMatch[1]) : null
               allFiles.push({ path: blobName, size: size !== null && Number.isSafeInteger(size) ? size : null })

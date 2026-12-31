@@ -24,6 +24,7 @@ export type BackupItems = Record<string, {
 }>
 
 export interface BackupFingerprint extends BackupReadMetadata {
+  RedactedFolders?: string[]
   Items?: unknown
   Profile?: unknown
 }
@@ -82,6 +83,7 @@ export function compareBackups(older: BackupFingerprint, newer: BackupFingerprin
 
 export function backupChangeSearch(current: BackupFingerprint) {
   const search = categoryBaselineSearch(current)
+  const redacted = new Set(Array.isArray(current.RedactedFolders) ? current.RedactedFolders : [])
   const changes: ItemChange[] = []
   let first: { id: string; metadata: BackupFingerprint } | undefined
   let previous: string | undefined
@@ -89,6 +91,7 @@ export function backupChangeSearch(current: BackupFingerprint) {
     add(candidate: { id: string; metadata: BackupFingerprint }): boolean {
       first ??= candidate
       const assigned = search.add(candidate)
+      for (const folder of assigned) if (Array.isArray(candidate.metadata.RedactedFolders) && candidate.metadata.RedactedFolders.includes(folder)) redacted.add(folder)
       if (assigned.length) {
         previous ??= candidate.id
         changes.push(...compareBackups(candidate.metadata, current, new Set(assigned)))
@@ -98,7 +101,7 @@ export function backupChangeSearch(current: BackupFingerprint) {
     result() {
       const legacy = first && !first.metadata.Profile && !current.Profile ? comparisonCoverage(first.metadata, current) : undefined
       return {
-        changes,
+        changes, redacted,
         comparedWith: previous ?? first?.id ?? null,
         baselineByFolder: Object.fromEntries(search.baselines),
         unknownTypes: [...new Set([...search.unknownTypes, ...(legacy?.unknown.filter(folder => !search.baselines.has(folder)) ?? [])])],

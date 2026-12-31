@@ -50,6 +50,33 @@ describe("stored backup keys", () => {
     expect(keys.keyring()).toEqual([Buffer.alloc(32, 9)])
   })
 
+  it("only credits a legacy fingerprint for the key it identifies", () => {
+    const store = memoryStore()
+    const keys = new BackupKeys(store)
+    keys.importRecoveryKey(recovery)
+    store.set("backup.recovery-exported", keys.fingerprint())
+    expect(keys.recoveryExportRecorded()).toBe(true)
+    keys.importRecoveryKey("TVK2." + recovery.slice(5) + "." + Buffer.alloc(32, 3).toString("base64url"))
+    expect(keys.recoveryExportRecorded()).toBe(false)
+    expect(keys.recoveryExportRecorded("current")).toBe(true)
+  })
+
+  it("credits only the bundle written when an import finishes during a save", () => {
+    const store = memoryStore()
+    const keys = new BackupKeys(store)
+    const pending = keys.prepareRecoveryExport()
+    keys.importRecoveryKey(recovery)
+    store.setMany(pending.record)
+    expect(keys.recoveryExportRecorded()).toBe(false)
+    expect(keys.recoveryExportRecorded("current")).toBe(false)
+    const complete = keys.prepareRecoveryExport()
+    store.setMany(complete.record)
+    keys.importRecoveryKey(complete.recoveryKey)
+    expect(keys.recoveryExportRecorded()).toBe(true)
+    keys.importRecoveryKey(complete.recoveryKey + "." + Buffer.alloc(32, 5).toString("base64url"))
+    expect(keys.recoveryExportRecorded()).toBe(false)
+  })
+
   it("propagates store read failures without writing", () => {
     const store = memoryStore()
     vi.spyOn(store, "get").mockImplementation(() => { throw new Error("Cannot unlock store") })

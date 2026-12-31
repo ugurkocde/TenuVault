@@ -5,6 +5,7 @@ import { assessPolicySet, handleFramework, setInternalCisBenchmarksEnabled, type
 import { setNativeFrameworkAuthorization } from "../src/main/frameworks/native"
 import { loadWorkspace, recordAssessment, saveWorkspace, setFrameworkStore } from "../src/main/frameworks/workspaces"
 import { cisReadinessCsv, cisReadinessJson } from "../src/renderer/features/shared/governance-export"
+import { CIS_ASSIGNMENT_NOTES, cisAssignmentReview } from "../src/shared/frameworks/cis-assignments"
 import { cisScoreCards } from "../src/renderer/features/scores/cis"
 import { deviatingFindingKeys, isSelectableFinding, selectedDeviatingFindings } from "../src/shared/frameworks/cis-display"
 import { appliesOn, localDate, type CisException } from "../src/shared/frameworks/cis-exceptions"
@@ -165,6 +166,70 @@ describe("one CIS pass rate in every view", () => {
     const bare = run("run-bare", "2026-10-10T12:00:00.000Z", policies, ["Present", "Missing", "Present"])
     expect(readinessFor(bare, { history: [] }).levels[0]!.presentInUnassigned).toBeNull()
     expect(unassignedText(readinessFor(bare, { history: [] }).levels[0]!)).toBeNull()
+  })
+})
+
+describe("CIS configuration and assignment evidence", () => {
+  const policies = attachRecommendations(pack("synthetic-os", "1.0", 1, ["toast"]), [{ id: "1.1", title: "Notifications", level: 1, settings: ["toast"] }])
+  const group: AssignmentEvidence = { state: "review", targets: [{ kind: "group", groupId: "group-a" }], limitations: [] }
+  const remainder: AssignmentEvidence = { ...assigned, state: "review", targets: [{ kind: "allUsers" }, { kind: "exclusion", groupId: "GROUP-A" }] }
+  function assess(other: AssignmentEvidence, first = remainder) {
+    const excepted = tenantPolicy("special", "toast", other)
+    excepted.settings = [{ settingInstance: { ...instance("toast"), choiceSettingValue: { value: "toast_off", children: [] } } }]
+    return assessPolicySet({ tenantId, frameworkId: "cis-benchmarks", reference: "synthetic-os 1.0 Level 1", policies, current: [tenantPolicy("standard", "toast", first), excepted], runId: "current", assessedAt: "2026-10-10T12:00:00.000Z" })
+  }
+
+  it("reports direct targets conservatively without inferring membership, coverage or enforcement", () => {
+    const checked = (other: AssignmentEvidence, first?: AssignmentEvidence) => cisAssignmentReview(assess(other, first).findings[0]!)?.state
+    expect(checked(group)).toBe("excludedGroup")
+    expect(checked(group, group)).toBe("sharedTarget")
+    expect(checked(assigned, assigned)).toBe("sharedTarget")
+    expect(checked(unassigned)).toBe("unassigned")
+    expect(checked(unassigned, unassigned)).toBe("unassigned")
+    expect(checked({ ...group, targets: [{ kind: "group", groupId: "group-b" }] }, group)).toBe("unknown")
+    expect(checked({ ...group, targets: [{ kind: "group", groupId: "group-a", filterId: "filter" }] })).toBe("unknown")
+    expect(checked({ ...group, targets: [{ kind: "exclusion", groupId: "group-a" }] })).toBe("unknown")
+    expect(checked({ ...group, targets: [{ kind: "unknown" }] })).toBe("unknown")
+    expect(checked({ ...group, state: "unavailable" })).toBe("unknown")
+    const finding = assess(group).findings[0]!
+    delete finding.observed[0]!.targeting
+    expect(cisAssignmentReview(finding)?.state).toBe("unknown")
+    finding.observed[0]!.value = finding.observed[1]!.value
+    expect(cisAssignmentReview(finding)).toBeNull()
+  })
+
+  it("keeps a raw failure, the assignment warning and any dated score exclusion distinct in saved exports", async () => {
+    const assessment = assess(group)
+    recordAssessment({ ...assessment, runId: "old", assessedAt: "2026-10-01T12:00:00.000Z" }, policies)
+    recordAssessment(assessment, policies)
+    const saved = loadWorkspace(tenantId, "cis-benchmarks")
+    const current = saved.history.find(item => item.assessment.runId === "current")!
+    expect(levelHeadline(readinessFor(current, saved).levels[0]!)).toMatchObject({ rate: 0, adjusted: null, exclusions: 0 })
+    saved.exceptions = [{ id: "intentional", benchmark: "synthetic-os", version: "1.0", level: 1, policyName: policies[0]!.name, settingId: "toast", owner: "Owner", reason: "Notifications needed", expiresOn: "2099-01-01", createdAt: "2026-10-05T12:00:00.000Z" }]
+    saveWorkspace(saved)
+    const page = readinessFor(current, saved)
+    const level = page.levels[0]!
+    expect(levelHeadline(level)).toMatchObject({ rate: 0, adjusted: 1, exclusions: 1 })
+    expect(level.recommendations).toMatchObject([{ id: "1.1", result: "Fail" }])
+    expect(level.assignmentReviews).toMatchObject([{ settingId: "toast", state: "excludedGroup" }])
+    expect(cisReadinessCsv(page)).toContain(CIS_ASSIGNMENT_NOTES.excludedGroup)
+    const report = JSON.parse(cisReadinessJson(page, "Example", "2026-10-16T12:00:00Z"))
+    expect(report.levels[0]).toMatchObject({ passRatePercent: 0, passRateWithExclusionsPercent: 100, assignmentReviews: [{ state: "excludedGroup", note: CIS_ASSIGNMENT_NOTES.excludedGroup }] })
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("No network during export") }))
+    const exportFile = async (action: string, runId?: string) => (await handleFramework({ action, frameworkId: "cis-benchmarks", tenantId, ...(runId ? { runId } : {}) }) as { file: ExportFile }).file.data
+    const findings = JSON.parse(await exportFile("workspace-json", "current")).result.assessment.findings
+    expect(findings[0]).toMatchObject({ assignmentReview: "excludedGroup", status: "Different", excludedFromScore: true })
+    const runs = JSON.parse(await exportFile("workspace-json")).assessments
+    expect(runs.map((r: { result: { assessment: { runId: string; findings: { excludedFromScore: boolean }[] } } }) => [r.result.assessment.runId, r.result.assessment.findings[0]!.excludedFromScore])).toEqual([["current", true], ["old", false]])
+    const csv = await exportFile("workspace-csv", "current")
+    expect(csv).toContain("Assignment targets,Assignment review,Excluded from score")
+    expect(csv).toContain("group-a")
+    expect(csv).toContain(CIS_ASSIGNMENT_NOTES.excludedGroup)
+    const pdf = pdfText(Buffer.from(await exportFile("workspace-cis-pdf", "current"), "base64"))
+    expect(pdf).toContain("Assignment review")
+    expect(pdf).toContain("exclusion GROUP-A")
+    expect(pdf).toContain("group group-a")
+    expect(pdf).toContain("Notifications needed")
   })
 })
 

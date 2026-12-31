@@ -55,7 +55,7 @@ mkdirSync(shotsDir, { recursive: true })
 
 const args = [desktopDir, `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
 if (process.platform === "darwin") args.push("--use-mock-keychain")
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11")
+if (process.platform === "linux") args.push("--ozone-platform=x11")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
@@ -116,7 +116,7 @@ try {
   }
 
   await waitFor(`typeof window.tenuvault?.mcp?.pendingActions === "function"`, 30000)
-  const resize = (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false })
+  const resize = (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: Number(process.env.SHOT_SCALE ?? 1), mobile: false })
   const clientId = "22222222-2222-2222-2222-222222222222"
   const tenant = {
     id: 1, name: "Fabrikam", domain: "fabrikam.example.test", status: "healthy", tags: [], configCount: 0,

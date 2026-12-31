@@ -55,6 +55,8 @@ export function withRouteTenant<T>(tenantId: unknown, run: () => T, storageAccou
   return routeContext.run({ tenant: text(tenantId), storageAccount }, () => isLocalAccount(storageAccount ?? undefined) ? counted(run) : run())
 }
 
+export function currentRouteAccount() { return routeContext.getStore()?.storageAccount ?? null }
+
 export function currentRouteTenant(): string | null {
   return routeContext.getStore()?.tenant ?? null
 }
@@ -114,11 +116,24 @@ function blobXml(blob: StoredBlob, includeMetadata = false): string {
   )
 }
 
+// Internal service calls only. A request header cannot select the reduced
+// listing or bypass the ordinary inventory checks used for retention.
+export const brokerMarker = new AsyncLocalStorage<boolean>()
+export const brokerListing = new AsyncLocalStorage<boolean>()
+
 async function listBlobs(store: LocalBlobStore, account: string, container: string, query: URLSearchParams) {
   const prefix = query.get("prefix") ?? ""
   const delimiter = query.get("delimiter") ?? ""
   const marker = query.get("marker") ?? ""
   const maxResults = Math.min(Number(query.get("maxresults")) || 5000, 5000)
+
+  if (brokerListing.getStore()) {
+    const page = await store.historyPage(account, container, prefix, delimiter, marker)
+    const rows = page.rows.map(row => row.prefix ? `<BlobPrefix><Name>${xml(row.name)}</Name></BlobPrefix>` :
+      `<Blob><Name>${xml(row.name)}</Name><Properties><Last-Modified>${row.modified}</Last-Modified></Properties></Blob>`)
+    return new Response(`<EnumerationResults><Blobs>${rows.join("")}</Blobs><NextMarker>${xml(page.next)}</NextMarker></EnumerationResults>`,
+      { headers: { "x-tenuvault-unreadable-files": String(page.unreadable) } })
+  }
 
   // Blobs and virtual folders in one lexicographic stream, like Azure.
   const items: Array<{ key: string; xml: string }> = []
@@ -233,7 +248,8 @@ export async function handleLocalBlobRequest(store: LocalBlobStore, request: Req
       if (method === "GET" || method === "HEAD") {
         // Container properties say how much of the backup folder could not be read, so a list of
         // backups can say that some may be missing from it.
-        const damage: InventoryDamage = [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container) ? await store.damage(account, container) : { files: [], unavailable: new Map(), unattributed: 0 }
+        const inspect = [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container) || container === "audit-logs" && store.reportsAuditGaps
+        const damage: InventoryDamage = inspect ? await store.damage(account, container) : { files: [], unavailable: new Map(), unattributed: 0 }
         return new Response(null, {
           status: 200,
           headers: {
@@ -299,7 +315,7 @@ export async function handleLocalBlobRequest(store: LocalBlobStore, request: Req
       return new Response(null, { status: 201, headers: { etag: etag(blob), "last-modified": blob.lastModified.toUTCString() } })
     }
     if (method === "GET" || method === "HEAD") {
-      const { blob, data } = await store.get(account, container, blobName)
+      const { blob, data } = brokerMarker.getStore() ? await store.historyMarker(account, container, blobName) : await store.get(account, container, blobName)
       const headers = {
         "content-type": blob.contentType,
         "content-length": String(blob.size),

@@ -71,9 +71,20 @@ TenuVault keeps itself up to date:
 
 1. It checks for a new version 15 seconds after it starts, then every 6 hours.
 2. When a new version is available, it downloads it in the background.
-3. A green **Update available** label appears at the bottom of the sidebar. Select it to install the update: TenuVault restarts as soon as the download finishes. Or let it install the next time you quit TenuVault.
+3. Choose **Restart after download** in the sidebar to restart as soon as the download finishes. Once the update is ready, the button reads **Restart and update**. TenuVault closes, installs the update and reopens automatically. Wait for it to reopen before launching it yourself.
+
+To install without reopening, choose **Quit** from the tray or menu bar after the download finishes. Closing the window to the tray leaves your current version running.
+
+After a restart, open **Settings** > **Updates** to see the running version. If you see **Review update in Settings**, compare the running and requested builds. Let any open installer finish. If the previous build is still running, choose **Check now**, then **Restart and update** when the download is ready.
 
 You can also check manually in **Settings** > **Updates** with **Check now**, and turn automatic updates off with **Download and install updates automatically**. See [Settings reference](/settings/#updates).
+
+<figure class="docs-screenshot" data-focus="31.4 53.1 15.3 10">
+  <a href="/images/screenshots/mac-updates.webp" aria-label="Open full-size screenshot of the Updates section on macOS with automatic downloads enabled and Check now available">
+    <img src="/images/screenshots/mac-updates.webp" alt="The Updates section on macOS with automatic downloads enabled and Check now available" width="1968" height="968" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>To check for a release immediately, select Check now in Settings under Updates. This example shows TenuVault 0.7.0 on macOS.</figcaption>
+</figure>
 
 ### Try nightly builds from stable
 
@@ -87,12 +98,22 @@ The screenshots below show the installed stable **0.2.0** app offering **0.2.1-n
 <Tabs>
 <TabItem label="Windows">
 
-![TenuVault 0.2.0 on Windows with Get nightly builds enabled and the nightly update ready to install](/images/updates/windows-nightly-ready.png)
+<figure class="docs-screenshot" data-focus="28.4 26.1 15.1 6">
+  <a href="/images/updates/windows-nightly-ready.png" aria-label="Open full-size screenshot of the Windows update settings in TenuVault 0.2.0 with Get nightly builds enabled">
+    <img src="/images/updates/windows-nightly-ready.png" alt="The Windows update settings in TenuVault 0.2.0 with Get nightly builds enabled" width="1901" height="1117" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>On Windows, Get nightly builds is selected. This example shows the earlier 0.2.0 layout.</figcaption>
+</figure>
 
 </TabItem>
 <TabItem label="macOS">
 
-![TenuVault 0.2.0 on macOS with Get nightly builds enabled and the nightly update ready to install](/images/updates/macos-nightly-ready.png)
+<figure class="docs-screenshot" data-focus="21.2 58.1 12.5 7">
+  <a href="/images/updates/macos-nightly-ready.png" aria-label="Open full-size screenshot of the macOS update settings in TenuVault 0.2.0 with Restart and update available">
+    <img src="/images/updates/macos-nightly-ready.png" alt="The macOS update settings in TenuVault 0.2.0 with Restart and update available" width="1440" height="888" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>On macOS, Restart and update appears when the download finishes. This example shows the earlier 0.2.0 layout.</figcaption>
+</figure>
 
 </TabItem>
 </Tabs>
@@ -101,7 +122,7 @@ The screenshots below show the installed stable **0.2.0** app offering **0.2.1-n
 
 Turn **Get nightly builds** off to download the current stable release immediately, even when its version is older than your installed nightly. Select **Restart and update** when the download is ready. Changing channels replaces any pending update from the previous channel.
 
-Nightly builds are previews and may contain bugs. Windows may open the setup wizard after **Restart and update**; finish its prompts to complete installation. Windows MSI installations do not self-update; deploy a newer MSI through your organization's software distribution process.
+Nightly builds are previews and may contain bugs. Windows may ask you to approve the installer before the update can finish. Windows MSI installations do not self-update; deploy a newer MSI through your organization's software distribution process.
 
 :::note
 Organizations can turn off automatic updates with a registry value on Windows or a managed preference on macOS. **Settings** then shows **Your organization manages updates for TenuVault.** See [Deploy TenuVault in your organization](/deploy/#control-automatic-updates).

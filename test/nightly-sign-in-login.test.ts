@@ -16,8 +16,18 @@ const PASSWORD = "correct horse"
 const LOGIN = "https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize"
 
 type Scenario = {
-  /** The page re-renders the username field after the first fill, so the first submit is empty. */
-  wipeFirstUsername?: boolean
+  /** The page clears a freshly filled username on the next render. */
+  wipedUsernameFills?: number
+  /** Both fields briefly match while the page is setting up its off-screen copies. */
+  bothFieldsAtStart?: boolean
+  /** The password field can appear before the form's hidden login is ready. */
+  loginDelayMs?: number
+  clearLoginAfterFill?: boolean
+  wrongAccount?: boolean
+  /** The page posts on input and leaves the field visible until the response arrives. */
+  postOnFill?: boolean
+  /** A full-page error has no inline alert or credential fields. */
+  serverError?: "initial" | "afterPassword"
   /** Password submits the page loses while it changes steps: nothing is posted. */
   lostPasswordSubmits?: number
   /** Microsoft refuses the password. */
@@ -44,7 +54,10 @@ function fakeLogin(scenario: Scenario = {}) {
   const errors = { usernameError: "", passwordError: "" }
   const submits = { username: [] as string[], password: [] as string[] }
   const posts: string[] = []
-  let wipe = scenario.wipeFirstUsername ?? false
+  const passwordFills: number[] = []
+  let loginReadyAt = 0
+  let invalidLogin = false
+  let wipes = scenario.wipedUsernameFills ?? 0
   let lost = scenario.lostPasswordSubmits ?? 0
   let refusalAt: number | null = null
   let latePostAt: number | null = null
@@ -79,9 +92,15 @@ function fakeLogin(scenario: Scenario = {}) {
       if (!values.loginfmt) return void (errors.usernameError = "Enter a valid email address, phone number, or Skype name.")
       post("https://login.microsoftonline.com/common/GetCredentialType?mkt=en-US", false)
       errors.usernameError = scenario.staleHiddenError ?? ""
+      loginReadyAt = time + (scenario.loginDelayMs ?? 0)
       step = "password"
     } else if (field === "passwd" && step === "password") {
       submits.password.push(values.passwd)
+      if (time < loginReadyAt) {
+        post("https://login.microsoftonline.com/tenant/login", true)
+        invalidLogin = true
+        return
+      }
       if (lost > 0) return void lost--
       if (!values.passwd) return void (errors.passwordError = "Please enter your password.")
       if (scenario.postPasswordAfterMs !== undefined && latePostAt === null) latePostAt = time + scenario.postPasswordAfterMs
@@ -93,13 +112,18 @@ function fakeLogin(scenario: Scenario = {}) {
   // plain selector finds and Playwright counts as visible; only the step's own fields count here.
   const USERNAME = 'input[name="loginfmt"]:not(.moveOffScreen):not([aria-hidden="true"])'
   const PASSWORD = 'input[name="passwd"]:not(.moveOffScreen):not([aria-hidden="true"])'
-  const visible = (selector: string) =>
-    (selector === USERNAME && step === "username") ||
-    (selector === PASSWORD && step === "password") ||
-    (selector === 'input[name="passwd"]' && (step === "username" || step === "password")) ||
-    (selector === "#idBtn_Back" && step === "kmsi") ||
-    (selector === "#usernameError" && step === "username" && errors.usernameError !== "") ||
-    (selector === "#passwordError" && step === "password" && errors.passwordError !== "")
+  const serverError = () => invalidLogin || scenario.serverError === "initial" || (scenario.serverError === "afterPassword" && step === "kmsi")
+  const visible = (selector: string) => {
+    if (serverError()) return false
+    return (
+      (selector === USERNAME && step === "username") ||
+      (selector === PASSWORD && (step === "password" || (scenario.bothFieldsAtStart && time < 1000))) ||
+      (selector === 'input[name="passwd"]' && (step === "username" || step === "password")) ||
+      (selector === "#idBtn_Back" && step === "kmsi") ||
+      (selector === "#usernameError" && step === "username" && errors.usernameError !== "") ||
+      (selector === "#passwordError" && step === "password" && errors.passwordError !== "")
+    )
+  }
 
   const BODY = {
     kmsi: "Stay signed in?",
@@ -120,15 +144,21 @@ function fakeLogin(scenario: Scenario = {}) {
     const field = selector === USERNAME ? "loginfmt" : selector === PASSWORD ? "passwd" : null
     const self = {
       first: () => self,
-      waitFor: async () => {},
       isVisible: async () => visible(selector),
-      inputValue: async () => (field ? values[field] : ""),
+      inputValue: async () => {
+        if (selector === 'input[name="login"]') {
+          if (step !== "password" || time < loginReadyAt) return ""
+          return scenario.wrongAccount ? "someone-else@contoso.example" : values.loginfmt.toUpperCase()
+        }
+        return field ? values[field] : ""
+      },
       fill: async (value: string) => {
         if (!field) throw new Error(`fill on ${selector}`)
         values[field] = value
-        if (field === "loginfmt" && wipe) {
-          wipe = false
-          values.loginfmt = ""
+        if (field === "passwd") {
+          passwordFills.push(time)
+          if (scenario.clearLoginAfterFill) loginReadyAt = time + 1500
+          if (scenario.postOnFill) passwordPosted()
         }
       },
       press: async (key: string) => {
@@ -141,6 +171,7 @@ function fakeLogin(scenario: Scenario = {}) {
       // innerText also reads hidden elements, as in a browser.
       innerText: async () => {
         if (selector === "body") {
+          if (serverError()) return "Sorry, but we're having trouble signing you in.\nAADSTS90100: login parameter is empty or not valid.\nRequest Id: private-details"
           if (scenario.latePostDuringRead) deliverLatePost(true)
           return BODY[step] ?? "Sign in"
         }
@@ -166,6 +197,10 @@ function fakeLogin(scenario: Scenario = {}) {
     now: () => time,
     sleep: async (ms: number) => {
       time += ms
+      if (step === "username" && values.loginfmt && wipes > 0) {
+        wipes--
+        values.loginfmt = ""
+      }
       answer?.()
       answer = null
       if (!scenario.latePostDuringRead) deliverLatePost()
@@ -175,7 +210,7 @@ function fakeLogin(scenario: Scenario = {}) {
       }
     },
   }
-  return { page, options, submits, posts, step: () => step, listening: () => listeners.size }
+  return { page, options, submits, posts, passwordFills, step: () => step, listening: () => listeners.size }
 }
 
 describe("nightly sign-in: Microsoft's login page", () => {
@@ -187,12 +222,74 @@ describe("nightly sign-in: Microsoft's login page", () => {
     expect(login.submits).toEqual({ username: [USER], password: [PASSWORD] })
   })
 
-  it("types the username again when the page wiped it before the submit", async () => {
+  it("refills a wiped username without submitting an empty form", async () => {
     const { completeLogin } = await load()
-    const login = fakeLogin({ wipeFirstUsername: true })
+    const login = fakeLogin({ wipedUsernameFills: 1 })
     await completeLogin(login.page, USER, PASSWORD, login.options)
     expect(login.step()).toBe("app")
-    expect(login.submits.username).toEqual(["", USER])
+    expect(login.submits.username).toEqual([USER])
+  })
+
+  it("limits refills if the page keeps clearing the username", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ wipedUsernameFills: 4 })
+    await expect(completeLogin(login.page, USER, PASSWORD, login.options)).rejects.toThrow("did not take the username after 3 attempts")
+    expect(login.submits.username).toEqual([])
+    expect(login.posts).toHaveLength(0)
+  })
+
+  it("waits for the password form to carry the requested login before filling the password", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ bothFieldsAtStart: true, loginDelayMs: 2000 })
+    await completeLogin(login.page, USER, PASSWORD, login.options)
+    expect(login.passwordFills).toHaveLength(1)
+    expect(login.passwordFills[0]).toBeGreaterThanOrEqual(2000)
+    expect(login.submits).toEqual({ username: [USER], password: [PASSWORD] })
+  })
+
+  it("rechecks the login if the password form changes after filling", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ clearLoginAfterFill: true })
+    await completeLogin(login.page, USER, PASSWORD, login.options)
+    expect(login.submits.password).toEqual([PASSWORD])
+    expect(login.posts).toHaveLength(2)
+  })
+
+  it("never fills or submits the password if the login stays blank", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ loginDelayMs: Infinity })
+    await expect(completeLogin(login.page, USER, PASSWORD, { ...login.options, timeoutMs: 5000 })).rejects.toThrow("password form did not supply a login")
+    expect(login.passwordFills).toEqual([])
+    expect(login.posts).toHaveLength(1)
+  })
+
+  it("does not press Enter if filling the password already triggered a post", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ postOnFill: true, refuseAfterMs: 20_000 })
+    await expect(completeLogin(login.page, USER, PASSWORD, login.options)).rejects.toThrow("Microsoft refused the sign-in")
+    expect(login.submits.password).toEqual([])
+    expect(login.posts).toHaveLength(2)
+  })
+
+  it("never fills a password for another account and keeps that account out of the error", async () => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ wrongAccount: true })
+    const error = await completeLogin(login.page, USER, PASSWORD, login.options).catch((caught: Error) => caught)
+    expect(error).toMatchObject({ stopped: true })
+    expect(String(error)).not.toContain("contoso.example")
+    expect(login.passwordFills).toEqual([])
+  })
+
+  it.each(["initial", "afterPassword"] as const)("reports a full-page Microsoft error (%s) immediately without replaying credentials", async (serverError) => {
+    const { completeLogin } = await load()
+    const login = fakeLogin({ serverError })
+    const error = await completeLogin(login.page, USER, PASSWORD, login.options).catch((caught: Error) => caught)
+    expect(error).toMatchObject({ stopped: true })
+    expect(String(error)).toContain("AADSTS90100")
+    expect(String(error)).not.toContain("private-details")
+    expect(login.options.now!()).toBeLessThan(5000)
+    expect(login.submits.password).toEqual(serverError === "initial" ? [] : [PASSWORD])
+    expect(login.listening()).toBe(0)
   })
 
   it("submits the password again when the browser never posted it", async () => {

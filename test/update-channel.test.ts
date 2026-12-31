@@ -21,6 +21,7 @@ const autoUpdater = vi.hoisted(() => ({
   allowDowngrade: false,
   autoDownload: false,
   autoInstallOnAppQuit: false,
+  autoRunAppAfterInstall: true,
   logger: undefined as unknown,
   on: vi.fn((event: string, handler: (...args: unknown[]) => void) => void handlers.set(event, handler)),
   checkForUpdates: vi.fn(),
@@ -205,6 +206,27 @@ describe("update channel", () => {
     expect(autoUpdater.downloadUpdate).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])("reports a rejected download once and allows another check (error event: %s)", async emitted => {
+    const notify = vi.fn()
+    const updates = new Updates(notify)
+    updates.configure(true, true)
+    autoUpdater.checkForUpdates.mockImplementationOnce(async () => {
+      emit("update-available", { version: "0.2.1-nightly.20261002130000" })
+    })
+    autoUpdater.downloadUpdate.mockImplementationOnce(async () => {
+      const error = new Error("Cannot write update")
+      if (emitted) emit("error", error)
+      throw error
+    })
+    await updates.check()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(updates.current()).toEqual({ state: "error", phase: "download", message: "Cannot write update" })
+    expect(notify.mock.calls.filter(([status]) => status.state === "error")).toHaveLength(1)
+    autoUpdater.checkForUpdates.mockImplementationOnce(async () => emit("update-not-available"))
+    expect(await updates.check()).toEqual({ state: "not-available" })
+    updates.configure(false, true)
+  })
+
   it("cancels an in-flight download when updates are turned off without a channel change", async () => {
     const updates = new Updates(() => {})
     updates.configure(true, false)
@@ -246,7 +268,8 @@ describe("installing an update on Windows", () => {
     expect(autoUpdater.autoInstallOnAppQuit).toBe(false)
     expect(await updates.install()).toBe(true)
     expect(autoUpdater.verifySignature).toHaveBeenCalledWith(autoUpdater.installerPath)
-    expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith()
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(true, true)
+    expect(autoUpdater.autoRunAppAfterInstall).toBe(true)
     updates.configure(false, false)
   })
 
@@ -255,7 +278,7 @@ describe("installing an update on Windows", () => {
     autoUpdater.verifySignature.mockResolvedValueOnce("not signed by the application owner")
     expect(await updates.install()).toBe(false)
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
-    expect(updates.current()).toEqual({ state: "error", message: "The downloaded update was not installed: not signed by the application owner" })
+    expect(updates.current()).toEqual({ state: "error", phase: "install", message: "not signed by the application owner" })
     updates.configure(false, false)
   })
 
@@ -289,7 +312,7 @@ describe("installing an update on Windows", () => {
       await vi.advanceTimersByTimeAsync(SIGNATURE_CHECK_TIMEOUT_MS)
       expect(await result).toBe(false)
       expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
-      expect(updates.current()).toEqual({ state: "error", message: "The downloaded update was not installed: the signature check did not finish in time" })
+      expect(updates.current()).toEqual({ state: "error", phase: "install", message: "the signature check did not finish in time" })
       expect(app.quit).toHaveBeenCalled()
       updates.configure(false, false)
     } finally {
@@ -333,6 +356,66 @@ describe("installing an update on Windows", () => {
     expect(autoUpdater.verifySignature).not.toHaveBeenCalled()
   })
 
+  it.each([true, false])("distinguishes a thrown setup error and only quits when requested (%s)", async onQuit => {
+    const updates = ready()
+    vi.mocked(app.quit).mockClear()
+    autoUpdater.quitAndInstall.mockImplementationOnce(() => { throw new Error("Cannot launch setup") })
+    expect(await updates.install(onQuit)).toBe(false)
+    expect(app.quit).toHaveBeenCalledTimes(onQuit ? 1 : 0)
+    expect(updates.current()).toEqual({ state: "error", phase: "install", message: "Cannot launch setup" })
+    updates.configure(false, false)
+  })
+
+  it.each([true, false])("checks the running build on the next launch and retains the warning through background checks (%s)", async onQuit => {
+    const store = memoryStore()
+    const version = "0.2.1-nightly.20261002130000"
+    const runningVersion = "0.2.1-nightly.20261002120000"
+    vi.mocked(app.getVersion).mockReturnValue(runningVersion)
+    const updates = new Updates(() => {}, store)
+    updates.configure(true, true)
+    emit("update-downloaded", { version })
+    const install = updates.install(onQuit)
+    expect(updates.current()).toEqual({ state: "installing", version, onQuit })
+    expect(await updates.check()).toEqual({ state: "installing", version, onQuit })
+    expect(await install).toBe(true)
+    expect(autoUpdater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, !onQuit)
+    updates.configure(false, true)
+
+    const notify = vi.fn()
+    const stale = new Updates(notify, store)
+    stale.configure(true, true)
+    const previousInstall = { version, runningVersion, onQuit }
+    expect(stale.current()).toEqual({ state: "idle", previousInstall })
+    emit("checking-for-update")
+    expect(notify).toHaveBeenLastCalledWith({ state: "checking", previousInstall })
+    emit("update-downloaded", { version })
+    expect(stale.current()).toEqual({ state: "ready", version, previousInstall })
+    expect(await stale.install()).toBe(true)
+    stale.configure(false, true)
+
+    vi.mocked(app.getVersion).mockReturnValue(version)
+    const updated = new Updates(() => {}, store)
+    updated.configure(true, true)
+    expect(updated.current()).toEqual({ state: "idle" })
+    updated.configure(false, true)
+    vi.mocked(app.getVersion).mockReturnValue("0.2.0")
+  })
+
+  it("remembers a failed signature check on quit without running setup", async () => {
+    const store = memoryStore()
+    const updates = new Updates(() => {}, store)
+    updates.configure(true, false)
+    emit("update-downloaded", { version: "0.2.1" })
+    autoUpdater.verifySignature.mockResolvedValueOnce("wrong publisher")
+    expect(await updates.install(true)).toBe(false)
+    expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    updates.configure(false, false)
+    const restarted = new Updates(() => {}, store)
+    restarted.configure(true, false)
+    expect(restarted.current().previousInstall).toMatchObject({ version: "0.2.1", onQuit: true })
+    restarted.configure(false, false)
+  })
+
   it("verifies before installing on quit", async () => {
     const updates = ready()
     const event = { preventDefault: vi.fn() }
@@ -355,9 +438,10 @@ describe("installing on quit on macOS", () => {
       updates.configure(true, false)
       emit("update-downloaded", { version: "0.2.1" })
       await updates.install(onQuit)
+      expect(autoUpdater.autoRunAppAfterInstall).toBe(!onQuit)
       emit("error", new Error("Squirrel could not stage the update"))
       expect(app.quit).toHaveBeenCalledTimes(onQuit ? 1 : 0)
-      expect(updates.current()).toEqual({ state: "error", message: "Squirrel could not stage the update" })
+      expect(updates.current()).toEqual({ state: "error", phase: "install", message: "Squirrel could not stage the update" })
       updates.configure(false, false)
     } finally {
       Object.defineProperty(process, "platform", { value: platform })

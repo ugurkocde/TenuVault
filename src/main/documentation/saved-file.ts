@@ -3,6 +3,7 @@ import { win32 } from "node:path"
 import { promisify } from "node:util"
 import electron, { shell, type BrowserWindow } from "electron"
 import type { SavedFileAction, SavedFileResult } from "../../shared/documentation"
+import { withAbort } from "../with-abort"
 import type { VerifySavedFile } from "./live"
 
 // Classic Outlook supports a compose window with a local attachment. Pass the
@@ -18,7 +19,15 @@ $message.Display()
 export async function useSavedFile(window: BrowserWindow | null, path: string, action: SavedFileAction, verify: VerifySavedFile): Promise<SavedFileResult> {
   if (!window || window.isDestroyed()) return "failed"
   try {
-    if (action === "open") return await shell.openPath(path) ? "failed" : "ok"
+    if (action === "reveal") {
+      shell.showItemInFolder(path)
+      return "ok"
+    }
+    if (action === "open") {
+      const signal = AbortSignal.timeout(30_000)
+      try { return await withAbort(() => shell.openPath(path), signal) ? "failed" : "ok" }
+      catch { return signal.aborted ? "openUnconfirmed" : "failed" }
+    }
     if (process.platform === "darwin") {
       new electron.ShareMenu({ filePaths: [path] }).popup({ window })
       return "ok"
@@ -31,7 +40,7 @@ export async function useSavedFile(window: BrowserWindow | null, path: string, a
       return "ok"
     }
   } catch (error) {
-    if (action === "open") return "failed"
+    if (action !== "send") return "failed"
     // A timeout stops PowerShell, but Outlook may still display the draft.
     const failure = error as ExecFileException
     if (process.platform === "win32" && (failure?.killed || failure?.code === "ETIMEDOUT")) return "draftUnconfirmed"

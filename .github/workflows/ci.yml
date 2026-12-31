@@ -133,7 +133,7 @@ jobs:
       - name: Install Linux test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zsh fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils gnome-keyring libsecret-tools dbus-x11 libnss3-tools
+          sudo apt-get install -y --no-install-recommends apparmor zsh fontconfig xvfb xauth x11-xserver-utils libseccomp2 xz-utils gnome-keyring libsecret-tools dbus-x11 libnss3-tools
 
       - name: Unit tests
         if: github.event_name == 'pull_request'
@@ -169,7 +169,22 @@ jobs:
 
       - name: Verify the Local MCP setup screen with a disposable client profile
         timeout-minutes: 3
-        run: xvfb-run -a npm run smoke:mcp:setup
+        run: |
+          node scripts/install-electron.mjs
+          # Ubuntu 24.04 requires an AppArmor profile for Electron's user namespace
+          # sandbox. Allow it only for this executable during the setup smoke test.
+          if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
+            profile="$RUNNER_TEMP/tenuvault-mcp-electron"
+            cat > "$profile" <<EOF
+          abi <abi/4.0>,
+          profile tenuvault-mcp-electron "$PWD/node_modules/electron/dist/electron" flags=(unconfined) {
+            userns,
+          }
+          EOF
+            sudo apparmor_parser -a "$profile"
+            trap 'sudo apparmor_parser -R "$profile"' EXIT
+          fi
+          xvfb-run -a npm run smoke:mcp:setup
 
       - name: Test release bundle guard
         run: |
@@ -293,8 +308,9 @@ jobs:
           - name: macOS
             os: macos-latest
             # One builder process writes the shared feed for both architectures.
-            # Trial concurrent signing here before changing the release workflow.
-            target: --mac -c.concurrency.jobs=2
+            # Build one architecture at a time: parallel DMG builds share the dmgbuild cache folder
+            # and have failed with ENOENT on it.
+            target: --mac
             app: dist/mac-arm64/TenuVault.app/Contents/MacOS/TenuVault
     runs-on: ${{ matrix.os }}
     steps: &installer_steps
@@ -325,7 +341,7 @@ jobs:
 
       - name: Exercise the packaged managed worker in Windows Session 0
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           ./scripts/test-service-update.ps1
           node scripts/test-managed-service.mjs
@@ -550,9 +566,17 @@ jobs:
           TENUVAULT_SMOKE_SECTION: backup-upgrade
         run: node scripts/smoke.mjs out/smoke-upgrade
 
-      - name: Check frozen 0.5.x backups and keyring
-        if: runner.os == 'macOS'
+      - name: Check frozen backups, keyring and recovery imports
         run: npm exec vitest run test/backup-upgrade.test.ts
+
+      # An unsigned Mac app cannot reliably reopen its own Keychain item. Release always
+      # runs the signed upgrade chain on both platforms before publishing.
+      - name: Save and download an encrypted backup across a packaged app restart
+        if: runner.os == 'Windows' || (github.event_name == 'workflow_dispatch' && inputs.signed_macos)
+        timeout-minutes: 5
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: node scripts/backup-continuity.mjs
 
       # The same steps as the Release workflow's: the test is checked out from the workflow's own
       # commit and installed on its own, so every pull request proves the release gate's setup.

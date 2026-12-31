@@ -15,7 +15,7 @@ const TENANT_C = "44444444-4444-4444-4444-444444444444"
 const CLIENT = "22222222-2222-2222-2222-222222222222"
 
 /** An engine whose first tenant blocks on its Graph token until released. */
-function setup() {
+function setup(authorizeRun?: () => Promise<void>) {
   const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-queue-")), [randomBytes(32)])
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
@@ -32,7 +32,7 @@ function setup() {
     if (tenantId === TENANT_A) await gate
     return "token"
   })
-  const engine = new BackupEngine({ fetch: fetchImpl, getToken })
+  const engine = new BackupEngine({ fetch: fetchImpl, getToken, authorizeRun })
   const start = (tenantId: string) =>
     engine.start({ tenantId, clientId: CLIENT, storageAccountName: localStorageAccountName(tenantId) })
   return { engine, release: () => release(), tokenTenants, start }
@@ -63,6 +63,17 @@ describe("BackupEngine queue", () => {
     expect(tokenTenants).toContain(TENANT_B)
     // The start time is stamped when the queued run actually starts, not when it was queued.
     expect(Date.parse(done.startTime)).toBeGreaterThanOrEqual(Date.parse(first.endTime!))
+  })
+
+  it("cancels while authorization is pending without retrieving a token", async () => {
+    const authorize = vi.fn(() => new Promise<void>(() => {}))
+    const { engine, start, tokenTenants } = setup(authorize)
+    const job = start(TENANT_B)
+    expect(authorize).toHaveBeenCalledOnce()
+    engine.cancel(job.id)
+    expect((await engine.waitForJob(job)).status).toBe("Cancelled")
+    expect(job.accessRefused).toBeFalsy()
+    expect(tokenTenants).toEqual([])
   })
 
   it("settles a backup cancelled while queued at once and never runs it", async () => {

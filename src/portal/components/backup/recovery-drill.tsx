@@ -1,5 +1,6 @@
 "use client"
 
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle, ChevronDown, ChevronRight, FileDown, Loader2, Play, Search, Timer, Trash2, XCircle } from "lucide-react"
@@ -104,6 +105,8 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   const [runError, setRunError] = useState("")
   const [drill, setDrill] = useState<Drill | null>(null)
   const [confirming, setConfirming] = useState<Drill | null>(null)
+  const runDenied = useTenantAccess([tenantId, target]).reason("restore", ["intune"])
+  const deleteDenied = useTenantAccess([tenantId, confirming?.targetTenantId ?? tenantId]).reason("restore", ["intune"])
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState("")
   // Restore access is checked where the copies are written: this tenant, or the drill's other tenant.
@@ -255,7 +258,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
           </ul>
           <DialogFooter>
             <Button variant="outline" disabled={deleting} onClick={() => setConfirming(null)}>{ui("common.cancel")}</Button>
-            <Button className="bg-red-600 text-white hover:bg-red-700" disabled={deleting || !confirming || !pendingCopies(confirming.items).length} onClick={() => void deleteCopies()}>
+            <Button className="bg-red-600 text-white hover:bg-red-700" title={deleteDenied} disabled={!!deleteDenied || deleting || !confirming || !pendingCopies(confirming.items).length} onClick={() => void deleteCopies()}>
               {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               {ui("recoveryDrill.deleteCountCopies", { count: confirming ? pendingCopies(confirming.items).length : 0 })}
             </Button>
@@ -370,7 +373,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                               ))}
                             </div>
                             <div className="flex flex-wrap items-center gap-3">
-                              <Button disabled={!selected.size || running} onClick={() => void run()}><Play className="h-4 w-4" />{ui("recoveryDrill.startTimedDrill")}</Button>
+                              <Button title={runDenied} disabled={!!runDenied || !selected.size || running} onClick={() => void run()}><Play className="h-4 w-4" />{ui("recoveryDrill.startTimedDrill")}</Button>
                               <span className="text-sm text-gray-500">{selected.size ? ui("recoveryDrill.createsCountUnassignedCopiesIn", { count: selected.size, target: targetName }) : ui("recoveryDrill.createsTheUnassignedCopiesIn", { target: targetName })}</span>
                             </div>
                           </>

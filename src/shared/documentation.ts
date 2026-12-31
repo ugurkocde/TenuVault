@@ -24,6 +24,7 @@ export interface DocumentItem {
   assignmentKeys?: string[]
 }
 export interface DocumentSection {
+  projected?: true
   folder: string
   label: string
   /** The live query or inventory intentionally covers only selected fields. */
@@ -122,11 +123,19 @@ export interface LiveProgress {
   processed?: number
   itemsTotal?: number
 }
-export type SavedFileAction = "open" | "send"
-export type SavedFileResult = "ok" | "revealed" | "draftUnconfirmed" | "unavailable" | "failed"
+export interface LiveExportProgress {
+  job: string
+  phase: "destination" | "preparing" | "rendering" | "saving"
+  completed: number
+  total: number
+}
+export type DocumentationProgressEvent = LiveProgress | LiveExportProgress | { job: string; phase: "handoff" }
+export type SavedFileAction = "open" | "send" | "reveal"
+export type SavedFileResult = "ok" | "revealed" | "draftUnconfirmed" | "openUnconfirmed" | "unavailable" | "failed" | "cancelled"
 export interface DocumentationBridge {
   collect: (tenantId: string, workloads: Workload[], job: string) => Promise<LivePreview>
-  onProgress: (listener: (value: LiveProgress) => void) => () => void
+  searchSettings: (handle: string, query: string) => Promise<number[]>
+  onProgress: (listener: (value: DocumentationProgressEvent) => void) => () => void
   exportLive: (handle: string, indexes: number[], format: DocumentFormat, job: string) => Promise<{ saved: boolean }>
   savedFile: (handle: string, job: string, action: SavedFileAction) => Promise<SavedFileResult>
   preview: (request: DocumentRequest, job: string) => Promise<DocumentPreview>

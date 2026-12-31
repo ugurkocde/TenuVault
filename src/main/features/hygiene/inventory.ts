@@ -116,7 +116,7 @@ export async function collectFromBackup(deps: FeatureDeps, tenantId: string, bac
   const unreadableFolders = new Set<string>()
   let unreadable = 0
   for (let start = 0; start < paths.length; start += PREVIEW_CHUNK) {
-    const preview = await json(await deps.api("/api/restore-preview", tenantId, { backupId: chosen.id, paths: paths.slice(start, start + PREVIEW_CHUNK) }), "Reading the backup")
+    const preview = await json(await deps.api("/api/history-snapshots", tenantId, { backupId: chosen.id, paths: paths.slice(start, start + PREVIEW_CHUNK) }), "Reading the backup")
     for (const entry of (Array.isArray(preview.items) ? preview.items : []) as Array<{ folder?: string; snapshot?: Item; error?: string }>) {
       const type = typeof entry.folder === "string" ? typeForFolder(entry.folder) : undefined
       if (!type || !backupTypeUse(type).hygiene) continue

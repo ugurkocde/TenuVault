@@ -15,6 +15,13 @@ Select a backup that includes the affected policies. Check that your admin role 
 
 Open **Backup & Restore**, select **Intune** in the **Service** filter and follow the [restore wizard](/restore/#open-the-wizard). Choose **Create copies** or **Replace in place** as supported for your selection. Review the destination, each action and any assignment changes before confirming. Follow the [Multi Admin Approval workflow](/restore/multi-admin-approval/) for protected policies.
 
+<figure class="docs-screenshot" data-focus="74.72 41 21.67 6.8">
+  <a href="/images/screenshots/restore-intune.webp" aria-label="Open full-size screenshot. The Intune service filter is active and a search for Defender narrows the item list to one policy.">
+    <img src="/images/screenshots/restore-intune.webp" alt="The Intune service filter is active and a search for Defender narrows the item list to one policy." width="2880" height="2000" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Search by policy name to narrow the list. In this example, only the matching Settings Catalog policy is selected.</figcaption>
+</figure>
+
 ## Apple automated device enrollment
 
 Select the token in the original tenant and choose **Replace in place**. TenuVault never writes the token. If it is missing, upload it in Intune first. A replacement token must be the only one with the same Apple ID and token name.

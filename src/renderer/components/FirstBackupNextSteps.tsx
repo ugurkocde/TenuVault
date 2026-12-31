@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { onboardingLink } from "./OnboardingCard"
@@ -23,11 +24,13 @@ export function suggestedSchedule(tenantId: string, plan: Plan | null): Schedule
 export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: string; plan: Plan | null; local: boolean }) {
   const ui = useUiText()
   const [schedule, setSchedule] = useState<string | null>(null)
+  const [syncNotice, setSyncNotice] = useState<"member" | "damaged" | "replaced">()
   const [scheduling, setScheduling] = useState(false)
   const [scheduleError, setScheduleError] = useState("")
   const [recoverySaved, setRecoverySaved] = useState<boolean | null>(null)
   const [savingKey, setSavingKey] = useState(false)
   const [keyError, setKeyError] = useState("")
+  const { reason } = useTenantAccess(tenantId)
   const suggestion = suggestedSchedule(tenantId, plan)
 
   useEffect(() => {
@@ -36,6 +39,12 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
       const current = list.find((item) => item.tenantId === tenantId.toLowerCase())
       if (active && current?.enabled) setSchedule(describeSchedule(current))
     }).catch(() => undefined)
+    setSyncNotice(undefined)
+    if (!local) {
+      void bridge.settingsTransfer?.azureStatus?.(tenantId).then(status => {
+        if (active && status.enabled && !status.owner) setSyncNotice(status.problem === "damaged" || status.problem === "replaced" ? status.problem : "member")
+      }).catch(() => undefined)
+    }
     if (local) {
       void bridge.backups.settings().then((settings) => {
         if (active) setRecoverySaved(settings.recoveryExported)
@@ -76,14 +85,14 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
   return (
     <section aria-label={ui("onboarding.nextSteps")} className="space-y-2">
       <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
-        {schedule
+        {syncNotice ? <p role="status">{ui(syncNotice === "damaged" ? "azureSync.damaged" : syncNotice === "replaced" ? "azureSync.replaced" : "azureSync.member")}</p> : schedule
           ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.automaticBackupsAreOnSchedule", { schedule })}</p>
-          : <button type="button" className={onboardingLink} onClick={() => void turnOn()} disabled={scheduling || plan === null}>
+          : <button type="button" className={onboardingLink} onClick={() => void turnOn()} title={reason("backup.run")} disabled={!!reason("backup.run") || scheduling || plan === null}>
               {scheduling ? ui("onboarding.turningOnBackups") : suggestion.frequency === "daily" ? ui("common.turnOnDailyBackups") : ui("onboarding.turnOnWeeklyBackups")}
             </button>}
         {local && recoverySaved !== null && (recoverySaved
           ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.yourRecoveryKeyIsSaved")}</p>
-          : <button type="button" className={onboardingLink} onClick={() => void saveKey()} disabled={savingKey}>
+          : <button type="button" className={onboardingLink} onClick={() => void saveKey()} title={reason("recovery.key")} disabled={!!reason("recovery.key") || savingKey}>
               {savingKey ? ui("onboarding.savingRecoveryKey") : ui("onboarding.saveYourRecoveryKey")}
             </button>)}
       </div>

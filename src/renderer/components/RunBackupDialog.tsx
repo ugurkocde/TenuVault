@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
 import { useEffect, useState } from "react"
@@ -7,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { includedTypes, normalizeScope, type BackupScope } from "../../shared/intune/scope"
 import { bridge } from "../lib/bridge"
 import { BackupScopePicker } from "./BackupScopePicker"
+import type { BackupScopeSetting } from "../../shared/ipc"
 
 export interface BackupTarget {
   name: string
@@ -31,6 +33,8 @@ const same = (a: BackupScope, b: BackupScope) => normalizeScope(a).excluded.join
 export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted, onStarted }: RunBackupDialogProps) {
   const ui = useUiText()
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
+  const [readerCoverage, setReaderCoverage] = useState<BackupScopeSetting["readerCoverage"]>()
+  const [scopeVersion, setScopeVersion] = useState<string>()
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [remember, setRemember] = useState(false)
@@ -39,6 +43,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
   const [loadError, setLoadError] = useState("")
   const [attempt, setAttempt] = useState(0)
   const tenantId = tenant?.credentials.tenantId
+  const { reason } = useTenantAccess(tenantId)
 
   useEffect(() => {
     if (!open || !tenantId) return
@@ -52,6 +57,8 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     bridge.backups.scope(tenantId).then((setting) => {
       if (!current) return
       setSelection(setting.selection ?? DEFAULT_SELECTION)
+      setReaderCoverage(setting.readerCoverage)
+      setScopeVersion(setting.scopeVersion)
       setScope(setting.scope)
       setSaved(setting.scope)
     }, (failure: unknown) => {
@@ -67,7 +74,10 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     setStarting(true)
     setError("")
     try {
-      if (remember) await bridge.backups.setScope(tenant.credentials.tenantId, scope)
+      if (remember && !reason("config.edit")) {
+        const setting = await bridge.backups.setScope(tenant.credentials.tenantId, scope, scopeVersion)
+        setScopeVersion(setting.scopeVersion)
+      }
       const response = await fetch("/api/backup/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -96,7 +106,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
         </DialogHeader>
 
         {scope ? (
-          <BackupScopePicker selection={selection} value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
+          <BackupScopePicker tenantId={tenantId} readerCoverage={readerCoverage} selection={selection} value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
         ) : loadError ? (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
             <p className="min-w-0 flex-1">{ui("runBackupDialog.thisTenantsBackupSettingsCould", { error: uiKnown(loadError) })}</p>
@@ -112,7 +122,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
 
         {changed && (
           <label className="flex items-center gap-3 text-sm text-gray-700">
-            <input type="checkbox" className="h-4 w-4" checked={remember} disabled={starting} onChange={(event) => setRemember(event.target.checked)} />
+            <input type="checkbox" className="h-4 w-4" checked={remember} title={reason("config.edit")} disabled={!!reason("config.edit") || starting} onChange={(event) => setRemember(event.target.checked)} />
             {ui("runBackupDialog.alsoUseThisForAutomatic", { tenant: tenant?.name ?? "" })}
           </label>
         )}
@@ -123,7 +133,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
           <Button variant="outline" disabled={starting} onClick={() => onOpenChange(false)}>
             {ui("common.cancel")}
           </Button>
-          <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={!scope || empty || starting} onClick={() => void start()}>
+          <Button className="bg-coral-600 text-white hover:bg-coral-700" title={reason("backup.run")} disabled={!!reason("backup.run") || !scope || empty || starting} onClick={() => void start()}>
             {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             {ui("common.startBackup")}
           </Button>

@@ -16,11 +16,11 @@ Check the [Requirements](/getting-started/requirements/) first. In short, you ne
 * An admin who can approve access in Microsoft Entra ID. If you want to create your own app registration, you also need permission to register an app.
 * Outbound HTTPS access to Microsoft and to `www.tenuvault.com`.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/dashboard.webp" aria-label="Open full-size screenshot: dashboard">
-    <img src="/images/screenshots/dashboard.webp" alt="After setup: the dashboard brings backup status, protected policies and drift into one view" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24 42 22.6 6.7">
+  <a href="/images/screenshots/dashboard.webp" aria-label="Open full-size screenshot of the Contoso dashboard with Run Backup and Restore policies below the latest backup">
+    <img src="/images/screenshots/dashboard.webp" alt="The Contoso dashboard with Run Backup and Restore policies below the latest backup" width="2720" height="1920" loading="lazy" decoding="async" />
   </a>
-  <figcaption>After setup: the dashboard brings backup status, protected policies and drift into one view. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>After setup, check when the last backup finished. Start a backup or restore a policy from the same card.</figcaption>
 </figure>
 
 ## Setup checklist

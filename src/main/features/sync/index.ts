@@ -96,6 +96,7 @@ async function requireRunTenants(deps: FeatureDeps, tenantId: string, target: St
   if (!targets.includes(tenantId)) throw new FeatureError("The copy this target belongs to no longer exists. Plan again.", 409)
   requireNotDiscarded(run!)
   const participants = await requireSyncTenants(deps, target.sourceTenantId, targets)
+  await executionMetadata.getStore()?.authorizeParticipants?.([participants.source, ...participants.targets])
   executionMetadata.getStore()?.bindParticipants?.([participants.source, ...participants.targets])
 }
 

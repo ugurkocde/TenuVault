@@ -1,6 +1,6 @@
 /**
  * Documentation captures of the current Electron renderer, using fictional tenants.
- * npm run build && DOCS_SHOTS=1 MARKETING_SCALE=2 node scripts/marketing-shots.mjs out/docs-shots
+ * See docs-site/SCREENSHOTS.md for the platform commands and DOCS_SHOTS_ONLY groups.
  * Uses the marketing harness's disposable profile. API responses are local fixtures;
  * no Microsoft sign-in, tenant write, email or webhook is performed.
  */
@@ -41,7 +41,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
       if (path === '/api/health-review') {
         if (body.action === 'list-findings') return json({findings:[]})
         if (body.action === 'list-runs') return json({runs:[]})
-        return json({schedule:null, readiness:{state:'disabled', message:'Review schedule is off.', signedIn:true, licensed:true, note:'Scheduled reviews run while TenuVault is running.'}, lastRun:null, counts:{critical:0, high:0, medium:0, low:0, unknown:0}, thresholds:{}, endpoints:[]})
+        return json({schedule:null, readiness:{state:'disabled', message:'Review schedule is off.', signedIn:true, licensed:true, note:'Scheduled reviews run while TenuVault is running.'}, lastRun:null, counts:{critical:0, high:0, medium:0, low:0, unknown:0}, thresholds:{backupWarningHours:24, backupCriticalHours:48}, endpoints:[]})
       }
       return previous(event, request)
     })
@@ -94,6 +94,36 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await evaluate('location.reload()')
     await sleep(1500)
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:Number(process.env.MARKETING_SCALE ?? 2), mobile:false})
+  }
+  const captureDrill = async () => {
+    // Recovery drill: fictional Contoso items and a timed run from the drill demo; nothing is restored or deleted.
+    await main.evaluate(`(() => { const M = globalThis.__marketingMock; M.drillDemo = true; M.stepMs = 200; return true })()`)
+    await go('#/portal/backup?tab=drill', 'Backup and target')
+    await click('Choose items')
+    await assertText('Conditional Access policies')
+    for (const name of ['WIN - Defender Antivirus - Baseline', 'WIN - BitLocker - Baseline', 'WIN - Windows Hello for Business', 'WIN - Compliance - Device Health', 'WIN - Compliance - Password', 'WIN - Wi-Fi - Contoso Corp', 'WIN - Update Ring - Broad', 'IOS - Restrictions']) {
+      await evaluate(`[...document.querySelectorAll('label')].find(l => l.innerText.includes(${JSON.stringify(name)}))?.querySelector('[role="checkbox"]')?.click()`)
+    }
+    const scrollTo = (text) => evaluate(`[...document.querySelectorAll('h2, h3')].find(e => e.innerText.trim() === ${JSON.stringify(text)})?.scrollIntoView({block:'start'})`)
+    await scrollTo('Recovery drill')
+    await screenshot('recovery-drill-items')
+    await click('Start timed drill')
+    await assertText('What this drill does not prove', 30000)
+    await evaluate(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.innerText.includes('WIN - Wi-Fi - Contoso Corp'))?.click()`)
+    await scrollTo('Timed restore')
+    await screenshot('recovery-drill-result')
+    await main.evaluate(`globalThis.__marketingMock.drillDemo = false`)
+  }
+  const context = { main, send, evaluate, go, click, assertText, scrollAll, screenshot, sleep }
+  switch (process.env.DOCS_SHOTS_ONLY) {
+    case 'drill': return captureDrill()
+    case 'azure-sync': return (await import('./docs-azure-sync-shots.mjs')).captureAzureSync(context)
+    case 'backups': return (await import('./docs-backup-shots.mjs')).captureBackups(context)
+    case 'restore': return (await import('./docs-restore-shots.mjs')).captureRestore(context)
+    case 'oib': return (await import('./docs-restore-shots.mjs')).captureOib(context)
+    case 'workflows': return (await import('./docs-workflows-shots.mjs')).captureWorkflows(context)
+    case 'setup': return (await import('./docs-setup-shots.mjs')).captureSetup(context)
+    case 'windows': return (await import('./docs-windows-shots.mjs')).captureWindows(context)
   }
   if (process.env.DOCS_SHOTS_ONLY === 'schedule') {
     const route = '#/portal/backup?tab=schedule'
@@ -243,23 +273,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await click('Review')
   await assertText('Restore 1 item')
   await screenshot('restore-review')
-  // Recovery drill: fictional Contoso items and a timed run from the drill demo; nothing is restored or deleted.
-  await main.evaluate(`(() => { const M = globalThis.__marketingMock; M.drillDemo = true; M.stepMs = 200; return true })()`)
-  await go('#/portal/backup?tab=drill', 'Backup and target')
-  await click('Choose items')
-  await assertText('Conditional Access policies')
-  for (const name of ['WIN - Defender Antivirus - Baseline', 'WIN - BitLocker - Baseline', 'WIN - Windows Hello for Business', 'WIN - Compliance - Device Health', 'WIN - Compliance - Password', 'WIN - Wi-Fi - Contoso Corp', 'WIN - Update Ring - Broad', 'IOS - Restrictions']) {
-    await evaluate(`[...document.querySelectorAll('label')].find(l => l.innerText.includes(${JSON.stringify(name)}))?.querySelector('[role="checkbox"]')?.click()`)
-  }
-  const scrollTo = (text) => evaluate(`[...document.querySelectorAll('h2, h3')].find(e => e.innerText.trim() === ${JSON.stringify(text)})?.scrollIntoView({block:'start'})`)
-  await scrollTo('Recovery drill')
-  await screenshot('recovery-drill-items')
-  await click('Start timed drill')
-  await assertText('What this drill does not prove', 30000)
-  await evaluate(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.innerText.includes('WIN - Wi-Fi - Contoso Corp'))?.click()`)
-  await scrollTo('Timed restore')
-  await screenshot('recovery-drill-result')
-  await main.evaluate(`globalThis.__marketingMock.drillDemo = false`)
+  await captureDrill()
   await capture('drift-results', '#/portal/drift', 'WIN - Defender Antivirus - Baseline')
   await capture('audit-log', '#/portal/audit', 'Audit Log')
   // The 0.6 wizard has four steps: Connect, Check, Storage and First backup. Connect starts with the

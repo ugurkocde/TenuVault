@@ -11,7 +11,9 @@ window.matchMedia ??= ((query: string) => ({ matches: false, media: query, oncha
 vi.mock("../../src/renderer/lib/bridge", () => {
   const call = (name: string) => (name.startsWith("on") ? () => () => undefined : async () => name === "accounts" ? [] : undefined)
   const namespace = () => new Proxy({}, { get: (_target, name) => (name === "getItemSync" ? () => null : call(String(name))) })
-  return { bridge: new Proxy({}, { get: () => namespace() }) }
+  return { bridge: new Proxy({}, { get: (_target, name) => name === "updates"
+    ? { status: async () => ({ state: "idle" }), onChanged: () => () => undefined }
+    : namespace() }) }
 })
 vi.mock("../../src/renderer/lib/license", async (original) => ({
   ...(await original<typeof import("../../src/renderer/lib/license")>()),

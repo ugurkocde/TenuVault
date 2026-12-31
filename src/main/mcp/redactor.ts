@@ -1,6 +1,8 @@
 import { isSecretKey } from "../../shared/compliance/export"
 
 export const REDACTED = "[redacted by MCP policy]"
+export { containsRedaction } from "../../shared/redaction"
+
 export const MAX_RAW_JSON_BYTES = 64 * 1024
 
 const scriptKey = /(?:script(?:(?:content|body|payload|text|source|bytes|code|base64|encoded)+)?$)|^(?:shell|powershell|bash|script)(?:commands?|script|body|content|text|payload|code)/

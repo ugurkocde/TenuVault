@@ -243,6 +243,29 @@ describe("updating the Azure watcher's alerts from the app", () => {
     expect(status.reported).toBe(status.current)
   })
 
+  it.each(["refused", "unavailable"])("keeps a personal channel change local when watcher access is %s", async access => {
+    const w = world()
+    const writes = watched(w)
+    const channelId = await webhook(w)
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Changes", eventTypes: ["intune.change"], channelIds: [channelId] })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts", auto: true })
+    const background = vi.fn(async () => { throw new Error("Access denied") })
+    w.deps.background = background
+    const previous = structuredClone(auditWatchOf(w.deps, TENANT_A)?.watcherAlertsSync)
+    w.deps.canEditConfig = async () => {
+      if (access === "unavailable") throw new Error("Service restarting")
+      return false
+    }
+    const off = await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-disable-channel", channelId })
+    expect(off.body.channel.enabled).toBe(false)
+    expect(off.body.watcherSync).toEqual(access === "refused"
+      ? { ok: false, status: 403, needsAdministrator: true, error: expect.stringContaining("An Administrator must update") }
+      : { ok: false, status: 503, accessUnverified: true, error: expect.stringMatching(/could not verify your access.*previous alerts.*Save again or update the watcher later/) })
+    expect(auditWatchOf(w.deps, TENANT_A)?.watcherAlertsSync).toEqual(previous)
+    expect(background).not.toHaveBeenCalled()
+    expect(writes).toHaveLength(1)
+  })
+
   it("updates on every alert and channel change once automatic updates are on, and only when something changed", async () => {
     const w = world()
     const writes = watched(w)

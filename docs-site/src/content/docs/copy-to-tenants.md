@@ -53,11 +53,11 @@ The page leads you through four steps: **Choose settings**, **Choose targets**, 
 
 The status is read again when you start a new copy, after a copy or rollback finishes, and when you return to the TenuVault window, so it reflects edits made in a tenant meanwhile.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/sync.webp" aria-label="Open full-size screenshot: Copy to Tenants">
-    <img src="/images/screenshots/sync.webp" alt="Copy to Tenants starts by choosing settings from the selected source tenant" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="23.3 42.2 21.3 6.7">
+  <a href="/images/screenshots/sync.webp" aria-label="Open full-size screenshot of the source policy selection">
+    <img src="/images/screenshots/sync.webp" alt="Copy to Tenants with one Settings Catalog policy selected in Contoso" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Copy to Tenants starts by choosing settings from the selected source tenant. Example policy list; no copy was planned or applied. Select the image to view it full size.</figcaption>
+  <figcaption>Select the policies in the source tenant. In this example, Copy 1 policy opens the target selection for a single Defender policy.</figcaption>
 </figure>
 
 ### 2. Choose targets
@@ -69,6 +69,13 @@ Every other connected tenant shows as a card with its name and domain.
 * A tenant whose plan does not include Copy to Tenants, or that you are not signed in to, cannot be chosen.
 
 To copy assignment targeting, turn on **Include assignments**. This is off by default. With it off, new copies are unassigned and linked policies keep their current assignments. With it on, a linked policy’s current assignments are replaced by the reviewed source assignments.
+
+<figure class="docs-screenshot" data-focus="24.3 68.8 14.3 3.3">
+  <a href="/images/screenshots/sync-targets.webp" aria-label="Open full-size screenshot of the target tenant selection">
+    <img src="/images/screenshots/sync-targets.webp" alt="Fabrikam and Northwind selected as targets with Include assignments cleared" width="2800" height="1880" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>This example leaves Include assignments off. New policies will be unassigned and linked policies will keep their current assignments.</figcaption>
+</figure>
 
 Click **Review N tenants**. TenuVault plans the copy and reads every target tenant. Nothing is written.
 

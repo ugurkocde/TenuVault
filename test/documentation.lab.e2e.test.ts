@@ -152,6 +152,10 @@ it.skipIf(!token || process.env.TENUVAULT_DOCUMENTATION_LAB !== "1")("exports cu
     })
     const collected = reads
     expect(collected).toBeGreaterThan(0)
+    const hits = await service.searchSettings(live.handle, "state")
+    expect(hits.every(Number.isSafeInteger)).toBe(true)
+    expect(hits).toContain(selected[1])
+    expect(await service.searchSettings(live.handle, "setting count")).toContain(selected[0])
     expect(await service.exportLive(live.handle, selected, "docx", randomUUID())).toEqual({ saved: true })
     const file = await JSZip.loadAsync(await readFile(join(root, "configuration.docx")), { checkCRC32: true })
     const text = await file.file("word/document.xml")!.async("string")

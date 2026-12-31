@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useParams } from "react-router-dom"
@@ -52,6 +53,7 @@ export function RunsList({ tenant, empty, flow, onChanged, refreshKey = 0, onLoa
   const [error, setError] = useState("")
   const [loadError, setLoadError] = useState("")
   const [loading, setLoading] = useState(true)
+  const denied = useTenantAccess(tenant.tenantId).reason("restore", ["intune"])
   const running = useRunningJob(tenant.tenantId)
   const undo = useOibJob<UndoResult>(tenant.tenantId, { kind: "undo" })
   // Any finished job of the tenant (deploy, fix or undo) can change the list.
@@ -122,7 +124,7 @@ export function RunsList({ tenant, empty, flow, onChanged, refreshKey = 0, onLoa
       return <li key={run.runId} className="py-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span>{run.kind === "fix" ? <>{ui("oib.driftReset")} · </> : run.kind === "assign" ? <>{ui("common.assignments")} · </> : ""}{run.reference}<span className="ml-2 text-xs text-gray-500">{new Date(run.createdAt).toLocaleString(uiLocale())} · {runSummary(run)}</span></span>
-          <button type="button" className={button} disabled={!!running || confirming === run.runId} title={running ? ui("oib.jobIsStillRunning", { job: running.label }) : undefined} aria-expanded={confirming === run.runId} onClick={() => { setConfirming(run.runId); setJustification(`Undo OpenIntuneBaseline run of ${new Date(run.createdAt).toLocaleString()}`) /* i18n-ignore: justification sent to Intune */ }}><Undo2 className="h-4 w-4" aria-hidden="true" />{ui("oib.undo")}</button>
+          <button type="button" className={button} disabled={!!denied || !!running || confirming === run.runId} title={denied || (running ? ui("oib.jobIsStillRunning", { job: running.label }) : undefined)} aria-expanded={confirming === run.runId} onClick={() => { setConfirming(run.runId); setJustification(`Undo OpenIntuneBaseline run of ${new Date(run.createdAt).toLocaleString()}`) /* i18n-ignore: justification sent to Intune */ }}><Undo2 className="h-4 w-4" aria-hidden="true" />{ui("oib.undo")}</button>
         </div>
         {run.created.filter(policy => policy.unassignedCopyOf).map(policy => <p key={policy.id} className="mt-1 text-gray-600">
           {policy.unassignedCopyOf && policy.unassignedCopyOf !== true ? ui("oib.nameUnassignedCopyOfSource", { name: policy.name, source: policy.unassignedCopyOf.name }) : ui("oib.nameUnassignedCopy", { name: policy.name })}
@@ -131,7 +133,7 @@ export function RunsList({ tenant, empty, flow, onChanged, refreshKey = 0, onLoa
           <p className="min-w-0 flex-1"><UiText id="oib.undoThisRunInTenant" values={{ tenant: tenant.name, changes: undoChanges(run) }} components={{ strong: <strong className="font-medium" /> }} />{run.approvals?.length ? <> {ui("oib.countChangesStillWaitFor", { count: run.approvals.length })}</> : ""}</p>
           {approval && <div className="basis-full bg-white/60"><JustificationField value={justification} onChange={setJustification} /></div>}
           <button type="button" className={button} onClick={() => setConfirming(null)}>{ui("common.cancel")}</button>
-          <button type="button" className={primary} disabled={!!running || (approval && !justification.trim())} onClick={() => start(run)}><Undo2 className="h-4 w-4" aria-hidden="true" />{ui("oib.undoTheRun")}</button>
+          <button type="button" className={primary} disabled={!!denied || !!running || (approval && !justification.trim())} onClick={() => start(run)}><Undo2 className="h-4 w-4" aria-hidden="true" />{ui("oib.undoTheRun")}</button>
         </div>}
       </li>
     })}</ul>

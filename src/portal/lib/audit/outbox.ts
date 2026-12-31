@@ -21,7 +21,7 @@ export function auditOutboxIsDurable(): boolean { return !!store }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const strings = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === 'string')
 const optionalStrings = (value: Record<string, unknown>, fields: string[]) => fields.every(field => value[field] === undefined || typeof value[field] === 'string')
-function validEntry(entry: unknown): entry is AuditLogEntry {
+export function validEntry(entry: unknown): entry is AuditLogEntry {
   if (!record(entry) || typeof entry.id !== 'string' || !entry.id || typeof entry.timestamp !== 'string' || !Number.isFinite(Date.parse(entry.timestamp)) || !Object.values(AuditEventType).includes(entry.eventType as AuditEventType) || !Object.values(AuditSeverity).includes(entry.severity as AuditSeverity) || !Object.values(AuditResult).includes(entry.result as AuditResult) || typeof entry.action !== 'string') return false
   if (!record(entry.user) || !['id', 'email', 'name'].every(field => typeof (entry.user as Record<string, unknown>)[field] === 'string') || !optionalStrings(entry.user, ['tenantId']) || (entry.user.roles !== undefined && !strings(entry.user.roles))) return false
   if (!record(entry.resource) || !['tenant', 'backup', 'schedule', 'policy', 'configuration', 'user'].includes(String(entry.resource.type)) || typeof entry.resource.id !== 'string' || typeof entry.resource.name !== 'string' || !optionalStrings(entry.resource, ['parentId', 'parentType'])) return false
@@ -79,6 +79,9 @@ export function queuedAccounts(): string[] { return Object.keys(read()) }
 const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)
 // A window stays mutable only while it is excluded from all delivery paths.
 export function readyForDelivery(entry: AuditLogEntry): boolean {
+  if (entry.details?.source === "windows-service" && entry.details.serviceAction && (entry.details.outcome === "refused" || entry.details.outcome === "failed")) {
+    return minute(entry) < Math.floor(Date.now() / 60000)
+  }
   return (entry.action !== 'Write refused' && entry.action !== 'Write failed') || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
 }
 
@@ -92,6 +95,7 @@ export function queueEvent(account: string, entry: AuditLogEntry): void {
   }
   if (!readyForDelivery(entry)) {
     const group = entries.find(item => item.action === entry.action && minute(item) === minute(entry)
+      && item.details?.serviceAction === entry.details?.serviceAction && (!entry.details?.serviceAction || item.details?.outcome === entry.details.outcome)
       && item.details?.route === entry.details?.route && item.user.tenantId === entry.user.tenantId
       && item.user.id === entry.user.id && item.user.email === entry.user.email && item.user.name === entry.user.name)
     if (group) {
@@ -112,6 +116,15 @@ export function moveEvent(from: string, to: string, entry: AuditLogEntry) {
   if (!source.some(item => item.id === entry.id && item.user.tenantId === entry.user.tenantId)
     || target.some(item => item.id === entry.id) || target.length >= 10000) throw new Error('Audit retry queue cannot be read')
   write({ ...pending, [from]: source.filter(item => item.id !== entry.id), [to]: [...target, entry] })
+}
+
+// Only remove a permanently refused desktop event after preserving its
+// projected evidence in the encrypted store and recording the coverage gap.
+export function quarantineRejected(account: string, entry: AuditLogEntry, report: () => void) {
+  if (!store || !pendingEvents(account).some(item => item.id === entry.id)) return
+  store.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify({ account, rejected: projectEntry(entry) }))
+  report()
+  acknowledgeEvent(account, entry.id)
 }
 
 export function acknowledgeEvents(account: string, ids: ReadonlySet<string>): void {

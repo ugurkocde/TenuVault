@@ -137,7 +137,7 @@ describe("CIS main process actions", () => {
     expect(preamble.slice(2)).toEqual(CIS_REMEDIATION_LIMITS.map(line => ["Remediation limit", line]))
     // The table starts on the row after the first empty one.
     const table = lines.slice(blank + 1)
-    expect(table[0]).toBe("Pack policy,Setting,Status,Recommended,Observed policies,Observed values,Assignment evidence,Tenant,Profile,Assessed,Exported,Run,Remediation capability")
+    expect(table[0]).toBe("Pack policy,Setting,Status,Recommended,Observed policies,Observed values,Assignment evidence,Tenant,Profile,Assessed,Exported,Run,Assignment targets,Assignment review,Excluded from score,Remediation capability")
     expect(table[1]).toContain(`Synthetic policy,${ENCRYPTION},Missing,`)
     expect(table[1]).toContain("Contoso (11111111-1111-1111-1111-111111111111),intune-windows11 5.0.0 Level 1,2026-10-10T12:00:00.000Z,")
     expect(table[1]).toMatch(/,Remediation: by TenuVault\. TenuVault can remediate this setting with a reviewed deployment\.$/)

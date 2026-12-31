@@ -856,15 +856,16 @@ button.sl-menu-button:has(~ :popover-open),
 	}
 }
 
-/* App captures retain their aspect ratio and open at native resolution for detail. */
+/* App screenshots and their linked, magnified details. */
 .sl-markdown-content .docs-screenshot {
 	margin: 1.75rem 0;
 }
 .sl-markdown-content .docs-screenshot > a {
+	position: relative;
+	isolation: isolate;
 	display: block;
 	border: 1px solid var(--tv-line);
 	border-radius: var(--tv-radius-md);
-	overflow: hidden;
 	background: #f5f4f1;
 	cursor: zoom-in;
 }
@@ -872,17 +873,75 @@ button.sl-menu-button:has(~ :popover-open),
 	outline: 2px solid var(--tv-focus);
 	outline-offset: 4px;
 }
-.sl-markdown-content .docs-screenshot img {
+.sl-markdown-content .docs-screenshot > a > img {
+	border-radius: inherit;
 	display: block;
 	width: 100%;
 	height: auto;
 	margin: 0;
 }
 .sl-markdown-content .docs-screenshot figcaption {
-	margin-top: 0.625rem;
+	margin-top: 0.75rem;
+	padding-inline-end: 5.75rem;
 	font-size: 0.875rem;
 	line-height: 1.6;
 	color: var(--sl-color-gray-2);
+}
+
+/* The inset uses a second view of the same lazy-loaded screenshot. */
+.docs-screenshot .shot-overlay,
+.docs-screenshot .shot-overlay span,
+.docs-screenshot .shot-crop img {
+	position: absolute;
+	pointer-events: none;
+	margin: 0;
+}
+.docs-screenshot .shot-overlay {
+	inset: 0;
+	border-radius: inherit;
+	overflow: hidden;
+	color: #c34021;
+}
+.docs-screenshot .shot-focus {
+	border-radius: 5px;
+	outline: 2px solid currentColor;
+	box-shadow: 0 0 0 4px white, 0 0 0 100vmax rgb(35 23 19 / 10%);
+}
+.docs-screenshot .shot-stem {
+	width: 2px;
+	margin-left: -1px;
+	background: currentColor;
+	box-shadow: 0 0 0 1px #fffd;
+}
+.docs-screenshot .shot-crop {
+	overflow: hidden;
+	background: white;
+	border-radius: 0.625rem;
+	outline: 2px solid currentColor;
+	box-shadow: 0 0 0 5px white, 0 5px 16px #2c130e40;
+}
+.docs-screenshot .shot-crop img {
+	max-width: none;
+	height: auto;
+	border-radius: 0;
+}
+/* Keep the affordance beside the caption so it never covers the app UI. */
+.docs-screenshot > a::after {
+	content: 'Enlarge';
+	position: absolute;
+	top: calc(100% + 0.5rem);
+	right: 0;
+	padding: 0.25rem 0 0.25rem 1.25rem;
+	background: left center / 1rem no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='%23bb543a' stroke-linecap='round' stroke-width='2' fill='none'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='M15 15l6 6M7 10h6M10 7v6'/%3E%3C/svg%3E");
+	font-size: 0.875rem;
+	font-weight: 500;
+	line-height: 1.6;
+	color: var(--sl-color-text-accent);
+}
+.docs-screenshot > a:is(:hover, :focus-visible)::after { text-decoration: underline; }
+@media print {
+	.docs-screenshot > a::after { display: none; }
+	.sl-markdown-content .docs-screenshot figcaption { padding-inline-end: 0; }
 }
 
 /* A walkthrough placed under a section heading by src/plugins/rehype-walkthroughs.mjs. */

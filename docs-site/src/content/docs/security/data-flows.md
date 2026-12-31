@@ -13,8 +13,9 @@ Each feature below is **off by default**.
 
 | Destination | What goes there |
 | --- | --- |
-| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop app uses your profile's AWS credentials. The Windows service uses AWS credentials available to its service account. Each writes a small `.check` file to test its destination, then uploads encrypted backup parts (`.part`) and an encrypted catalog (`.tvc`) to the bucket and prefix you choose. |
-| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure a separate secondary copy for the service. |
+| [Azure settings sync](/getting-started/multiple-admins/#sync-backup-choices-between-computers) | Each participating profile uses the signed-in admin’s delegated Azure Storage access to read and update a JSON file in your account. It contains service and area selections, backup scope, the original publisher’s saved desktop schedule and retention, tenant and storage account identifiers, a random owner profile ID, revision and timestamp. It excludes credentials, tokens, keys, role assignments, service policy, notification settings and copy destinations. The desktop needs Storage Blob Data Contributor and account read access. In roles mode it also checks `config.edit` before each request. The Windows service keeps its own schedule and retention. No other profile takes over when the publisher is offline. |
+| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop uses your profile's AWS credentials. The Windows service uses its service account's credentials. Setup writes and reads a small `.check` file. New destinations default to TenuVault encryption. S3 receives a `.tvc` file and any encrypted `.part` files. Opting into readable JSON exposes sensitive settings to readers. Recovery reads the selected catalog and its parts. |
+| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure one S3 prefix and up to two folders or shares for the service. |
 | [Local MCP client](#local-mcp-access) and its provider | TenuVault returns tool results to the client on this computer. If the client uses a cloud provider, it forwards those results outside your Microsoft tenant. Even read-only results can include policy settings, identifiers and assignments. |
 
 ## Summary
@@ -41,6 +42,13 @@ Each feature below is **off by default**.
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
 TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
+
+<figure class="docs-screenshot" data-focus="26.2 66.9 18 5.2">
+  <a href="/images/screenshots/setup-diagnostics.webp" aria-label="Open full-size screenshot of the Share setup diagnostics checkbox in Settings under About">
+    <img src="/images/screenshots/setup-diagnostics.webp" alt="The Share setup diagnostics checkbox in Settings under About" width="2292" height="1240" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Open About to check whether this installation shares setup diagnostics. Select See exactly what is sent to review the fields.</figcaption>
+</figure>
 
 ## Tenant documentation and period evidence
 
@@ -123,7 +131,7 @@ Used only when you store backups in your own Azure storage account. TenuVault us
 | `intune-backups-large` | Large backup claims and manifests under `backup-large-.../`; snapshots, indexes and relationships under `payload/backup-large-.../` | No. Plain JSON with Azure encryption at rest and your role assignments, like ordinary backups. |
 | `intune-backups` | Your backups | No. Stored as plain JSON, protected by Azure encryption at rest and your role assignments. Backups made by earlier TenuVault versions stay encrypted with the device key that made them. |
 | `audit-logs` | The tenant’s audit trail, including actor or service identity, operation IDs, outcomes, export counts, cleanup cutoffs and categories of settings and license changes. Settings values and license keys are omitted. | No. Protected by your storage account's own encryption and access control. |
-| `tenant-metadata` | Tenant profile information TenuVault keeps for the tenant | No. Protected by your storage account's own encryption and access control. |
+| `tenant-metadata` | Tenant profile information and, if you enable Azure settings sync, `<tenant-id>/backup-settings.json` | No. Protected by your storage account's own encryption and access control. |
 
 The desktop and shared Windows service retry delivery separately. The service keeps pending events in its encrypted local state. The desktop uses an encrypted queue when available and otherwise holds entries in memory. An Azure account can hold multiple tenants’ events. Filtering in the app does not restrict direct access to the container.
 
