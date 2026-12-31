@@ -11,7 +11,8 @@ import { backupBlobName, backupContainer, LARGE_BACKUP_CONTAINER, logicalBackupN
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
 import { blobPath } from "../../shared/security"
-import { can, WORKLOADS, workloadsForFolder, type HistoryPage, type HistoryRequest, type Rights } from "../../shared/managed-access"
+import { can, WORKLOADS, workloadsForFolder, type HistoryFile, type HistoryPage, type HistoryRequest, type Rights } from "../../shared/managed-access"
+import { MAX_WORKER_REPLY_BYTES } from "../../shared/managed-backup"
 import { fingerprint, indexEntry, projectSnapshot } from "./projection"
 import { LEGACY_FOLDERS } from "../../shared/intune/scope"
 import { ServiceError } from "./access"
@@ -214,8 +215,8 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
     const { container, operation } = query
     if (operation === "batch") {
       if (Object.keys(query).length !== 3 || !Array.isArray(query.names) || !query.names.length || query.names.length > 32) return deny()
-      const files = []
-      let length = 0
+      const files: HistoryFile[] = []
+      let length = Buffer.byteLength(JSON.stringify({ files }))
       const started = performance.now()
       const parallel = container === audit || query.names.every(name => typeof name === "string" && name.endsWith("/metadata.json"))
       const width = parallel ? 4 : 1
@@ -238,11 +239,10 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
             if (files.length && file.error instanceof ServiceError && file.error.code === "unavailable") return { files }
             throw file.error
           }
-          // Keep completed downloads from this group while leaving room for
-          // file headers and the response envelope in the 1 MiB pipe frame.
-          if ("data" in file && length + file.data.length > 990_000) return { files }
+          // Include headers and array separators. The worker adds the current status.
+          length += Buffer.byteLength(JSON.stringify(file)) + (files.length ? 1 : 0)
+          if (length > MAX_WORKER_REPLY_BYTES) return { files }
           files.push(file)
-          if ("data" in file) length += file.data.length
           progress?.({ files: [...files] })
         }
         if (length >= 480_000 || performance.now() - started >= 400) break
