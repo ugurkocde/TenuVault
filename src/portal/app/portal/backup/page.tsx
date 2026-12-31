@@ -1,6 +1,7 @@
 "use client"
 
 import { useTenantAccess } from "@desktop/lib/tenant-access"
+import { workloadsForFolder } from "../../../../shared/managed-access"
 import { toast } from "@desktop/lib/toast"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -808,8 +809,9 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   // Directory objects are saved in their own index instead of the manifest, and only a complete index can be listed.
   const canBrowseInventory = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && !unavailable
     && Boolean(backup.largeInventory || backup.companionId) && !unread.has(type.folder) && !leftOut(type.folder)
-  const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large"
-    ? canBrowseInventory(type) : type.count > 0 && !unavailable && kind !== "running"
+  const { reason } = useTenantAccess(String(credentials.tenantId))
+  const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => !reason("history.read", workloadsForFolder(type.folder))
+    && (type.volume === "large" ? canBrowseInventory(type) : type.count > 0 && !unavailable && kind !== "running")
   const browsable = groups.flatMap(group => group.areas.flatMap(area => area.rows.filter(canBrowse)))
   const savedType = browsable.find(type => type.folder === browsing && type.volume !== "large")
   const failed = new Set(backup.failedTypes ?? [])
@@ -828,7 +830,6 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       const recorded = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
       return { folder, category, detail: recorded ? `${reason}. ${uiKnown(recorded)}` : reason }
     })
-  const { reason } = useTenantAccess(String(credentials.tenantId))
   const raw = reason("raw.export")
   const maskedItems = (backup.maskedItems ?? []).filter(item => service === "all" || matchesBackupService(item.Folder, service))
   const access = omitted.filter(entry => entry.category === "access").length

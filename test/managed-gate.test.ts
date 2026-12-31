@@ -420,6 +420,14 @@ it("accepts a folder only when the trusted route really restricts its inventory 
   expect(await gate.guard(input, "mcp")).toBeNull()
 })
 
+it("scopes a saved item read to the workload of its folder", async () => {
+  const read = (gate: AccessGate, itemPath: unknown) => gate.guard(request("list-backup-contents", { tenantId: tenant, storageAccountName: account, backupId: folder, itemPath }))
+  const { gate } = setup("viewer", ["intune"])
+  expect(await read(gate, `${folder}/${type}/item.json`)).toBeNull()
+  for (const path of [`${folder}/${other}/item.json`, `${folder}/unknown/item.json`, `${folder}/${type}/../item.json`, 1]) expect((await read(gate, path))?.status).toBe(403)
+  expect((await read(setup("backupOperator").gate, `${folder}/${type}/item.json`))?.status).toBe(403)
+})
+
 it("applies global recovery checks to disconnected local backup owners", async () => {
   const { options } = setup()
   const gate = new AccessGate({ ...options, tenants: () => [], localTenants: async () => [target] })

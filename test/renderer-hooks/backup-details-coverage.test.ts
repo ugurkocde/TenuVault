@@ -10,7 +10,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const state = vi.hoisted(() => ({ backups: [] as unknown[], plan: null as "pro" | "msp" | "community" | null, auditLog: undefined as false | undefined }))
+const state = vi.hoisted(() => ({ backups: [] as unknown[], plan: null as "pro" | "msp" | "community" | null, auditLog: undefined as false | undefined, readable: ["intune", "entra"] }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams("tab=history"), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenant = vi.hoisted(() => ({ id: 1, name: "Contoso", status: "healthy", credentials: { tenantId: "11111111-1111-1111-1111-111111111111", appId: "app" }, resources: { storageAccountName: "tvlocal-11111111-1111-1111-1111-111111111111" } }))
 vi.mock("~/contexts/TenantContext", () => ({
@@ -20,6 +20,10 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => state.plan, tenantLicense: () => state, useLicense: () => ({ status: { tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
+vi.mock("@desktop/lib/tenant-access", () => ({ useTenantAccess: () => ({
+  reason: (permission: string, workloads: string[] = []) => permission === "history.read" && !workloads.every(id => state.readable.includes(id)) ? "Viewer required" : undefined,
+  forTenant: () => undefined,
+}) }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ backups: state.backups, loading: false, error: "", unresolved: 0, sealed: 0, damagedFiles: 0, damagedFileNames: [], damagedKinds: { counts: { key: 0, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: async () => "updated" }),
 }))
@@ -38,6 +42,7 @@ afterEach(() => {
   document.body.innerHTML = ""
   state.plan = null
   state.auditLog = undefined
+  state.readable = ["intune", "entra"]
 })
 
 const backup = (fields: Partial<BackupSummary>): BackupSummary => ({
@@ -103,6 +108,17 @@ describe("Backup Details and coverage", () => {
     expect(labels({ companionId: "backup-large-1", status: "unavailable" })).toEqual([])
     expect(labels({})).toEqual([ordinary])
     expect(labels({ status: "Running" })).toEqual([])
+  })
+
+  it("offers Browse only for the workloads whose history the role can read", () => {
+    const counts = { DeviceConfigurations: 12, ConditionalAccessPolicies: 3 }
+    const browse = () => [...renderBackup(backup({ counts, scope: { included: Object.keys(counts), excluded: [], description: "Selected" } })).querySelectorAll("button")]
+      .filter(button => button.textContent === "Browse").length
+    expect(browse()).toBe(2)
+    state.readable = ["intune"]
+    expect(browse()).toBe(1)
+    state.readable = []
+    expect(browse()).toBe(0)
   })
 
   it("lists ordinary items from the primary backup and reads one only on expansion, with retry", async () => {
