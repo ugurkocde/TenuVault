@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest"
+import { ApiHost } from "../src/main/api/host"
+import { AccessGate } from "../src/main/managed-backup/gate"
+import type { ManagedStatus } from "../src/shared/managed-backup"
+import { effectiveRights, WORKLOADS, type Assignment } from "../src/shared/managed-access"
 import { routes } from "../src/main/features/drills"
 import { DOMAINS } from "../src/main/features/domains"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
@@ -288,6 +292,39 @@ describe("deleting drill copies", () => {
     const drill = (await run(context.api)).body.drill as DrillRecord & { id: string }
     return { ...context, drill }
   }
+
+  it("admits legacy evidence only under a full view and still requires restore to delete copies", async () => {
+    const { api, drill, live } = await ran()
+    function caller(role: Assignment["role"], workloads: Assignment["workloads"], raw?: Assignment["workloads"]) {
+      const grants: Assignment[] = [{ sid: TENANT_A, role, workloads }]
+      if (raw) grants.push({ sid: TENANT_A, role: "viewer", workloads: raw, sensitive: ["raw.export"] })
+      const rights = effectiveRights(grants, [TENANT_A])
+      const gate = new AccessGate({ enabled: true, mode: async () => "roles", tenants: () => [TENANT_A],
+        selection: () => ({ services: ["intune"] }), jobTenant: () => undefined,
+        read: async () => ({ mode: "roles", protocolVersion: 2, schemaVersion: 3, serviceVersion: "1.0", account: "shared", rights } as ManagedStatus) })
+      const host = new ApiHost({ routes: api, guard: (req, meta) => gate.guard(req, meta.trigger, meta) })
+      return (action: string, drillId = drill.id) => host.dispatch(new Request("https://desktop/api/recovery-drill", {
+        method: "POST", body: JSON.stringify({ action, tenantId: TENANT_A, drillId, confirm: drillId, backupId: BACKUP, paths: [PATH_A] }),
+      }))
+    }
+    const partial = caller("restoreOperator", ["intune"])
+    for (const read of [partial, caller("viewer", WORKLOADS), caller("viewer", WORKLOADS, ["intune"]), caller("restoreOperator", ["entra"])]) {
+      expect((await (await read("get-status")).json()).drills).toEqual([])
+      for (const action of ["get-drill", "get-pdf"]) expect((await read(action)).ok).toBe(false)
+    }
+    expect((await partial("delete-copies")).status).toBe(404)
+    const viewer = caller("viewer", WORKLOADS, WORKLOADS)
+    expect((await (await viewer("get-status")).json()).drills).toMatchObject([{ id: drill.id, summary: { pendingCopies: 2 } }])
+    expect((await viewer("get-drill")).status).toBe(200)
+    expect((await viewer("get-pdf")).status).toBe(200)
+    expect((await viewer("delete-copies")).status).toBe(403)
+    expect(live.requests.some(entry => entry.method === "DELETE")).toBe(false)
+    const full = caller("restoreOperator", WORKLOADS)
+    expect((await (await full("delete-copies")).json()).drill.summary.pendingCopies).toBe(0)
+    const scoped = (await (await partial("run")).json()).drill
+    expect((await partial("get-drill", scoped.id)).status).toBe(200)
+    expect((await full("get-drill", scoped.id)).status).toBe(404)
+  })
 
   it("refuses without a confirmation that names the drill and deletes nothing", async () => {
     const { api, drill, live } = await ran()

@@ -1,4 +1,4 @@
-import { executionMetadata } from "../api/execution-metadata"
+import { visibleJob, executionMetadata } from "../api/execution-metadata"
 import { randomUUID } from 'node:crypto'
 import type { KeyValueStore } from '../storage/secure-store'
 import { frameworkFeature, frameworks, type Framework } from '../../shared/frameworks/catalog'
@@ -77,7 +77,7 @@ function pruneJobs(now = Date.now()): void {
 }
 export function listNativeJobs(): NativeJobSummary[] {
   pruneJobs()
-  return [...jobs.values()].map(summary)
+  return [...jobs.values()].filter(visibleJob).map(summary)
 }
 
 function collectionPercent(progress: CollectionProgress): number {

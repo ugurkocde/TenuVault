@@ -71,13 +71,13 @@ add("status", "status", "copies/")
 add("config.edit", "abandon disable retry folder s3 inspect", "copies/")
 add("raw.export", "index history openIndex file recover", "copies/")
 
-add("status", "cloud-backup-status fetch-tenant-details list-azure-resources tenant-metadata/check tenant-metadata/load audit/log backup/status restore-backup/progress", "/api/")
+add("status", "cloud-backup-status fetch-tenant-details list-azure-resources tenant-metadata/check tenant-metadata/load audit/log backup/status", "/api/")
 add("config.edit", "tenant-metadata/delete tenant-metadata/save audit/cleanup", "/api/")
 add("backup.run", "backup/start", "/api/")
 add("history.list", "list-backups", "/api/")
 add("history.read", "history-snapshots list-backup-contents backup-changes detect-drifts large-backup-page revert-metadata settings-catalog-check", "/api/")
 add("raw.export", "download-backup", "/api/")
-add("restore", "restore-backup restore-preview restore-validate identity-recovery", "/api/")
+add("restore", "restore-backup restore-backup/progress restore-preview restore-validate identity-recovery", "/api/")
 add("audit.read", "audit/logs audit/stats audit/export", "/api/")
 add("restore", "list detect submit complete dismiss withdraw", "/api/restore-backup/")
 add("restore", "preview restore", "/api/restore-configuration/")
@@ -89,15 +89,17 @@ add("history.read", "start cancel result jobs", "/api/drift-scan/")
 add("audit.read", "lookup settings", "/api/drift-attribution/")
 add("history.read", "snapshot search diff previous live", "/api/mcp/read-backup/")
 add("restore", "preview approval_status", "/api/mcp/action-tools/")
-add("history.read", `assess assess-start assess-status assess-jobs cis-catalog cis-fetch-pack cis-sample-pdf cis-setting-names
-  load-ncsc workspace-cis-work workspace-load workspace-open workspace-waiting-checks workspace-json workspace-csv
+add("history.read", `assess assess-start assess-status assess-jobs cis-catalog cis-fetch-pack cis-setting-names
+  workspace-cis-work workspace-load workspace-open workspace-waiting-checks workspace-json workspace-csv
   workspace-pdf workspace-cis-pdf native-jobs native-info native-start native-assess native-history native-pdf native-csv native-json`, "/api/frameworks/")
 add("config.edit", `workspace-cis-exception-add workspace-cis-exception-add-batch workspace-cis-exception-remove
   workspace-delete workspace-delete-assessment workspace-prune-history workspace-save native-delete native-cancel`, "/api/frameworks/")
 add("restore", "create", "/api/frameworks/")
 
-add("history.read", `oib-source oib-versions oib-downloads oib-load oib-compare oib-comparisons oib-conflict-scan
-  oib-conflict-scan-saved settings-explorer-search settings-explorer-categories settings-explorer-get
+add("personal", "cis-sample-pdf load-ncsc", "/api/frameworks/")
+add("personal", "oib-versions oib-downloads settings-explorer-categories settings-explorer-get", "/api/oib/")
+add("history.read", `oib-source oib-load oib-compare oib-comparisons oib-conflict-scan
+  oib-conflict-scan-saved settings-explorer-search
   settings-explorer-usage oib-assignment-snapshot oib-assignment-snapshots oib-policy-settings
   oib-policy-changes oib-review-update oib-assignments-read oib-groups oib-group-counts oib-group-lookup
   oib-filters oib-backup-options oib-runs oib-progress oib-accept oib-unaccept oib-validate oib-validations

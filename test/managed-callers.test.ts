@@ -171,11 +171,11 @@ const cisFile = "renderer/features/cis-hub/FrameworkDetail.tsx"
 const cis = { ...featureState, CIS_BENCHMARKS_ID: "cis-benchmarks", framework: { id: "cis-benchmarks" }, pack: {}, jobId: runId, since: 0,
   benchmark: {}, level: 1, chosenReference: "ref", chosenPolicies: [], denominator: false }
 direct("renderer/lib/cis-setting-names.ts", "/api/frameworks", intune, cis)
-direct("renderer/features/cis-preview/CisBenchmarksPreview.tsx", "/api/frameworks", intune)
+direct("renderer/features/cis-preview/CisBenchmarksPreview.tsx", "/api/frameworks", "any")
 direct("renderer/features/scores/api.ts", "/api/frameworks", intune, cis)
 for (const call of calls(cisFile, "request")) {
   const arg = call.arguments[0]!
-  if (arg.startsWith("{ action: ")) add("/api/frameworks", intune, evaluate(arg, cis))
+  if (arg.startsWith("{ action: ")) add("/api/frameworks", arg.includes('"load-ncsc"') ? "any" : intune, evaluate(arg, cis))
 }
 const workspace = calls(cisFile, "request").find(call => call.arguments[0]!.includes("...extra"))!
 for (const call of calls(cisFile, "workspaceRequest")) {
@@ -190,7 +190,7 @@ for (const call of calls(cisFile, "workspaceRequest")) {
 for (const call of calls("renderer/components/oib/EarlierComparisons.tsx", "frameworkRequest")) {
   for (const format of ["pdf", "json", "csv"]) add("/api/frameworks", intune, evaluate(call.arguments[0]!, { format }))
 }
-for (const file of ["standards/StandardsLibrary", "custom-baselines/ComparePanel"]) direct("renderer/features/" + file + ".tsx", "/api/oib", intune)
+for (const file of ["standards/StandardsLibrary", "custom-baselines/ComparePanel"]) direct("renderer/features/" + file + ".tsx", "/api/oib", "any")
 const oibRow = { policy: { source: "policy" }, match: { tenant: { id: peer }, accepted: { id: runId } } }
 const oibState = { ...featureState, platform: "windows", folders: [folder], catalog: {}, selection: {}, items: [], rows: [oibRow], row: oibRow,
   target: tenant, targetId: peer, save: true, reasonInput: "", tag: "", b: { items: [] }, retry: false, selectedId: "setting",
@@ -201,7 +201,10 @@ for (const name of ["common.tsx", "ReviewDeploy.tsx", "TenantConflictPanel.tsx",
   for (const call of calls("renderer/components/oib/" + name, "oibRequest")) {
     const arg = call.arguments[0]!
     if (/"oib-(assign|undo|deploy|fix)"/.test(arg)) continue
-    add("/api/oib", intune, evaluate(arg, { ...oibState, id: arg.includes("tenantId: id") ? tenantId : runId }))
+    const body = evaluate(arg, { ...oibState, id: arg.includes("tenantId: id") ? tenantId : runId })
+    const catalog = ["oib-versions", "oib-downloads", "settings-explorer-categories", "settings-explorer-get"].includes(body.action) ||
+      body.action === "settings-explorer-search" && body.configured !== true
+    add("/api/oib", catalog ? "any" : intune, body)
   }
 }
 
@@ -210,7 +213,7 @@ for (const call of calls(settingsFile, "oibRequest")) {
   const request = evaluate(initializer(settingsFile, "request"))
   add("/api/oib", intune, evaluate(call.arguments[0]!, { ...oibState, request, source: "policy" }))
 }
-for (const call of calls("renderer/lib/cis-jobs.tsx", "request")) add("/api/frameworks", intune, evaluate(call.arguments[0]!))
+for (const call of calls("renderer/lib/cis-jobs.tsx", "request")) add("/api/frameworks", "any", evaluate(call.arguments[0]!))
 for (const call of calls(cisFile, "saveInMain")) {
   if (call.arguments[0]!.startsWith("{")) add("/api/frameworks", intune, evaluate(call.arguments[0]!, cis))
 }
@@ -267,7 +270,7 @@ for (const workloads of scopes) for (const extra of [false, true]) {
     if (extra) assignments.push({ sid: tenantId, role: "auditor", workloads: WORKLOADS })
     const gate = gateFor(assignments)
     for (const row of rows) {
-      const blocked = await gate.guard(req(row))
+      const blocked = await gate.guard(req(row), undefined, {})
       expect.soft(blocked === null, row.route + " " + (row.body.action ?? row.body.approvalAction ?? "")).toBe(expected(row.scope, workloads))
     }
     for (const { channel, args, scope } of ipc) {
@@ -316,18 +319,18 @@ async function checkAdditions(role: Assignment["role"]) {
     const base = { ...assignment(workloads), role }
     const gate = gateFor([base])
     const admitted = []
-    for (const row of rows) if (!await gate.guard(req(row))) admitted.push(row)
+    for (const row of rows) if (!await gate.guard(req(row), undefined, {})) admitted.push(row)
     const channels = []
     for (const call of ipc) if (await gate.ipc(call.channel, call.args).then(() => true, () => false)) channels.push(call)
     for (const next of arbitrary) {
       const expanded = gateFor([base, next])
-      for (const row of admitted) expect(await expanded.guard(req(row)), row.route).toBeNull()
+      for (const row of admitted) expect(await expanded.guard(req(row), undefined, {}), row.route).toBeNull()
       for (const { channel, args } of channels) await expanded.ipc(channel, args)
     }
   }
 }
 it("covers every mapped change action from these workflows", () => {
-  const sent = new Set(rows.map(({ route, body }) => route + "/" + (body.approvalAction ?? body.action)))
+  const sent = new Set(rows.map(({ route, body }) => [route, body.approvalAction ?? body.action].filter(Boolean).join("/")))
   for (const [key, permission] of rules) {
     if (permission === "restore" && /^\/api\/(restore-|revert-|recovery-drill|oib|frameworks|baseline-upgrades|custom-baselines|standards|sync|promotion|cis-remediation)/.test(key)
       && key.split("/").length === 4) expect(sent.has(key), key).toBe(true)
