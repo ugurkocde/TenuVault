@@ -14597,6 +14597,7 @@
     "recordedInTheAuditLog": "Denetim günlüğüne kaydedildi",
     "rejectedInTheReview": "İncelemede reddedildi.",
     "remediations": "Düzeltmeler",
+    "restartWithBackup": "Windows hizmeti yedekleme gerektirir. Nelerin kopyalandığını kontrol edin, ardından “Yeni kopyalama başlat” ve “Önce yedekle” seçeneklerini seçin.",
     "retryAppliesWithoutABackup": "Yeniden deneme, bu kopyalama başlatıldığı gibi yedekleme olmadan uygular.",
     "retryBacksUpFirst": "Yeniden deneme önce yedekler.",
     "retryFailed": "Başarısız olanları yeniden dene",

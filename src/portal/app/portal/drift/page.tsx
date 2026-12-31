@@ -1,6 +1,6 @@
 "use client"
 
-import { workloadsForFolder } from "../../../../shared/managed-access"
+import { pathFolder, workloadsForFolder } from "../../../../shared/managed-access"
 import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, UiText, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -200,7 +200,7 @@ export default function DriftDetectionPage() {
   // picked. The watch outlives this page and is read from the job itself, not the progress panel.
   const { addJob } = useBackupProgress()
   const [backingUp, setBackingUp] = useState(false)
-  const { reason } = useTenantAccess(tenantId)
+  const { access, reason } = useTenantAccess(tenantId)
   const canBackUp = !reason("backup.run") && !!selectedTenant?.credentials && !!storageAccountName
   const [latestMode, setLatestMode] = useState(true)
   const [pair, setPair] = useState<{ baseline: string | null; comparison: string | null }>({ baseline: null, comparison: null })
@@ -373,12 +373,19 @@ export default function DriftDetectionPage() {
     })
   }
 
+  // Older results only had the display name. Check the same path we send to revert-policy.
+  const backupPath = (drift: Drift) => {
+    const file = drift.backupFile || `${getPolicyTypePath(drift.type)}/${drift.configName}.json`
+    return `${drift.fromBackup}/${file}`
+  }
+  const restoreDenied = (drift: Drift) => access ? reason("restore", workloadsForFolder(pathFolder(backupPath(drift)))) : ui("common.checking")
+  const confirmationDenied = confirmDialog ? restoreDenied(confirmDialog.drift) : undefined
   const restoreAccess = useRestoreAccess(selectedTenant?.credentials, Boolean(confirmDialog))
   const restoreFolder = confirmDialog?.drift.backupFile?.split("/")[0]
   const restoreIssues = restoreFolder ? restoreAccess.issuesFor([restoreFolder]) : []
 
   const executeRevert = async () => {
-    if (!confirmDialog || !selectedTenant?.credentials || !selectedTenant?.resources?.storageAccountName) return
+    if (!confirmDialog || confirmationDenied || !selectedTenant?.credentials || !selectedTenant?.resources?.storageAccountName) return
 
     const { drift, action } = confirmDialog
     setRevertingDrift(drift)
@@ -399,12 +406,7 @@ export default function DriftDetectionPage() {
     try {
       // Step 1: Fetching policy from backup
       setProgressModal(prev => ({ ...prev, currentStep: 0 }))
-      // drift.fromBackup now contains the actual backup folder name (e.g., "backup-2025-08-08-072123")
-      const backupFolderName = drift.fromBackup
-      // Drift results name the item's file; older results only had its display name.
-      const fullBackupPath = drift.backupFile
-        ? `${backupFolderName}/${drift.backupFile}`
-        : `${backupFolderName}/${getPolicyTypePath(drift.type)}/${drift.configName}.json`
+      const fullBackupPath = backupPath(drift)
 
       // Step 2: Preparing policy data
       setProgressModal(prev => ({ ...prev, currentStep: 1 }))
@@ -479,7 +481,7 @@ export default function DriftDetectionPage() {
     }
   }
 
-  const getPolicyTypePath = (type: string): string => {
+  function getPolicyTypePath(type: string): string {
     switch (type) {
       case "Device Configuration": return "DeviceConfigurations" // i18n-ignore: policy type key
       case "Compliance Policy": return "CompliancePolicies" // i18n-ignore: policy type key
@@ -639,12 +641,12 @@ export default function DriftDetectionPage() {
                 {ui("common.cancel")}
               </Button>
               {restoreIssues.length === 0 && (confirmDialog.action === "revert" ? (
-                <Button variant="destructive" className="flex-1 font-medium" title={reason("restore", workloadsForFolder(confirmDialog.drift.type))} disabled={!!reason("restore", workloadsForFolder(confirmDialog.drift.type))} onClick={executeRevert}>
+                <Button variant="destructive" className="flex-1 font-medium" title={confirmationDenied} disabled={!!confirmationDenied} onClick={executeRevert}>
                   <RefreshCw className="h-4 w-4 mr-2" />
                   {confirmDialog.recreate ? ui("drift.recreatePolicy") : ui("drift.revertPolicy")}
                 </Button>
               ) : (
-                <Button className="flex-1 text-white font-medium bg-coral-600 hover:bg-coral-700" title={reason("restore", workloadsForFolder(confirmDialog.drift.type))} disabled={!!reason("restore", workloadsForFolder(confirmDialog.drift.type))} onClick={executeRevert}>
+                <Button className="flex-1 text-white font-medium bg-coral-600 hover:bg-coral-700" title={confirmationDenied} disabled={!!confirmationDenied} onClick={executeRevert}>
                   <Plus className="h-4 w-4 mr-2" />
                   {ui("common.createCopy")}
                 </Button>
@@ -894,7 +896,7 @@ export default function DriftDetectionPage() {
                     const settings = changedSettings(drift, result.settingNames)
                     const activity = attributionById.get(drift.id)
                     // Actions Intune cannot run (such as recreating an app whose installer a backup cannot hold) are greyed out with their reason, as in the restore wizard.
-                    const denied = reason("restore", workloadsForFolder(drift.type))
+                    const denied = restoreDenied(drift)
                     const blockers = driftActionBlockers(drift)
                     const blockerNote = blockers.revert && blockers.revert === blockers.copy ? uiKnown(blockers.revert) : [
                       blockers.revert && (drift.changeType === "deleted"

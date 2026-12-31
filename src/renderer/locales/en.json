@@ -14597,6 +14597,7 @@
     "recordedInTheAuditLog": "Recorded in the audit log",
     "rejectedInTheReview": "Rejected in the review.",
     "remediations": "Remediations",
+    "restartWithBackup": "The Windows service requires a backup. Check what was copied, then select “Start a new copy” and choose “Back up first”.",
     "retryAppliesWithoutABackup": "Retry applies without a backup, as this copy started.",
     "retryBacksUpFirst": "Retry backs up first.",
     "retryFailed": "Retry failed",

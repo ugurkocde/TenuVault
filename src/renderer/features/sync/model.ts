@@ -136,7 +136,7 @@ export interface ReviewState { preview: SyncPreview | null; error: string | null
  * without backup storage cannot back up, so with "back up now" it is left out, as an OIB
  * deployment to a further tenant without storage is.
  */
-export function readiness(target: SyncTarget, review: ReviewState | undefined, backup: SyncBackup, hasStorage: boolean): { state: "ready" | "checking" | "excluded" | "in-sync"; reason: string | null } {
+export function readiness(target: SyncTarget, review: ReviewState | undefined, backup: SyncBackup, hasStorage: boolean, skipBlocked = false): { state: "ready" | "checking" | "excluded" | "in-sync"; reason: string | null } {
   if (target.error) return { state: "excluded", reason: target.error }
   if (allInSync(target)) return { state: "in-sync", reason: null }
   if (!target.promotion) return { state: "excluded", reason: uiText("sync.thisTenantCouldNotBe") }
@@ -145,7 +145,7 @@ export function readiness(target: SyncTarget, review: ReviewState | undefined, b
   if (review.error) return { state: "excluded", reason: review.error }
   if (!review.preview) return { state: "checking", reason: null }
   if (review.preview.changeSet.blockers.length) return { state: "excluded", reason: review.preview.changeSet.blockers.map((blocker) => uiKnown(blocker)).join(" ") }
-  if (backup === "new" && !hasStorage) return { state: "excluded", reason: uiText("sync.thisTenantHasNoBackup") }
+  if (backup === "new" && !hasStorage) return { state: "excluded", reason: skipBlocked ? uiText("oib.skippedNoBackupStorageIs") : uiText("sync.thisTenantHasNoBackup") }
   return { state: "ready", reason: null }
 }
 

@@ -30,7 +30,7 @@ vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useTenants: () => [{ id: "local", name: "Synthetic tenant", credentials: { tenantId } }, { id: "other", name: "Other", credentials: { tenantId: "other" } }],
 }))
 vi.mock("../../src/renderer/lib/license", () => ({
-  useTenantPlan: () => "pro",
+  useTenantPlan: vi.fn(() => "pro"),
   useLicense: () => ({ status: null, error: null, refresh: async () => undefined }),
   tenantLicense: (_status: unknown, id: string) => id === "other" ? "msp" : undefined,
   tenantPlan: (plan: string) => plan ?? null,
@@ -39,6 +39,7 @@ vi.mock("../../src/portal/components/ConfirmDialog", () => ({
   useConfirm: () => ({ confirm: async (options: { title: string; confirmLabel?: string; destructive?: boolean }) => { confirmCalls.push(options); return true }, confirmDialog: null }),
 }))
 
+import { useTenantPlan } from "../../src/renderer/lib/license"
 import FrameworksPage from "../../src/renderer/pages/FrameworksPage"
 import { refreshInternalCisBenchmarks, resetInternalCisBenchmarks } from "../../src/renderer/lib/internal-cis"
 
@@ -1134,4 +1135,22 @@ describe("visible CIS actions", () => {
     expect(batches[0]?.items).toEqual([expect.objectContaining({ settingId: "another_setting" })])
     expect(container.textContent).toContain("1 selected, 1 hidden")
   })
+})
+
+it("explains the Intune role requirement to an Enterprise user without offering an upgrade", async () => {
+  vi.mocked(useTenantPlan).mockReturnValue("msp")
+  vi.stubGlobal("navigator", { platform: "Win32" })
+  vi.stubGlobal("tenuvault", { backups: {
+    effectiveAccess: async () => ({ governed: true, available: true, rights: { restore: ["entra"] } }),
+    onAccessChanged: () => () => {},
+  } })
+  try {
+    stubService({})
+    const { container } = render()
+    await flush()
+    expect(container.querySelector("#hub-findings + p")?.textContent).toContain("Requires Restore Operator")
+    expect(container.textContent).not.toContain("Enterprise can fix settings directly in Intune.")
+  } finally {
+    vi.mocked(useTenantPlan).mockReturnValue("pro")
+  }
 })

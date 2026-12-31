@@ -1520,7 +1520,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         {isCis && !selectedFinding && <>
           {!historical && !!deviatingKeys.length && !selected.size && cisAllowed && <button className="float-right text-sm font-medium text-blue-700" disabled={!!busy || !!creation} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
           <h2 id="hub-findings" tabIndex={-1} className="mb-3 text-xl font-medium">{ui("common.findings")}</h2>
-          {!canRemediate && <p className="mb-3 text-sm text-gray-600">{ui("frameworks.hubEnterprise")}</p>}
+          {!canRemediate && <p className="mb-3 text-sm text-gray-600">{denied ?? ui("frameworks.hubEnterprise")}</p>}
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <FilterChips label={ui("frameworks.filterAssessmentFindings")} value={filter} onChange={setFilter} options={[
               { value: "Open", label: ui("common.open"), count: searched.filter(openFinding).length },

@@ -68,9 +68,12 @@ export function useTenantAccess(tenantId?: string | readonly string[] | null) {
       if (issue) return issue
     }
   }
+  function accessFor(id: string) {
+    return key ? entries[key.split(",").indexOf(id.toLowerCase())] : unrestricted
+  }
   function forTenant(id: string | undefined, permission: Permission, workloads?: readonly Workload[]) {
-    const entry = id && entries[key.split(",").indexOf(id.toLowerCase())]
+    const entry = id && accessFor(id)
     return entry ? denied(entry, permission, workloads) : undefined
   }
-  return { access: entries[0], reason, forTenant }
+  return { access: entries[0], accessFor, reason, forTenant }
 }
