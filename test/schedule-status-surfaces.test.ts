@@ -387,6 +387,6 @@ it.each([0, 12])('renders %s protected policies and separate directory inventory
   state.stats = { ...emptyStats, latestBackup: backup, latestCompleteBackup: backup, backupHistory: [backup] }
   const markup = renderDashboard()
   expect(markup).toContain(`>${policiesBackedUp}</p>`)
-  expect(markup).toContain('153 inventory objects backed up separately')
+  expect(markup).toContain('Not counted here: 153 inventory objects, such as Windows Autopilot devices.')
   expect(markup).toContain(`${policiesBackedUp} policies, 153 inventory objects`)
 })

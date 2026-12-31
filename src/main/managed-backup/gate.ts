@@ -367,6 +367,7 @@ export class AccessGate {
           path === "/api/mcp/read-backup" && !body.folder && ["search", "diff", "previous"].includes(String(body.operation)) ? history :
           path === "/api/list-backup-contents" && isBackupName(body.backupId) && isLargeBackup(body.backupId) && body.largeFolder ?
             requestWorkloads({ folder: body.largeFolder }) :
+          path === "/api/list-backup-contents" && body.itemPath !== undefined ? requestWorkloads({ path: body.itemPath }) :
           path === "/api/restore-validate" && status.account && status.account === account ? restore :
           ["/api/history-snapshots", "/api/restore-preview", "/api/restore-configuration", "/api/restore-backup", "/api/restore-directory",
             "/api/large-backup-page", "/api/mcp/read-backup", "/api/mcp/action-tools"].includes(path)
