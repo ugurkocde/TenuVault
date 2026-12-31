@@ -4207,6 +4207,7 @@
       "savedWithEncryptedValuesMasked": "{{label1}} : enregistré avec des valeurs chiffrées masquées (une sauvegarde manuelle les capture)",
       "scheduledBackupOfTenantFailed": "Échec de la sauvegarde planifiée de {{tenant}}",
       "scheduledBackupOfThisTenant": "Échec de la sauvegarde planifiée de ce locataire",
+      "secondaryCopyNotMadeAn": "Copie secondaire non créée : une affectation Administrateur est requise.",
       "secondarySourceExceedsTheFile": "La source secondaire dépasse la limite de fichiers",
       "signOutAndBackIn": "Déconnectez-vous puis reconnectez-vous pour remplacer l'ancien agent en arrière-plan, puis réessayez.",
       "skippedForMissingPermissions": "{{label1}} : ignoré en raison d'autorisations manquantes",

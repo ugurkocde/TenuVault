@@ -1,6 +1,7 @@
 import { createHash, randomUUID, randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
+import { runInNewContext } from "node:vm"
 import { lstat } from "node:fs/promises"
 import { readdirSync, truncateSync, mkdirSync, mkdtempSync, rmSync, globSync, readFileSync } from "node:fs"
 import { afterEach, onTestFinished, expect, expectTypeOf, it, vi } from "vitest"
@@ -28,6 +29,9 @@ import * as preview from "../src/portal/app/api/restore-preview/route"
 import { compareObjects } from "../src/portal/app/api/detect-drifts/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { serviceComparison, SERVICE_REDACTED as REDACTED } from "../src/shared/redaction"
+import { allowsSecondaryCopies } from "../src/shared/plans"
+import { INTUNE_TYPES } from "../src/shared/intune/registry"
+import { fixture, scriptedGraph } from "./helpers/backup-fixture"
 
 const tenant = randomUUID(), target = randomUUID(), account = "examplestorage"
 const folder = "backup-2026-04-04-010101", previous = "backup-2026-04-03-010101"
@@ -141,6 +145,36 @@ it.each(ROLES)("limits desktop Azure settings sync to config editors in roles mo
   options.read.mockResolvedValue(status("viewer"))
   await expect(gate.ipc("settings:azure", [tenant, { action: "status" }])).rejects.toThrow()
   await expect(gate.check(tenant, "config.edit", undefined, true)).rejects.toThrow()
+})
+
+it.each([
+  { scenario: "role refused", warning: "Secondary copy not made: an Administrator assignment is required." },
+  { scenario: "no destination" },
+  { scenario: "community plan" },
+  { scenario: "administrator" },
+  { scenario: "service offline", warning: "The secondary copy could not be queued. Check Storage and recovery." },
+])("checks personal secondary copies during a backup ($scenario)", async ({ scenario, warning }) => {
+  const { gate, options } = setup("backupOperator")
+  if (scenario === "administrator") {
+    options.read.mockResolvedValue({ ...status("backupOperator"), rights: { ...status("backupOperator").rights, ...status("administrator").rights } })
+  }
+  if (scenario === "service offline") options.read.mockRejectedValue(new Error("Service offline"))
+  const main = readFileSync("src/main/index.ts", "utf8")
+  const queued = main.match(/onQueued: (\(job, request\) => \{[\s\S]*?\n    \}),/)![1]
+  const configured = main.match(/copyConfigured: ([\s\S]*?),\n    prepareCopy:/)![1]
+  const hooks = runInNewContext(`({ onQueued: ${queued}, copyConfigured: ${configured} })`, {
+    gate, allowsSecondaryCopies, license: { plan: () => scenario === "community plan" ? "community" : "pro" },
+    destinations: new Map(), copies: { configs: () => scenario === "no destination" ? [] : [{ id: randomUUID() }] },
+    headless: true, health: { runStarted: () => {} }, azureSettings: { follower: () => false },
+  })
+  const prepareCopy = vi.fn()
+  const backup = fixture(scriptedGraph({}), { ...hooks, prepareCopy })
+  const job = await backup.run({ scope: { excluded: INTUNE_TYPES.filter(t => t.folder !== "DeviceCategories").map(t => t.folder) } })
+  expect(job.status).toBe("Completed")
+  expect((await backup.manifest(job)).Status).toBe("Success")
+  expect(prepareCopy).toHaveBeenCalledTimes(scenario === "administrator" ? 1 : 0)
+  expect(job.log.filter(line => /secondary copy/i.test(line))).toEqual(warning ? [expect.stringContaining(warning)] : [])
+  expect(job.results?.notices.filter(n => /secondary copy/i.test(n.message))).toEqual(warning ? [{ level: "warning", message: warning }] : [])
 })
 
 const copyRules = {
