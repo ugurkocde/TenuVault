@@ -14,7 +14,7 @@ import type { AuditUser } from "~/lib/audit/types"
 export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
-import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { COPY_HOLD, COPY_READY, BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { datedInFuture, retentionBackupTime, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { archiveIntuneAudit, auditArchiveFailure } from "./audit-archive"
@@ -25,6 +25,7 @@ import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type Retention
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
 import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
+import { stagingHold, writeStagingRecord } from "./copy-staging"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
 import { GRAPH, REQUEST_TIMEOUT_MS, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
@@ -122,6 +123,8 @@ export interface BackupJob {
   credentialError?: true
   /** Set when the job failed because Microsoft or the storage account could not be reached, including timeouts. */
   unreachable?: boolean
+  accessRefused?: boolean
+  repeatedRefusal?: boolean
   /** A manifest PUT was dispatched, but the final response did not confirm it. */
   commitUnconfirmed?: boolean
   log: string[]
@@ -187,6 +190,7 @@ interface BackupRetry extends FailedItemRetry {
 }
 
 export interface CopyIntent {
+  sharedHold?: boolean
   tenantId: string
   jobId: string
   backupId: string
@@ -196,7 +200,11 @@ export interface CopyIntent {
   companion?: string
 }
 
+type CopyDecision = boolean | "role-denied"
+
 export interface BackupEngineDeps {
+  authorizeRun?: (tenant: string, selection: ServiceSelection) => Promise<void | ServiceSelection>
+  governedRetention?: (tenant: string, account: string) => Promise<number | undefined>
   /** The main-process fetch (bridged, so local storage accounts are served from disk). */
   fetch: typeof fetch
   /** `fresh`: a token Microsoft issues now instead of a cached one. */
@@ -234,7 +242,10 @@ export interface BackupEngineDeps {
   onQueued?: (job: BackupJob, request: BackupRequest) => void
   /** Record an encrypted intent before the final commit, without waiting for any transfer. */
   prepareCopy?: (intent: CopyIntent) => void
-  holdRetention?: (tenant: string, jobId: string) => boolean
+  copyConfigured?: (job: BackupJob) => CopyDecision | Promise<CopyDecision>
+  holdRetention?: (tenant: string, jobId: string) => boolean | "follower" | "unconfirmed"
+  /** A desktop that loses cleanup ownership must stop even a partially deleted folder. */
+  retentionRevoked?: (jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
   /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
   containerPolicyDays?: (tenant: string, account: string, container: string, signal: AbortSignal) => Promise<number | undefined>
@@ -613,7 +624,7 @@ export class BackupEngine {
       // The existing phase keeps its original deadline even in a mixed backup.
       const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
+      await this.run(job, request, selection, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -707,7 +718,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, configured: ServiceSelection, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -790,6 +801,17 @@ export class BackupEngine {
     if (!streaming) this.write(job, `Backup folder: ${backupFolder}`)
     if (tokens.mode === "app-only") this.write(job, "Reading as the tenant's Backup Reader (app-only, read-only).")
 
+    let authorized: ServiceSelection | void = undefined
+    const authorizeRun = this.deps.authorizeRun
+    if (authorizeRun) {
+      try { authorized = await withAbort(() => authorizeRun(request.tenantId, configured), signal) }
+      catch (error) {
+        signal.throwIfAborted()
+        job.accessRefused = true
+        throw error
+      }
+      signal.throwIfAborted()
+    }
     const observeToken = (granted: ReturnType<typeof grantedPermissions>) => {
       try {
         this.deps.onToken?.(job.id, granted)
@@ -818,7 +840,7 @@ export class BackupEngine {
     const scope = normalizeScope(request.scope ?? EVERYTHING)
     // The answer needs the reader's token, so a reader Microsoft refuses stops the run here as it would at the first read.
     const readerExcluded = new Set(tokens.excludedTypes ? await tokenOrStop(tokens.excludedTypes, outcome) : [])
-    const selection = this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
+    const selection = authorized ?? this.deps.services?.(request.tenantId) ?? DEFAULT_SELECTION
     const moduleOff = new Set(disabledFolders(selection))
     if (retry && [...retry.items.keys()].some(folder => moduleOff.has(folder))) {
       throw new Error("Turn on the services for these items in Settings before retrying.")
@@ -1671,14 +1693,25 @@ export class BackupEngine {
       } finally { clearTimeout(typeTimer) }
     }
 
-    const prepareCopy = (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
+    const prepareCopy = async (primary: Record<string, unknown>, companion?: Record<string, unknown>) => {
       if (retry || !copyableHalf(primary) || (mixed && !copyableHalf(companion))) return
       if (primary.Coverage === "Incomplete" || companion?.Coverage === "Incomplete") job.readerExclusionsOnly = true
       if (!this.deps.prepareCopy) return
       try {
-        this.deps.prepareCopy({ jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
+        const configured = await this.deps.copyConfigured?.(job)
+        if (configured === false) return
+        if (configured === "role-denied") {
+          this.write(job, "Secondary copy not made: an Administrator assignment is required.", "warning")
+          return
+        }
+        const intent: CopyIntent = { jobId: job.id, tenantId: request.tenantId.toLowerCase(), auth: tokens.mode,
           storageAccountName: request.storageAccountName, backupId: backupFolder, manifest: serializeManifest(primary),
-          companion: companion ? serializeManifest(companion) : undefined })
+          companion: companion ? serializeManifest(companion) : undefined }
+        if (!local) {
+          await writeStagingRecord(storage, stagingHold(intent), COPY_HOLD)
+          intent.sharedHold = true
+        }
+        this.deps.prepareCopy(intent)
       } catch {
         this.write(job, "The secondary copy could not be queued. Check Storage and recovery.", "warning")
       }
@@ -1692,7 +1725,7 @@ export class BackupEngine {
         // In a split run the final ordinary manifest is the run's record, so only its commit can leave the
         // run unconfirmed; an ambiguous large commit is a failure of the large types below.
         const largeManifest = manifest(status, this.now(), outcomesNow(status, this.now(), false), {}, largeFolder)
-        if (!mixed && status === "Success") prepareCopy(largeManifest)
+        if (!mixed && status === "Success") await prepareCopy(largeManifest)
         await commitManifest(largeFolder, largeManifest, !mixed)
         committedLargeManifest = largeManifest
       } catch (error) {
@@ -1749,7 +1782,7 @@ export class BackupEngine {
 
     if (!isLargeBackup(backupFolder)) {
       try {
-        if (status === "Success") prepareCopy(metadata, committedLargeManifest ?? undefined)
+        if (status === "Success") await prepareCopy(metadata, committedLargeManifest ?? undefined)
         await commitManifest(backupFolder, metadata)
       } catch (error) {
         // A split run replaces its early ordinary manifest. Storage with an immutability policy or legal
@@ -1779,14 +1812,17 @@ export class BackupEngine {
     // retention to every backup of the tenant, Backup Reader backups included, with the same protections.
     const deletesAllowed = local || tokens.mode === "delegated"
     const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
-    let held = false
-    try { held = !!this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = true }
+    let held: boolean | "follower" | "unconfirmed" | "unknown" | undefined
+    try { held = this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = "unknown" }
     // Taken before anything waits: a change of the settings from here on stops the cleanup.
     const retentionRule = () => JSON.stringify([this.deps.retentionDays?.(job.tenantId) ?? 0, this.deps.retentionTiers?.(job.tenantId)])
     const plannedRule = retentionRule()
     const tierPolicy = this.deps.retentionTiers?.(job.tenantId)
     let days = this.deps.retentionDays?.(job.tenantId) ?? 0
-    if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
+    const governed = deletesAllowed && complete && !held && this.deps.governedRetention
+      ? await this.deps.governedRetention(job.tenantId, job.storageAccountName).catch(() => 0) : undefined
+    if (governed !== undefined) days = Number.isSafeInteger(governed) && governed > 0 ? governed : 0
+    else if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
       try {
         const shared = await this.deps.sharedRetention(job.tenantId, job.storageAccountName, days)
         // A shared policy may only extend this profile's retention, never shorten it.
@@ -1794,10 +1830,14 @@ export class BackupEngine {
       } catch { days = 0 }
       if (!days) this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
     }
-    if (held && complete && days > 0) {
-      this.write(job, "Older backups were kept while secondary copies await staging.", "info")
-    } else if (!deletesAllowed && complete && days > 0) {
+    if (!deletesAllowed && complete && days > 0) {
       this.write(job, "Older backups were kept: the Backup Reader cannot delete from Azure Storage. The next backup made with an admin's sign-in removes expired ones.", "info")
+    } else if (held === "follower" && complete && tokens.mode === "delegated") {
+      this.write(job, "Older backups were kept because this profile does not manage Azure cleanup. Check Azure settings sync.", "info")
+    } else if (held && complete && days > 0) {
+      if (held === "unconfirmed") this.write(job, "Older backups were kept because the Azure settings publisher could not be confirmed. Open TenuVault and check Azure settings sync.", "info")
+      else if (held === "unknown") this.write(job, "Kept older backups. Check the Windows service policy and its pending copies.", "info")
+      else this.write(job, "Older backups were kept while secondary copies await staging.", "info")
     } else if (deletesAllowed && complete && days > 0) {
       const retentionNetwork = new NetworkCircuit(3 * concurrency, signal, deadline)
       const limits = local ? undefined : this.deps.retentionLimits ?? RETENTION_LIMITS
@@ -1823,18 +1863,20 @@ export class BackupEngine {
         const written = new Map<string, Record<string, unknown>>()
         if (current) written.set(backupFolder, current)
         if (mixed && committedLargeManifest) written.set(largeFolder, committedLargeManifest)
-        const tiers = await this.tierCopies(job, retentionStorage, tierPolicy, written, retentionNetwork.signal, now, limits, days)
+        const tiers = await this.tierCopies(job, retentionStorage, governed === undefined ? tierPolicy : undefined, written, retentionNetwork.signal, now, limits, days)
         const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, current, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest, days, tiers)
         let unreadableLarge = 0
         if (mixed && committedLargeManifest) {
           unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days, tiers)
         }
-        const checkRule = () => { if (retentionRule() !== plannedRule) throw new RetentionSettingsError() }
+        const checkRule = () => { if (this.deps.retentionRevoked?.(job.id) || retentionRule() !== plannedRule) throw new RetentionSettingsError() }
         const beforeDelete = () => {
           checkClock()
           checkRule()
           if (limits && keyFingerprint !== this.deps.recoveryKeyFingerprint?.()) throw new Error("The recovery key changed during retention")
         }
+        if (pending.length && this.deps.governedRetention &&
+          await this.deps.governedRetention(job.tenantId, job.storageAccountName) !== governed) throw new RetentionSettingsError()
         beforeDelete()
         let deletionWarnings = 0
         for (const apply of pending) deletionWarnings += await apply(beforeDelete, checkRule)
@@ -2675,7 +2717,7 @@ export class BackupEngine {
       if (!name.startsWith(prefix)) return { kind: "invalid" }
       const rel = name.slice(prefix.length)
       if (!rel || !isSafeArchivePath(rel)) return { kind: "invalid" }
-      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE || rel === AUDIT_ARCHIVE_FILE) return { kind: "root" }
+      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE || rel === AUDIT_ARCHIVE_FILE || rel === COPY_HOLD || rel === COPY_READY) return { kind: "root" }
       const parts = rel.split("/")
       if ((parts[0] === "_index" || parts[0] === "_relations") && parts.length >= 3 && parts[1]) return { kind: "folder", folder: parts[1] }
       if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== "_index" && parts[0] !== "_relations") return { kind: "folder", folder: parts[0] }
@@ -3201,7 +3243,7 @@ export class BackupEngine {
           const inGrace = backup.time >= cutoff - REMNANT_RECOVERY_DAYS * 86400_000
           // An unfinished half cannot replace a complete backup.
           const verified = !inGrace && !providesCoverage.length ? await verify(writer, backup.prefix, metadata ?? null, listing, marker) : null
-          if (!verified || verified.completeGroups?.some(id => !newerGroupProvider(id, backup.time)) ||
+          if (!verified || verified.staging || verified.completeGroups?.some(id => !newerGroupProvider(id, backup.time)) ||
             [...verified.counts.keys()].some(folder => uncovered.has(folder) || !typeForFolder(folder))) {
             remnants.kept++; remnants.keptBytes += bytes; continue
           }
@@ -3259,6 +3301,11 @@ export class BackupEngine {
           if (other && typeof companionId === "string") replacements.push({ prefix: `${companionId}/`, blobs: other.blobs })
         }
         if (expired) {
+          if (verified.staging || other?.staging) {
+            kept++
+            this.write(job, "Older backups were kept while secondary copies await staging.", "info")
+            continue
+          }
           const payloadFolders = [...verified.counts.keys(), ...(other ? other.counts.keys() : [])]
           if (holdsNewestGroups) keptForGroups++
           else if (providesCoverage.length || payloadFolders.some(folder => uncovered.has(folder) || !typeForFolder(folder))) kept++
@@ -3579,6 +3626,7 @@ export class BackupEngine {
             if (localStorage) await verifyReplacements(unit.replacements)
             let attempts = 0
             const beforeAttempt = () => {
+              if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
               if (begun || deleted > 0) return
               checkRule()
               if (attempts++ && unit.displacing?.length) throw new DeleteDeferredError()
@@ -3774,7 +3822,9 @@ export class BackupEngine {
 
   private async clearUntrustedTime(job: BackupJob, storage: BlobWriter, folder: string, signal: AbortSignal): Promise<"cleared" | "protected" | "failed"> {
     try {
-      await storage.delete(untrustedTimeMarker(folder))
+      await storage.delete(untrustedTimeMarker(folder), undefined, undefined, undefined, () => {
+        if (this.deps.retentionRevoked?.(job.id)) throw new RetentionSettingsError()
+      })
       return "cleared"
     } catch (error) {
       signal.throwIfAborted()

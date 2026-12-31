@@ -1,3 +1,5 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
+import { WORKLOADS } from "../../../shared/managed-access"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiSource, useUiText, uiEnglish } from "@desktop/lib/i18n"
 import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -51,11 +53,17 @@ export function SetupWizardButton({ tenant, data, onChanged, label }: { tenant: 
   )
 }
 
+function useDeploymentReason(tenant: Tenant) {
+  const { reason } = useTenantAccess(tenant.credentials?.tenantId)
+  return reason("config.edit") ?? reason("restore", WORKLOADS)
+}
+
 export function SetupStatusCard({ tenant, data, onChanged }: { tenant: Tenant; data: NotificationsStatus; onChanged: () => void }) {
   const ui = useUiText()
   const [open, setOpen] = useState(false)
   const state = setupState(data)
-  const deploy = data.watcherDeploy && ["running", "blocked", "failed", "interrupted"].includes(data.watcherDeploy.state) ? data.watcherDeploy : null
+  const denied = useDeploymentReason(tenant)
+  const deploy = !denied && data.watcherDeploy && ["running", "blocked", "failed", "interrupted"].includes(data.watcherDeploy.state) ? data.watcherDeploy : null
   // An open setup survives the refresh its own run triggers: completing setup must not
   // unmount the dialog (or remount it from step one) before its result can be read. The
   // dialog therefore stays the second child whether the card shows or not.
@@ -148,7 +156,8 @@ function OptionCard({ name, selected, disabled, onSelect, icon, title, descripti
 export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tenant; data: NotificationsStatus; onClose: () => void; onChanged: () => void }) {
   const ui = useUiText()
   const enabledChannels = data.channels.filter((channel) => channel.enabled)
-  const activeDeploy = data.watcherDeploy && data.watcherDeploy.state !== "complete" && data.watcherDeploy.state !== "cancelled" ? data.watcherDeploy : null
+  const denied = useDeploymentReason(tenant)
+  const activeDeploy = !denied && data.watcherDeploy && data.watcherDeploy.state !== "complete" && data.watcherDeploy.state !== "cancelled" ? data.watcherDeploy : null
   const [step, setStep] = useState(activeDeploy ? 4 : 0)
   const [destination, setDestination] = useState<Destination>(enabledChannels.length ? "existing" : "local")
   const [existingId, setExistingId] = useState(enabledChannels[0]?.id ?? "")
@@ -560,7 +569,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
         {step === 2 && (
           <div className="space-y-3" role="radiogroup" aria-label={ui("notifications.whileThisComputerIsOff")}>
             <OptionCard name="setup-azure" selected={azure === "later"} onSelect={() => setAzure("later")} icon={<Monitor className="h-4 w-4" aria-hidden="true" />} title={ui("notifications.onlyWhileTenuvaultIsRunning")} description={ui("notifications.alertsStopWhenThisComputer")} />
-            <OptionCard name="setup-azure" selected={azure === "native"} disabled={localStorage} onSelect={() => setAzure("native")} icon={<Cloud className="h-4 w-4" aria-hidden="true" />} title={ui("notifications.alsoFromAzureSetUp")} description={localStorage ? ui("notifications.needsBackupsInYourAzure") : ui("notifications.recommendedTenuvaultFindsOrCreates")}>
+            <OptionCard name="setup-azure" selected={azure === "native"} disabled={localStorage || !!denied} onSelect={() => setAzure("native")} icon={<Cloud className="h-4 w-4" aria-hidden="true" />} title={ui("notifications.alsoFromAzureSetUp")} description={denied ?? (localStorage ? ui("notifications.needsBackupsInYourAzure") : ui("notifications.recommendedTenuvaultFindsOrCreates"))}>
               <div className="mt-3 space-y-3 pl-8">
                 {!watcherDestination && (
                   <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
@@ -651,7 +660,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 <p className="text-xs text-gray-600">{ui("notifications.thisComputerKeepsWatchingUntilThe")}</p>
               </div>
             </OptionCard>
-            <OptionCard name="setup-azure" selected={azure === "advanced"} disabled={localStorage} onSelect={() => setAzure("advanced")} icon={<Cloud className="h-4 w-4" aria-hidden="true" />} title={ui("notifications.advancedPortalOrScript")} description={localStorage ? ui("notifications.needsBackupsInYourAzure") : ui("notifications.forADisconnectedSetupAnother")}>
+            <OptionCard name="setup-azure" selected={azure === "advanced"} disabled={localStorage || !!denied} onSelect={() => setAzure("advanced")} icon={<Cloud className="h-4 w-4" aria-hidden="true" />} title={ui("notifications.advancedPortalOrScript")} description={denied ?? (localStorage ? ui("notifications.needsBackupsInYourAzure") : ui("notifications.forADisconnectedSetupAnother"))}>
               <div className="mt-3 space-y-3 pl-8">
                 <label className="block text-sm text-gray-800">
                   {ui("notifications.ifTheWatcherItselfBreaks")}

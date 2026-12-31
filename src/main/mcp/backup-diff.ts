@@ -9,6 +9,7 @@ import type { Drift, DriftBackupRef } from "../../shared/intune/drift"
 import { matchAuditEvents, publicAuditNote } from "../../shared/reports/change-report"
 import { readAudit } from "../features/reports"
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
+import { serviceComparison } from "../../shared/redaction"
 import { redactMcpPayload, REDACTED } from "./redactor"
 import { type BackupItem, type McpBackupReader } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
@@ -131,6 +132,14 @@ export async function diffBackupPage(
   let fieldBytes = 0
 
   const add = async (before: McpBackupReader, change: ItemChange["change"] | "unchanged", folder: string, itemId: string, displayName: string) => {
+    const hidden = [before, after].some(reader => Array.isArray(reader.metadata.RedactedFolders) && reader.metadata.RedactedFolders.includes(folder))
+    if (hidden && change === "modified") {
+      warnings.add("Redacted values were not compared.")
+      const [old, next] = await Promise.all([before.find({ folder, itemId }), after.find({ folder, itemId })])
+      if (!old || !next) return
+      const [left, right] = await Promise.all([before.snapshot(old), after.snapshot(next)])
+      if (!liveFields(...serviceComparison(true, ...withoutUnreadAssignments(typeForFolder(folder), left, right))).fields.length) return
+    }
     summary[change]++
     if (change === "unchanged" || (options.changeType && options.changeType !== "all" && change !== options.changeType)) return
     if (matches++ < options.offset || changes.length === options.limit) return
@@ -144,7 +153,7 @@ export async function diffBackupPage(
       const next = await after.find(row)
       if (!old || !next) { row.fieldsTruncated = true; return }
       const [oldItem, newItem] = await Promise.all([before.snapshot(old), after.snapshot(next)])
-      const compared = liveFields(...withoutUnreadAssignments(typeForFolder(folder), oldItem, newItem))
+      const compared = liveFields(...serviceComparison(hidden, ...withoutUnreadAssignments(typeForFolder(folder), oldItem, newItem)))
       const size = Buffer.byteLength(JSON.stringify(compared))
       if (fieldBytes + size > 128 * 1024) { row.fieldsTruncated = true; return }
       fieldBytes += size

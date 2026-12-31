@@ -226,7 +226,8 @@ export function start(deps: FeatureDeps): () => void {
 }
 
 function requireFinding(deps: FeatureDeps, tenantId: string, body: Body): Stored<HealthFinding> {
-  const finding = deps.records.get<HealthFinding>(DOMAINS.healthFindings, tenantId, text(body, "findingId", 100))
+  const id = text(body, "findingId", 100)
+  const finding = findingsOf(deps, tenantId).find(row => row.id === id)
   if (!finding) throw new FeatureError("Finding not found", 404)
   return finding
 }

@@ -8,6 +8,19 @@ import rehypeTableWrap from './src/plugins/rehype-table-wrap.mjs';
 import rehypeWalkthroughs from './src/plugins/rehype-walkthroughs.mjs';
 import remarkFaq from './src/plugins/remark-faq.mjs';
 
+// Remove with the marker in the guide when the release after 0.7.0 is stable.
+function remarkSharedAdministration() {
+	return (tree) => {
+		for (const [index, node] of tree.children.entries()) {
+			if (node.type !== 'html') continue;
+			const marker = node.value.trim();
+			if (marker === '<!-- nightly-roles -->') {
+				tree.children[index] = { type: 'paragraph', children: [{ type: 'text', value: 'Windows service roles are in nightly builds for the release after 0.7.0.' }] };
+			}
+		}
+	};
+}
+
 // Remove remarkNightly from remarkPlugins when 0.7.0 is stable. The markers then render as comments.
 function remarkNightly() {
 	return (tree) => {
@@ -27,7 +40,7 @@ export default defineConfig({
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
 	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/', '/app-backup': '/apps/app-backup/' },
 	markdown: {
-		remarkPlugins: [remarkFaq, remarkNightly],
+		remarkPlugins: [remarkFaq, remarkNightly, remarkSharedAdministration],
 		// Heading ids first, so section walkthroughs can find their heading.
 		rehypePlugins: [rehypeHeadingIds, rehypeTableWrap, rehypeWalkthroughs],
 	},
@@ -138,6 +151,7 @@ export default defineConfig({
 						{ label: 'Create a storage account', slug: 'getting-started/create-storage-account' },
 						{ label: 'Run your first backup', slug: 'getting-started/first-backup' },
 						{ label: 'Work with other admins in one tenant', slug: 'getting-started/multiple-admins' },
+						{ label: 'Assign roles on a shared Windows server', slug: 'getting-started/service-roles' },
 						{ label: 'App sign-in without an administrator session', slug: 'getting-started/app-sign-in' },
 					],
 				},

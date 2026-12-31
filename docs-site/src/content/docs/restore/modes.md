@@ -20,11 +20,11 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 | Confirmation checkbox | No | Yes, when anything is overwritten or recreated |
 | Plan | All plans | Pro and Enterprise |
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/restore-method.webp" aria-label="Open full-size screenshot: restore method">
-    <img src="/images/screenshots/restore-method.webp" alt="The Options step offers Create copies, Replace in place and assignment handling" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="24.31 73.67 14.17 8.37">
+  <a href="/images/screenshots/restore-method.webp" aria-label="Open full-size screenshot. Create copies is selected with the default [Restored] name prefix and Restore assignments turned off.">
+    <img src="/images/screenshots/restore-method.webp" alt="Create copies is selected with the default [Restored] name prefix and Restore assignments turned off." width="2880" height="1960" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The Options step offers Create copies, Replace in place and assignment handling. Example plan; no changes were applied. Select the image to view it full size.</figcaption>
+  <figcaption>Set a prefix to make copies easy to find. Leave Restore assignments unchecked to review copies before they reach devices.</figcaption>
 </figure>
 
 ## Create copies

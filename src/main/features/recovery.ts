@@ -106,6 +106,7 @@ export interface FeatureAccessOptions {
   personToken?: (tenantId: string, clientId: string, scope: string, forceRefresh?: boolean) => Promise<{ accessToken: string }>
   fetch: typeof fetch
   dispatch: (request: Request) => Promise<Response>
+  authorizeWrites?: (tenant: string, folders?: readonly string[]) => Promise<void>
   restoreAccessRecentlyVerified?: (tenantId: string) => boolean
   /** The permissions of a Graph token, also of one whose claims cannot be read. */
   graphGrant?: (token: string) => ReturnType<typeof grantedPermissions>
@@ -118,6 +119,7 @@ const GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, "graph" | "api"> {
   return {
     graph: async (tenantId, { journal, recovery, person, writes } = {}): Promise<GraphCall> => {
+      if (journal || recovery || writes?.length) await options.authorizeWrites?.(tenantId, writes)
       if (recovery) {
         if (!recoverable(options.records, tenantId, recovery)) refuse()
         await options.license.requireRecovery(tenantId)

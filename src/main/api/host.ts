@@ -21,7 +21,7 @@ export type RouteModule = Partial<Record<"GET" | "POST" | "PUT" | "PATCH" | "DEL
 export interface ApiHostOptions {
   routes: Record<string, RouteModule>
   /** Returns a Response to short-circuit the request (for example when the license is not active). */
-  guard?: (request: Request) => Response | null | Promise<Response | null>
+  guard?: (request: Request, metadata: ExecutionMetadata) => Response | null | Promise<Response | null>
   /** Called after every handled request, for example to write audit log entries. */
   onHandled?: (request: Request, requestBody: string, response: Response, metadata?: ExecutionMetadata) => void
   /** Streams large downloads to a native save destination before IPC can buffer them. */
@@ -29,7 +29,8 @@ export interface ApiHostOptions {
   /** Keeps the admin's sign-in of these tenants while a request that changes them runs; returns the release. */
   holdAdministrator?: (tenantIds: readonly string[]) => () => void
   bindConnections?: (tenantIds: readonly string[]) => ExecutionMetadata["connections"]
-  /** Captures who started a request before its route runs, for audits recorded after a long save. */
+  /** Authorization metadata is mandatory. Audit capture is best effort. */
+  bindAccess?: (request: Request, body: string, metadata: ExecutionMetadata) => void
   beforeRoute?: (request: Request, body: string, metadata: ExecutionMetadata) => void
   /** Adjusts responses before they reach the caller. */
   transform?: (response: Response) => Promise<Response>
@@ -113,7 +114,7 @@ export class ApiHost {
       }
     }
     try {
-      const blocked = await this.options.guard?.(request)
+      const blocked = await this.options.guard?.(request, metadata)
       if (blocked) {
         auditOutcome(blocked)
         return blocked
@@ -123,7 +124,9 @@ export class ApiHost {
       // Internal callers can withdraw approval while the asynchronous request guards run.
       recheck?.()
       // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
-      try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
+      this.options.bindAccess?.(request, body, metadata)
+      try { this.options.beforeRoute?.(request, body, metadata) }
+      catch { console.warn("[audit] Download capture failed") }
       // The archive stream keeps reading storage during the native save. Hold the route's tenant
       // context and local folder guard until the save settles.
       const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
@@ -183,8 +186,8 @@ export class ApiHost {
       }
     }
     const target = new URL(input.path, INTERNAL_API_ORIGIN)
-    if (target.pathname.replace(/\/$/, "") === "/api/audit/log") {
-      return { status: 403, statusText: "Forbidden", headers: {}, body: new TextEncoder().encode("Audit events are recorded by the main process.") }
+    if (["/api/audit/log", "/api/history-snapshots"].includes(target.pathname.replace(/\/$/, ""))) {
+      return { status: 403, statusText: "Forbidden", headers: {}, body: new TextEncoder().encode("This route is reserved for the main process.") }
     }
     const request = new Request(INTERNAL_API_ORIGIN + input.path, {
       method: input.method,

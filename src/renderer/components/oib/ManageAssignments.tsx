@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { ASSIGNMENT_ACCESS_CONTEXT, GroupAccessCard, useGroupAccessMissing } from "../GroupAccess"
 import { RestoreAccess, useRestoreAccess } from "../RestoreAccess"
@@ -273,6 +274,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
   // Changing assignments writes policies like a restore, so missing restore access is added here, as at the first restore.
   const credentials = tenant ? { tenantId: tenant.tenantId, appId: tenant.appId } : undefined
   const access = useRestoreAccess(credentials, !job && folders.length > 0)
+  const denied = useTenantAccess(tenant?.tenantId).reason("restore", ["intune"])
   const accessIssues = access.issuesFor(folders)
   const selectionKey = batches.map(b => `${b.platform}:${b.items.map(i => i.targetId).join(",")}`).join("|")
 
@@ -314,7 +316,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
     : unknownGroups(assignment, targets).length ? ui("oib.removeTheGroupsThatWere")
     : mode === "add" && !assignsAnything(spec) ? ui("oib.addAtLeastOneDevice") : ""
   // The state decides, the reason above only explains it.
-  const blocked = accessIssues.length > 0 || !!accessMissing || assignment.checking || unknownGroups(assignment, targets).length > 0 || (mode === "add" && !assignsAnything(spec))
+  const blocked = !!denied || accessIssues.length > 0 || !!accessMissing || assignment.checking || unknownGroups(assignment, targets).length > 0 || (mode === "add" && !assignsAnything(spec))
   const ready = !blocked && assignmentReady(assignment, targets) && !current.loading && !!known
   const unreadable = known?.policies.filter(p => p.error) ?? []
   const title = (text: string) => <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-6 text-lg font-medium text-gray-900 outline-none text-balance tracking-tight leading-tight">{text}</h3>
@@ -404,7 +406,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
       </Toggle></div>}
       {approval && <div className="mt-5"><JustificationField value={justification} onChange={setJustification} /></div>}
       <ActionBar summary={blocking ? ui("oib.jobIsStillRunningWait", { job: blocking.label }) : undefined} error={error} back={{ label: ui("oib.backToTheReview"), onClick: () => setPhase("review") }}>
-        <button type="button" className={primary} disabled={!!blocking || !ready || !changing || (mode === "replace" && !acknowledged) || (approval && !justification.trim())} onClick={start}><Users className="h-4 w-4" aria-hidden="true" />{backupMode === "new" ? ui("oib.backUpAndAssign") : removeAll ? ui("oib.removeAssignments") : ui("oib.assign")}</button>
+        <button type="button" className={primary} title={denied} disabled={!!denied || !!blocking || !ready || !changing || (mode === "replace" && !acknowledged) || (approval && !justification.trim())} onClick={start}><Users className="h-4 w-4" aria-hidden="true" />{backupMode === "new" ? ui("oib.backUpAndAssign") : removeAll ? ui("oib.removeAssignments") : ui("oib.assign")}</button>
       </ActionBar>
     </div>
   }
@@ -439,6 +441,7 @@ export function ReviewAssign({ batches: given, onBack, onFinished, next }: { bat
       {known && !known.groupsReadable && <p className="mt-2 text-xs text-gray-500 text-pretty">{ui("oib.groupNamesCannotBeRead")}</p>}
       {unreadable.length > 0 && <p className="mt-2 text-xs text-amber-800 text-pretty">{ui("oib.countPoliciesCouldNotBe", { count: unreadable.length })}</p>}
     </section>
+    {denied && <p role="status">{denied}</p>}
     {credentials && accessIssues.length > 0 && <div className="mt-5"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5"><BackupChoice storage={storage} backup={backup} mode={backupMode} onChoose={setChoice} kind="assign" skip={ui("oib.undoPutsBackThePrevious")} /></div>
     <ActionBar summary={blocked ? blockedReason : [ui("common.countPolicies", { count: items.length }), known ? ui("oib.countWouldChange", { count: changing }) : "", removeAll ? ui("oib.everyDirectAssignmentRemoved") : ""].filter(Boolean).join(", ")} status={backup.loading ? ui("oib.checkingTheLatestBackup") : null} error={error}

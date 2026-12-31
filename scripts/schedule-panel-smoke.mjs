@@ -28,6 +28,19 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       frame.contentWindow.location.hash = "#/portal/backup?tab=schedule"
       frame.contentWindow.tenuvault = {
         ...window.tenuvault,
+        backups: {
+          ...window.tenuvault.backups,
+          copies: async (id, action) => {
+            const fixture = window.__scheduleFixture
+            if (!fixture.copies) return window.tenuvault.backups.copies(id, action)
+            if (action.action === "folder") {
+              const added = { kind: "folder", root: "/backup-" + fixture.copies.length }
+              fixture.copies.push({ destinationId: added.root, location: added, pending: 0, failed: 0 })
+            }
+            if (action.action === "disable") fixture.copies = fixture.copies.filter(item => item.destinationId !== action.destinationId)
+            return { destinations: [...fixture.copies], pending: 0, failed: 0 }
+          },
+        },
         license: {
           ...window.tenuvault.license,
           status: () => Promise.resolve(window.__scheduleFixture.status),
@@ -91,6 +104,39 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
     await evaluate(`window.__scheduleFrame?.remove(); delete window.__scheduleFrame; delete window.__scheduleFixture; document.querySelector('main button')?.focus()`)
     await evaluate(`window.tenuvault.schedules.remove(${JSON.stringify(tenantId)})`)
   }
+
+  await check("Pro can choose an encrypted S3 destination or explicitly opt into readable JSON", async () => {
+    try {
+      await open()
+      await evaluate(`(() => {
+        const fixture = window.__scheduleFixture
+        fixture.status = { ...fixture.status, hasKey: true, keyState: "active", plan: "pro", tenantLimit: 1,
+          tenants: [{ tenantId: ${JSON.stringify(tenantId)}, plan: "pro", entitled: true, activated: true, source: "key" }] }
+        fixture.planChanged(fixture.status)
+        window.__scheduleFrame.contentWindow.location.hash = "#/portal/settings?section=storage&tenant=" + ${JSON.stringify(tenantId)} + "#secondary-copies"
+      })()`)
+      const s3 = `[...${doc}.querySelectorAll('#secondary-copies button')].find(b => b.innerText.trim() === 'Amazon S3')`
+      assert(await waitForCondition(`!!${s3}`), "Pro is missing S3 setup")
+      await evaluate(`${s3}.click()`)
+      const format = `${doc}.querySelector('#secondary-copies form select')`
+      assert(await waitForCondition(`${format}?.value === "encrypted"`), "new S3 destination was not encrypted by default")
+      assert(await evaluate(`${body}.innerText.includes("AWS account ID") && ${body}.innerText.includes("Review S3 destination")`), "S3 configuration missing")
+      await evaluate(`(() => {
+        const select = ${format}
+        select.value = 'json'
+        select.dispatchEvent(new window.__scheduleFrame.contentWindow.Event('change', { bubbles: true }))
+      })()`)
+      assert(await waitForCondition(`${body}.innerText.includes("can see sensitive settings")`), "readable JSON warning missing")
+      await evaluate(`window.__scheduleFixture.copies = [{ destinationId: "s3", location: {kind:"s3",bucket:"example",prefix:"test"}, pending:0, failed:0 }]`)
+      const addFolder = `[...${doc}.querySelectorAll('#secondary-copies button')].find(b => b.innerText.trim() === 'Choose folder or network share')`
+      await evaluate(`${addFolder}.click()`)
+      assert(await waitForCondition(`${body}.innerText.includes("/backup-1") && !!${addFolder} && !${s3}`), "second folder was not offered alongside S3")
+      await evaluate(`${addFolder}.click()`)
+      assert(await waitForCondition(`${body}.innerText.includes("/backup-2") && !${addFolder} && !${s3}`), "folder limit or delivery list is incorrect")
+      await evaluate(`[...${doc}.querySelectorAll('#secondary-copies button')].filter(b => b.innerText.trim() === "Stop copies")[1].click()`)
+      assert(await waitForCondition(`!${body}.innerText.includes("/backup-1") && ${body}.innerText.includes("/backup-2") && ${body}.innerText.includes("s3://example/test") && !!${addFolder}`), "stopping one folder changed another destination")
+    } finally { await close() }
+  })
 
   await check("schedule drafts hide Daily until the plan is known and validate time before IPC", async () => {
     try {

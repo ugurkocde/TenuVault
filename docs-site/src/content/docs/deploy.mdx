@@ -11,10 +11,12 @@ This page is for rolling TenuVault out to several admins: installing it on manag
 
 1. **One app registration per tenant.** Create it once with the [setup script](/getting-started/app-registration/). Every admin signs in through the same app registration with their own account, so you share the client ID, not a secret.
 2. **Decide who can sign in.** Restrict sign-in to one group if TenuVault should only be used by a defined set of admins. See [Restrict who can sign in](#restrict-who-can-sign-in).
-3. **Give admins the right roles.** Each admin needs an Intune role, and **Storage Blob Data Contributor** on the storage account if backups go to Azure. See [Requirements](/getting-started/requirements/#admins-who-use-tenuvault).
+3. **Give admins the right roles.** For direct storage access, give admins the required Microsoft roles and **Storage Blob Data Contributor** on the storage account if backups go to Azure. See [Requirements](/getting-started/requirements/#admins-who-use-tenuvault).
 4. **Decide how updates reach devices.** Either let TenuVault update itself, or turn automatic updates off by policy and deploy new versions yourself. See [Control automatic updates](#control-automatic-updates).
 5. **Share licenses.** The admin who holds the license key can share it with the tenant's other admins, so they do not need the key. See [Activate and manage your license](/licensing/manage/).
-6. **Share one storage account.** When every admin picks the same Azure storage account, they all see, compare and restore the same backups, with no recovery key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/) for what is shared and what stays on each computer.
+6. **Share one storage account.** Admins on separate computers can use the same Azure storage account to access backups directly. New Azure backups need no recovery key. See [Work with other admins in one tenant](/getting-started/multiple-admins/) for what is shared and what stays on each computer.
+
+On a shared Windows host, install for all users under Program Files. In nightly builds after 0.7.0, you can assign [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role). Give storage access to the service identities. Keep restricted users out of the Azure storage group and local Administrators. Updating the app leaves the current access mode in place.
 
 ## Deploy with Intune
 
@@ -62,6 +64,13 @@ When the policy is set:
 
 * Automatic update checks and downloads stop.
 * **Settings** > **Updates** shows **Your organization manages updates for TenuVault.** and the **Download and install updates automatically** checkbox is locked.
+
+<figure class="docs-screenshot" data-focus="26.3 58.4 31.7 5.5">
+  <a href="/images/screenshots/updates-managed.webp" aria-label="Open full-size screenshot of the Updates settings with automatic updates locked and the organization management notice">
+    <img src="/images/screenshots/updates-managed.webp" alt="The Updates settings with automatic updates locked and the organization management notice" width="2292" height="1240" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>After restarting TenuVault, look for the organization notice below Get nightly builds. In this example the update policy disables both checkboxes.</figcaption>
+</figure>
 
 TenuVault reads the policy when it starts. Restart TenuVault after the policy reaches the device.
 

@@ -366,3 +366,24 @@ describe("Backup History notices", () => {
     state.refresh = () => Promise.resolve("updated")
   })
 })
+
+it.each(["intune", "entra"])("checks the recovery drill tab for a %s-only Restore Operator", async workload => {
+  downloadState.search = "tab=drill"
+  state.tenant = 0
+  Object.defineProperty(navigator, "platform", { value: "Win32", configurable: true })
+  Object.defineProperty(window, "tenuvault", { configurable: true, value: { backups: {
+    effectiveAccess: async () => ({ governed: true, available: true, mode: "roles", rights: { restore: [workload] } }),
+    onAccessChanged: () => () => {},
+  } } })
+  vi.stubGlobal("fetch", async () => Response.json({ drills: [] }))
+  try {
+    const root = createRoot(document.body.appendChild(document.createElement("div")))
+    roots.push(root)
+    await act(async () => root.render(createElement(BackupRestorePage)))
+    expect(document.body.textContent?.includes("Recovery drills with a timed restore")).toBe(workload === "intune")
+    if (workload === "entra") expect(document.body.textContent).toContain("Restore Operator")
+  } finally {
+    Reflect.deleteProperty(window, "tenuvault")
+    Reflect.deleteProperty(navigator, "platform")
+  }
+})

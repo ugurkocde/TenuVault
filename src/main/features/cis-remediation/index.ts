@@ -84,6 +84,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         dialog: body.dialog === true, runId, policies: saved.policies, findings: saved.assessment.findings,
         selectedFindingKeys: keys as string[] | undefined,
         createFindingKeys: create as string[] | undefined,
+        replaceTargets: body.replaceTargets as Record<string, string[]> | undefined,
         selectedPolicyIndexes: indexes as number[] | undefined,
       }, actor)
       return { deployment }

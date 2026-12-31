@@ -5,7 +5,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../../shared/intune/registry"
 import { isGraphId } from "../../shared/security"
 import { projectSections } from "./projection"
-import { AccessError, decode, readBytes, readSources, references, SourceError, UnavailableFile, type Source } from "./reader-source"
+import { AccessError, verifiedProjection, decode, readBytes, readSources, references, SourceError, UnavailableFile, type Source } from "./reader-source"
 
 // Bound both retained JSON and failed read attempts. Large directory sections
 // must leave space for policies, including when a tenant has 500,000 groups.
@@ -148,7 +148,10 @@ async function generate(storage: DocumentStorage, backupId: string, folders: str
         remaining -= bytes.byteLength
         const item = decode(bytes, ref.sha256)
         if (!isGraphId(item?.id)) throw new Error()
-        verifySnapshot(item, ref.expected)
+        if (verifiedProjection(bytes)) {
+          section.projected = true
+          if (ref.expected && item.id !== ref.expected.id) throw new Error()
+        } else verifySnapshot(item, ref.expected)
         const id = item.id.toLowerCase()
         if (ids.has(id)) throw new DuplicateIdentity("Duplicate item identity in the backup.")
         ids.add(id)

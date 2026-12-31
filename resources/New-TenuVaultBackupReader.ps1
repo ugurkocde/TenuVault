@@ -35,14 +35,12 @@
     With -Permissions, exactly the read permissions you name, for a reader that holds only part
     of a service.
 
-    What it can and cannot do: it reads all Intune configuration tenant-wide, including script
-    contents and encrypted OMA-URI values in plain text (Microsoft documents
-    DeviceManagementConfiguration.Read.All as enough for those), without Intune role scope tags
-    limiting it. If Microsoft refuses such a read, scheduled backups store the value masked, and a
-    manual backup captures it when Microsoft returns the value to the admin's sign-in. Treat the
-    certificate on the TenuVault
-    computer like an admin credential: remove it from the app registration when the computer is
-    retired.
+    What it can and cannot do: it reads Intune configuration tenant-wide, including script
+    contents, without Intune role scope tags limiting it. Microsoft masks encrypted OMA-URI
+    values (****) for this read-only identity. Affected profiles cannot be restored from those
+    backups. Run a manual backup with Intune restore access to capture the values when Microsoft
+    returns them. Treat the certificate like an admin credential and remove it from the app
+    registration when the computer is retired.
 
     Requires the Microsoft.Graph.Applications module and a Global Administrator, Privileged Role
     Administrator or Cloud Application Administrator account. Granting application permissions

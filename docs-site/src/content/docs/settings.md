@@ -7,7 +7,11 @@ description: Every control on the Settings page, what it does and when to use it
 
 Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or Enterprise, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
 
-Settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit trail access](/audit-log/). Each computer keeps its own settings.
+Personal settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit trail access](/audit-log/). Each computer keeps its own settings.
+
+<!-- nightly-roles -->
+
+Under **Storage and recovery > Shared administration**, [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role) determine which tabs appear. **Access** manages assignments. **Notifications** replaces the service channel list and leaves personal alerts alone. Settings files omit assignments, webhook addresses and service keys.
 
 ## Appearance
 
@@ -46,46 +50,65 @@ New backups go to the location you choose. Existing backups stay where they are 
 
 To add or remove tenants, use **Tenants**. See [Manage tenants](/tenants/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-signin.webp" aria-label="Open full-size screenshot: settings signin">
-    <img src="/images/screenshots/settings-signin.webp" alt="Sign-in lists each tenant with Sign in again and Change storage" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="75.3 28.1 19.8 5.8">
+  <a href="/images/screenshots/settings-signin.webp" aria-label="Open full-size screenshot of the sign-in and storage controls">
+    <img src="/images/screenshots/settings-signin.webp" alt="Sign-in settings with Sign in again and Change storage beside each connected tenant" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Sign-in lists each tenant with Sign in again and Change storage. Example connected tenants. Select the image to view it full size.</figcaption>
+  <figcaption>Choose Change storage on the row for the tenant you want to move. The example uses local storage for Contoso and Azure for Fabrikam.</figcaption>
 </figure>
 
 ## Services and permissions
 
-Choose a tenant to see three independent connections: **Microsoft Graph sign-in**, **Backup Reader** and **Backup storage**. Opening Settings checks the connection with a fresh token request (or reuses a check from the last minute). It never opens a sign-in window and never blocks a backup. **Check again** asks Microsoft again, including for the Backup Reader.
+Choose a tenant, then turn on the services you want to back up under **Backup services**. **Conditional Access** has its own row below **Entra ID** and can stay on when **Entra ID** is off.
 
 The sidebar also lists **Entra ID** and **Intune** under **Protect** > **Backup & Restore**. An enabled service with access opens backup contents filtered to that service. **Needs access** opens this Settings section for a service you chose that the current sign-in cannot read. It stays enabled. Open **Details** on the service notice to see the areas that need access and guidance for your sign-in method. **Off** also opens this Settings section. Badges follow the selected tenant. While service status is loading or unavailable, links open filtered backup contents without a badge. The backup page's **Service** filter only changes the view; use the switches here to change future backup coverage.
 
-![Services and permissions with independent connection states and both services](/images/services/healthy-light.png)
+<figure class="docs-screenshot" data-focus="64.5 47.4 30 6.7">
+  <a href="/images/screenshots/settings-services.webp" aria-label="Open full-size screenshot of the three backup service switches">
+    <img src="/images/screenshots/settings-services.webp" alt="Backup services with Entra ID off and both Conditional Access and Intune on" width="1640" height="1250" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use the switch on the Conditional Access row to include it in backups. In this example, it stays on while Entra ID is off.</figcaption>
+</figure>
 
-
+Expand **Areas and access** on a service to review its permissions and the last backup result.
 
 | Control | What it does |
 | --- | --- |
 | Service switch | Changes what new manual and scheduled backups cover. Turning Intune off asks for confirmation and names what will stop being backed up. Existing backups keep their contents. Backup history and Schedule show **Intune is off** when it is off. |
-| Opt-in area switch | Includes that area only after you choose it. Groups and users and devices explain the personal data stored before you turn them on. Turn the service on before changing its opt-in areas. |
-| **Access to request** | Chooses backup permissions or backup and restore permissions. This grants nothing and never blocks a restore your token allows. |
-| **Add the missing permissions** | Offers **Add in the app**, Azure CLI commands, a link to the exact Entra registration and instructions you can copy to an administrator. **Add in the app** opens a Microsoft sign-in and shows the proposed additions for your approval. |
+| **Optional areas** | Turn the service on first. Review the personal data stored for areas such as Groups and Devices before switching them on. **Standard areas** follow the optional ones. Both tables show backup and restore permissions for enabled areas. |
+| **Access to request** | Choose **Backup** or **Backup and restore**. Changing the level grants no permissions and never blocks a restore your token allows. |
+| Missing permissions | For your own registration, select **Add in the app** to review additions before approving them. Expand **More options** for Azure CLI commands, the Entra registration link or text for your administrator. For the TenuVault app, select **Review TenuVault app permission packs**. |
 | **Check again** | Rechecks current access after a permission, consent or registration change. Run a backup afterwards to verify reads. |
 
 **Permissions present** means the token carries the permissions. **Verified by the last backup** means the selected types were actually read, with the date and whether it used your sign-in or the Backup Reader. A Backup Reader loss remains visible even when your own backup verifies the same area. A refusal with the permission present may involve an admin role or license; TenuVault says when it cannot tell which. A type the reader leaves out by design needs no fix.
 
-Backup and restore permission status are separate. A restore-only gap says **Backup permissions are present. Restore needs: ...**. A backup still needs to verify read access. **Backup and restore** asks for write permissions; select **Backup** under **Areas and access** to request backup permissions only. Changing the level grants nothing.
+If a row says **Restore permissions missing**, expand **Areas and access** to see the write permissions requested. Choose **Backup** if you only need read access.
 
 When a backup could not read selected types, the report says **The backup on [date] with your sign-in could not read: [types]**. This describes those types, not the result of the whole backup. Reopening Services refreshes the report, and a changed connection clears verification from the previous sign-in while the current report loads.
 
-Storage reports the storage token check separately. A token does not verify the storage account's write access, data role or firewall. A backup proves files can be written. Local storage needs no token; run a backup to verify writes to the selected folder.
+Below the services, expand **Connection health** to check **Microsoft Graph sign-in**, **Backup Reader** and **Backup storage** separately. This section opens automatically when a connection needs attention. Expand **Feature permissions** to check access for features such as Conditional Access change watching.
+
+Opening **Services and permissions** requests a fresh token or reuses a check from the last minute. This never opens a sign-in window or blocks a backup. **Check again** requests a fresh check, including for the Backup Reader.
+
+A storage token does not verify the storage account's write access, data role or firewall. A backup proves files can be written. Local storage needs no token. Run a backup to verify writes to the selected folder.
 
 Intune's confirmation is enforced when the setting is saved. With Intune off, All tenants, the dashboard's Next Backup tile, tenant summaries in grid and list view, backup history and schedules say that new backups leave out Intune. The schedule and existing backups stay available.
 
-![Intune excluded beside the next scheduled backup](/images/services/dashboard-intune-off-light.png)
+<figure class="docs-screenshot" data-focus="76.7 46.7 20 19.1">
+  <a href="/images/screenshots/settings-intune-off.webp" aria-label="Open full-size screenshot of the Intune coverage notice">
+    <img src="/images/screenshots/settings-intune-off.webp" alt="The Next Backup tile shows an active schedule and a warning that Intune is off for new backups" width="2170" height="1060" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>A schedule can still be active while Intune is off. Choose Turn on Intune from this notice to review coverage.</figcaption>
+</figure>
 
-Changes since the previous snapshot appear above the service cards. Replaced registrations name the previous client ID and the permissions the replacement lacks. Changes found under an earlier sign-in say when they were found without naming the account. Displaying the changes acknowledges exactly that report; observations arriving afterwards stay unacknowledged.
+Changes since the previous snapshot appear above **Backup services**. Replaced registrations name the previous client ID and the permissions the replacement lacks. Changes found under an earlier sign-in say when they were found without naming the account. Displaying the changes acknowledges exactly that report. Later observations stay unacknowledged.
 
-![Missing permission with all three routes expanded](/images/services/missing-permission-light.png)
+<figure class="docs-screenshot" data-focus="6.1 50.4 40.6 4.4">
+  <a href="/images/screenshots/missing-permission.webp" aria-label="Open full-size screenshot of the missing permission options">
+    <img src="/images/screenshots/missing-permission.webp" alt="The expanded Intune row lists DeviceManagementConfiguration.ReadWrite.All above Add in the app and More options" width="1620" height="1328" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check the permission name under Areas and access. Select Add in the app to preview the change or expand More options for manual steps.</figcaption>
+</figure>
 
 See [App registration and delegated permissions](/security/permissions/) and [Conditional Access backups](/backups/conditional-access/).
 
@@ -126,6 +149,13 @@ When local backup files exist or a tenant uses local storage, **Settings** and *
 Without the recovery key, backups on this device can only be read on this computer by this user account. Save it in your password manager and delete the file. See [Encryption and recovery key](/security/encryption/).
 :::
 
+<figure class="docs-screenshot" data-focus="41.4 89.2 27.1 6.7">
+  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot of the recovery key controls">
+    <img src="/images/screenshots/settings-storage.webp" alt="Save recovery key and Import a recovery key under Encryption key for local backups" width="2880" height="1500" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Use Save recovery key on the original computer. On the other computer, choose Import a recovery key.</figcaption>
+</figure>
+
 ### Restore write history
 
 When a restore write ends without a clear answer (for example a timeout or a dropped connection), TenuVault records it and blocks an identical write until you confirm what happened. This history is where you do that.
@@ -148,28 +178,59 @@ The object ID must be a GUID. Invalid IDs and failed requests show an error in t
 
 Use the admin center named in the confirmation to check the target tenant before you resolve an entry. See [What cannot be restored and restore write history](/restore/limitations/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-storage.webp" aria-label="Open full-size screenshot: settings storage">
-    <img src="/images/screenshots/settings-storage.webp" alt="Storage and recovery keeps the local folder, ZIP import and recovery-key controls together" width="2880" height="2000" loading="lazy" decoding="async" />
-  </a>
-  <figcaption>Storage and recovery keeps the local folder, ZIP import and recovery-key controls together. Example folder; no recovery key is shown. Select the image to view it full size.</figcaption>
-</figure>
-
 ### Secondary copies
 
 <!-- nightly-0.7 -->
 
-Starting with 0.7.0, Pro and Enterprise can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
+With Pro or Enterprise, keep a local or Azure primary and send each successful backup to one Amazon S3 prefix and up to two separate folders or network shares. To keep four copies, choose Azure as the primary, then add S3, a local folder and a network share. Each destination is optional. Choose separate paths outside the primary folder and outside one another. In **Storage and recovery** > **Secondary copies**, select a tenant, add each destination and confirm it separately. TenuVault writes a small `.check` file to each destination and reads it back. The file stays there.
 
-Desktop copies cover new, successful backups made in that profile. For both desktop and shared Windows schedules, types the Backup Reader skips because it lacks an optional permission stay listed as unread. Those exclusions alone do not make the service report **Partial** or prevent a copy, and neither does Windows 365 (available in TenuVault 0.7 or later) without a license or, for the Backup Reader, without its permission. A failed or incomplete read or any other skipped type prevents a copy. TenuVault also excludes item retries, old backups and Azure Automation runs. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destination and recovery key.
+* **Folder or network share** always uses TenuVault encryption. Save your recovery key separately first. Use NTFS or a compatible share that supports atomic hard links and allows removal of temporary files. Use a separate device or share to survive loss of the primary disk.
+* **Amazon S3** defaults to **Encrypted with the TenuVault recovery key** for new destinations. Save the key first. Existing destinations retain their format, including **Readable JSON**. Older entries without a format remain encrypted. JSON exposes sensitive settings to anyone who can read the objects. Changing the format affects future copies only. See [How secondary copies are protected](/security/encryption/#secondary-copies).
 
-For **Amazon S3**, use an existing bucket, its region, the 12-digit owner account ID and a dedicated prefix such as `tenuvault/production`. Use letters, digits, underscores, hyphens and single slashes between path components. The AWS SDK uses the operating system account's credentials. Grant `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` for the prefix. For optional SSE-KMS, supply the key ARN and grant `kms:GenerateDataKey` and `kms:Decrypt`. Enable bucket versioning or Object Lock as needed. S3 holds recovery copies. Continue using local or Azure storage as the primary.
+Desktop copies cover new, successful backups made in that profile. For both desktop and shared Windows schedules, types the Backup Reader skips because it lacks an optional permission stay listed as unread. Those exclusions alone do not make the service report **Partial** or prevent a copy, and neither does Windows 365 (available in TenuVault 0.7 or later) without a license or, for the Backup Reader, without its permission. A failed or incomplete read or any other skipped type prevents a copy. TenuVault also excludes item retries, old backups and Azure Automation runs. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destinations and recovery key.
 
-A delivery failure leaves the primary backup intact. Keep free disk space for the encrypted queue. TenuVault retries automatically while running. After 24 failed reads from the primary, automatic retries stop. Retention stays paused until you retry successfully or discard the unfinished copies. **Retry now** retries without another Microsoft backup if the primary still exists. If access is permanently lost, **Discard pending and stop** clears undelivered work after confirmation. It leaves the primary and any remote files in place. Manage secondary retention at the destination. Retain all matching parts for as long as their catalogs and configure cleanup of abandoned multipart uploads.
+#### Set up Amazon S3
 
-Before changing destinations or stopping copies, select **Save recovery index**. You can export the index only for the current destination. Selecting the same location again keeps its index. Another KMS key counts as a new destination, even for the same bucket and prefix. Keep `kms:Decrypt` on the previous key to read copies made with it.
+1. Enter an existing bucket, its region, the 12-digit bucket owner account ID and a dedicated prefix such as `tenuvault/production`. Use letters, digits, underscores, hyphens and single slashes between path components.
+2. Block public access. Restrict the writer to `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` on objects under that prefix, for example `arn:aws:s3:::example-archive/tenuvault/production/*`. A separate recovery role needs only `s3:GetObject` on those objects. Neither role needs bucket listing or object deletion. Make sure the recovery role can sign in independently of Microsoft Entra ID.
+3. For SSE-KMS, allow the writer `kms:GenerateDataKey` and `kms:Decrypt` and the recovery role `kms:Decrypt` on the key, including access through its key policy. This also applies when the bucket uses a customer managed key by default. To specify a key, enter its ARN from the bucket’s region. Keep old keys enabled for the life of their backups. AWS encryption at rest and TenuVault encryption before upload are separate protections.
+4. Check **Copy format**, select **Review S3 destination** and confirm **Enable copies**. Use **Check bucket settings** to inspect versioning, Object Lock, the latest catalog’s retention date and its lifecycle expiration when available. Optional permissions include `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration` on the bucket and `s3:GetObjectRetention` on objects. **Unavailable** can indicate missing permissions.
 
-To recover, import the original recovery key. Choose **Recover from Amazon S3** for read-only access without enrollment, **Recover a copy** on the configured destination or **Open encrypted copy** for a downloaded `.tvc` file. Keep its original name and all accompanying `.part` files in the same folder. Review the tenant and backup ID before importing into encrypted local storage. Large imports read the data twice and may incur transfer fees. Import does not write to Microsoft. Use restore preview separately.
+For protection against deletion, enable versioning and Object Lock and configure default retention in S3 before uploading. TenuVault does not set retention on individual objects. Object Lock alone gives no retention period. Governance mode permits authorized bypass. Compliance mode prevents shortening the retention period, even by the root user. The catalog’s dates say nothing about its parts. Keep every part at least as long as its catalog and allow for the interval between uploads. Deletion markers and lifecycle transitions to archive storage can still prevent immediate access. Test recovery using the recovery role.
+
+The AWS SDK uses credentials available to the operating system account running the app. Creating an IAM user or configuring GitHub Actions does not sign in the desktop app. On macOS, apps opened from Finder do not inherit credentials exported in Terminal. If you use the default AWS profile, check it with `aws sts get-caller-identity --profile default`, then quit and reopen TenuVault after updating the profile.
+
+If AWS rejects the credentials, check the profile or renew the session. For a region mismatch, check the bucket's actual region. S3 can return **Access denied** for both an incorrect owner account ID and missing permissions. Check the owner, the exact prefix and any KMS permissions. If a recovery file is missing, check the catalog name, its parts and the bucket lifecycle.
+
+#### Monitor delivery and keep a recovery index
+
+For each destination, check the latest verified backup, upload time, size, data segment count and, for encrypted copies, the key fingerprint. During a transfer you can also see progress and speed. A successful destination check alone does not mean a backup has arrived.
+
+A failed delivery leaves the primary intact and the other destination continues independently. Reserve local disk space for a separate encrypted queue for each destination. Primary cleanup pauses while any copy still needs data from the primary. Once staged, a copy can retry delivery even without primary access. TenuVault retries automatically while running. After 24 failed reads from the primary, automatic retries stop. Retention stays paused until you retry successfully or discard the unfinished copies. **Retry now** retries without another Microsoft backup if the primary still exists. If access is permanently lost, **Discard pending and stop** clears undelivered work for the selected destination after confirmation. It leaves the primary and any remote files in place. Manage secondary retention at the destination. Retain all matching parts for as long as their catalogs and configure cleanup of abandoned multipart uploads.
+
+After a verified copy, select **Save recovery index** for each destination. TenuVault reads the saved file back, compares the bytes and validates the index. Store each index off the computer, separately from any recovery key. It contains the tenant ID, location, capture dates and catalog names. Protect it against disclosure or replacement. The index is a guide to locating backups. Use **Verify recoverability** to check the backup itself. Refresh it after new copies and before changing destinations or stopping copies. Only currently configured destinations can export an index. Selecting the same destination keeps its index. Changing the format or KMS key starts a new index even for the same bucket and prefix. Keep `kms:Decrypt` on the previous key to read copies made with it.
+
+#### Recover a backup
+
+1. On a new computer, choose **Recover without Microsoft sign-in** on the welcome screen or under **Settings** > **Storage and recovery** > **Secondary copies**. Enter the original tenant ID from your recovery records. For an encrypted copy, [import the original recovery key](/security/encryption/#import-a-recovery-key-on-another-machine). Readable JSON needs no TenuVault recovery key. Use only a trusted source because a writer can replace both the JSON data and its checksums.
+2. If the tenant is already connected, you can instead select it and open **Recover a backup** under the desired destination. TenuVault fills in the latest verified copy when available. Choose an earlier capture by date or select **Import recovery index** to load another set of copies. This leaves future deliveries unchanged. For a folder index, choose the folder when prompted.
+3. Without an index, you can enter another S3 destination and the exact catalog name or choose **File on disk** for a downloaded catalog. Keep the original `.tvc` and any `.part` files together, or the `.json` catalog and all its `.json` data files together. S3 recovery only needs `s3:GetObject` for those objects and `kms:Decrypt` if applicable. It writes no check file.
+4. Choose **Verify recoverability** to read the entire backup without importing it. To recover it, choose **Review and import locally**, confirm the tenant, capture date and backup ID, then choose **Import locally**. Large imports read the data twice. Both verification and import can incur transfer fees.
+
+TenuVault checks the source tenant against the index and backup, then imports only to that tenant’s encrypted local storage after confirmation and the usual license check. An existing backup with the same ID is preserved. No Microsoft sign-in is needed to verify or import. Once Microsoft sign-in is available, connect the original tenant, select local storage and open **Backup History** to preview a restore. Verification and import leave Microsoft settings unchanged.
+
+### Shared administration on Windows
+
+<!-- nightly-0.7 -->
+
+On Windows, Pro and Enterprise operators can [share a schedule on one computer](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer). Install the service for the tenant first. In **Storage and recovery**, select **Connect to this computer’s service** to load its schedule, Backup Reader and retention settings.
+
+<figure class="docs-screenshot" data-control="shared-heading" data-focus="25.42 12.07 19.63 12.07">
+  <a href="/images/screenshots/shared-connect.webp" aria-label="Open full-size screenshot of the Shared administration section in Storage and recovery on Windows">
+    <img src="/images/screenshots/shared-connect.webp" alt="The Shared administration section in Storage and recovery on Windows" width="2384" height="646" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Select the tenant whose service you want to manage. Connecting this profile leaves the shared schedule unchanged.</figcaption>
+</figure>
 
 ## Background backups
 
@@ -211,11 +272,11 @@ Sets how long backups are kept: **7 days**, **14 days**, **30 days**, **60 days*
 
 See [Backup storage and retention](/backups/storage/) and [Schedule backups](/backups/schedules/).
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot: settings background">
-    <img src="/images/screenshots/settings-background.webp" alt="Background backups contains startup preferences, retention and Backup Reader setup" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="41.2 31.4 18.4 3.9">
+  <a href="/images/screenshots/settings-background.webp" aria-label="Open full-size screenshot of the backup retention setting">
+    <img src="/images/screenshots/settings-background.webp" alt="Background backups on Windows with Keep backups for set to 90 days and monthly and yearly copies set to zero" width="2880" height="3280" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Background backups contains startup preferences, retention and Backup Reader setup. Example preferences. Select the image to view it full size.</figcaption>
+  <figcaption>Keep backups for controls the retention period. This example keeps backups for 90 days with no monthly or yearly copies.</figcaption>
 </figure>
 
 ## PDF branding
@@ -241,22 +302,22 @@ PDF branding needs the Pro or Enterprise plan. It applies to the reports of tena
 
 Branded reports are fully white label: they carry no TenuVault name or logo. What stays as published is license and attribution text, such as the Elastic License 2.0 notice of the framework mappings, publisher terms (CC BY 4.0, Open Government Licence, NIST) and the OpenIntuneBaseline GPL-3.0 attribution. Tenant data is always printed exactly as recorded: a policy, group or setting value that contains the word TenuVault keeps it. Report notices that name the tool, such as **Independent TenuVault configuration comparison**, name your company instead, and the OpenIntuneBaseline reports leave out the **Generated by** row.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-branding.webp" aria-label="Open full-size screenshot: settings branding">
-    <img src="/images/screenshots/settings-branding.webp" alt="PDF branding previews the report cover alongside company, logo and color controls" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.4 49.6 35.1 8.7">
+  <a href="/images/screenshots/settings-branding.webp" aria-label="Open full-size screenshot of the PDF branding colors">
+    <img src="/images/screenshots/settings-branding.webp" alt="PDF branding with primary and accent color fields beside the sample cover" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>PDF branding previews the report cover alongside company, logo and color controls. Default preview; no customer branding. Select the image to view it full size.</figcaption>
+  <figcaption>Change the primary and accent colors, then check the sample cover before saving your branding.</figcaption>
 </figure>
 
 ## Import and export
 
 **Import and export** saves the settings of this computer and of your tenants in a readable JSON file, and applies such a file on another computer, or on this one again later. Use it to set up another admin's TenuVault the same way, or to keep a backup of your configuration. Import and export is available on every plan.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer.webp" aria-label="Open full-size screenshot: settings import and export">
-    <img src="/images/screenshots/settings-transfer.webp" alt="Import and export offers Export settings and Import settings" width="2880" height="2000" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="42.5 61.2 13.4 6.1">
+  <a href="/images/screenshots/settings-transfer.webp" aria-label="Open full-size screenshot of the settings transfer controls">
+    <img src="/images/screenshots/settings-transfer.webp" alt="The Import and export page has separate controls to save a file and to review a file" width="2800" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Import and export offers Export settings and Import settings. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>On the receiving computer, choose Import settings to review the file before applying any changes.</figcaption>
 </figure>
 
 ### What the file holds
@@ -276,11 +337,11 @@ A file never holds sign-ins or tokens, license keys, the recovery key or encrypt
 3. Tick **Include connection details** if the file is for an admin who has not connected the tenant yet.
 4. Select **Save file**. The default name is `tenuvault-settings-<date>.json`.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer-export.webp" aria-label="Open full-size screenshot: export settings">
-    <img src="/images/screenshots/settings-transfer-export.webp" alt="Export settings lists This computer, each connected tenant and Include connection details" width="1248" height="1792" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="9.1 73.1 34.8 3.2">
+  <a href="/images/screenshots/settings-transfer-export.webp" aria-label="Open full-size screenshot of the optional connection details">
+    <img src="/images/screenshots/settings-transfer-export.webp" alt="Export settings with example tenants selected and Include connection details cleared" width="1248" height="1793" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Export settings lists This computer, each connected tenant and Include connection details. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Select Include connection details if another admin needs to connect these tenants. Each admin still signs in with their own account.</figcaption>
 </figure>
 
 ### Import settings
@@ -294,11 +355,11 @@ Settings that would change are ticked at first. These start unticked and carry a
 
 Settings that are already the same are hidden; tick **Show settings that are already the same** to see them. Select **Save current settings first** to export your current settings before you apply anything. Importing that file later brings back the values it holds. Settings still at their default and a tenant without a schedule are not in it, so turn those back by hand if an import changed them.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/settings-transfer-review.webp" aria-label="Open full-size screenshot: review settings from the file">
-    <img src="/images/screenshots/settings-transfer-review.webp" alt="Review settings from the file shows each setting with its current and new value and leaves the schedule unticked" width="1632" height="1896" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="7.1 60.3 20.8 5.2">
+  <a href="/images/screenshots/settings-transfer-review.webp" aria-label="Open full-size screenshot of the settings import review">
+    <img src="/images/screenshots/settings-transfer-review.webp" alt="Contoso’s proposed daily 02:00 schedule is unchecked in the import review" width="1632" height="1897" loading="lazy" decoding="async" />
   </a>
-  <figcaption>Review settings from the file shows each setting with its current and new value and leaves the schedule unticked. Example tenant data. Select the image to view it full size.</figcaption>
+  <figcaption>Leave Backup schedule unticked if another computer already runs it. This example would keep the schedule off on the receiving computer.</figcaption>
 </figure>
 
 ### Which tenant a setting applies to
@@ -328,12 +389,12 @@ For screenshots and a walkthrough of switching from stable to nightly, see [Try 
 
 | Control | What it does |
 | --- | --- |
-| **Download and install updates automatically** | On by default. TenuVault checks 15 seconds after start and every 6 hours, downloads updates in the background and installs them when it restarts. Turning it off prevents installation of a pending update. |
+| **Download and install updates automatically** | On by default. TenuVault checks 15 seconds after start and every 6 hours, downloads updates in the background and installs them when you quit or choose **Restart and update**. Turning it off prevents installation of a pending update. |
 | **Get nightly builds** | Opt into previews between stable releases. A stable release newer than the latest nightly is offered too. Turn it off to return to the current stable release, even if it is older than the installed nightly. |
 | **Check now** | Checks immediately. Disabled while automatic updates are off. |
-| **Restart and update** | Appears when an update has downloaded. Restarts TenuVault and installs it. |
+| **Restart and update** | Appears when an update has downloaded. Closes TenuVault, installs the update and reopens the app automatically. |
 
-While an update downloads and once it is ready, a green **Update available** label at the bottom of the sidebar installs it too: select it and TenuVault restarts as soon as the download finishes.
+In the sidebar, **Restart after download** schedules a restart for the build being downloaded. Once ready, **Restart and update** installs it now. To install and leave TenuVault closed, choose **Quit** from the tray or menu bar. Closing the window to the tray keeps the current build running.
 
 The status line shows the current state:
 
@@ -342,7 +403,11 @@ The status line shows the current state:
 | **Checking for updates...** | A check is running. |
 | **TenuVault is up to date.** | No newer version on your channel. |
 | **Downloading version &lt;version&gt; (&lt;n&gt;%)...** | An update is downloading. |
-| **Version &lt;version&gt; is ready to install.** | Select **Restart and update**, or it installs when you next quit. |
+| **Version &lt;version&gt; is ready.** | Select **Restart and update**, or it installs when you next quit. |
+| **Installing &lt;version&gt;.** | Wait for the installer to finish and TenuVault to reopen. |
+| **Review update in Settings** | Check the installer error or compare the running and requested versions. If the old version stays open, check for updates and try **Restart and update** again. |
+| **Could not install the update.** | Review the installer or signature error and use **Check now** to retry. |
+| **Could not download the update.** | Check your connection and free space, then select **Check now**. |
 | **Could not check for updates: &lt;reason&gt;** | The check failed, for example because GitHub is blocked. TenuVault keeps working. |
 | **Automatic updates are off.** | You turned automatic updates off. |
 | **Your organization manages updates for TenuVault.** | An administrator turned updates off by policy. The checkbox is locked. See [Deploy TenuVault in your organization](/deploy/#control-automatic-updates). |

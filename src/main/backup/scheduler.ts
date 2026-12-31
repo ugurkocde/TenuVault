@@ -88,12 +88,12 @@ export function notifiedStatus(job: Pick<BackupJob, "status" | "failures" | "pro
  * not a cancellation of this run, so the run then starts a backup of its own. `wait` sees every
  * job the run waits for.
  */
-export async function runUnattended(engine: Pick<BackupEngine, "start" | "liveRuns">, request: BackupRequest, wait: (job: BackupJob) => Promise<unknown>): Promise<BackupJob> {
+export async function runUnattended(engine: Pick<BackupEngine, "start" | "liveRuns">, request: BackupRequest, wait: (job: BackupJob) => Promise<unknown>, canRestart = () => true): Promise<BackupJob> {
   for (;;) {
     const running = engine.liveRuns(request.tenantId)
     const job = engine.start(request)
     await wait(job)
-    if (job.status !== "Cancelled" || !running.includes(job.id)) return job
+    if (job.status !== "Cancelled" || !running.includes(job.id) || !canRestart()) return job
   }
 }
 

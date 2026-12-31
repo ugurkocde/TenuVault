@@ -25,6 +25,12 @@ const backupNote = "Backups also run when TenuVault is closed"
 describe("background backup tray notice", () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it("disables the all-tenant action and explains missing shared access", () => {
+    const menu = trayMenuTemplate(actions(), false, "Access denied by the Windows service.")
+    expect(menu[1]).toMatchObject({ enabled: false })
+    expect(menu[2]).toMatchObject({ enabled: false, label: "Access denied by the Windows service." })
+  })
+
   it("places a disabled closed-app backup notice directly above Quit when installed", () => {
     const menu = trayMenuTemplate(actions(), true)
     expect(menu.at(-2)).toEqual({ label: backupNote, enabled: false })

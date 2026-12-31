@@ -10,7 +10,7 @@ import { uiKnown, uiLocale, useUiText } from "../../lib/i18n"
 import type { FeatureTabProps } from "../types"
 import { DocumentationProgress } from "./DocumentationProgress"
 import { SavedDocument } from "./SavedDocument"
-import { ConfigurationPicker, services, productName } from "./ConfigurationPicker"
+import { ConfigurationPicker, services, productName, useConfigurationSearch } from "./ConfigurationPicker"
 
 const release = (id: string) => { void bridge.documentation.cancel(id).catch(() => undefined) }
 const action = "h-auto min-h-10 max-w-full shrink whitespace-normal"
@@ -27,6 +27,7 @@ function Workspace({ tenantId }: { tenantId: string }) {
   const [scope, setScope] = useState<Workload[]>([...services])
   const [preview, setPreview] = useState<LivePreview>()
   const [selected, setSelected] = useState(new Set<number>())
+  const filter = useConfigurationSearch(preview, selected)
   const [busy, setBusy] = useState<{ operation: "load" | DocumentFormat; job: string; cancelling?: boolean }>()
   const [error, setError] = useState("")
   const [saved, setSaved] = useState<{ job: string; format: DocumentFormat }>()
@@ -75,6 +76,7 @@ function Workspace({ tenantId }: { tenantId: string }) {
         active.current = result.handle
         setSaved(undefined)
         setPreview(result)
+        setError("")
         setSelected(new Set(result.sections.flatMap(section => section.items.map(item => item.index))))
       } else if (preview) {
         const result = await bridge.documentation.exportLive(preview.handle, [...selected], operation, job)
@@ -160,6 +162,9 @@ function Workspace({ tenantId }: { tenantId: string }) {
         <Tile className="order-first gap-2 p-4 @3xl:sticky @3xl:top-4 @3xl:order-last @3xl:gap-4 @3xl:p-5">
           <h2 className="hidden items-center gap-2 text-lg font-medium @3xl:flex"><FileText className="size-5 shrink-0" />{ui("documentation.exportTitle")}</h2>
           <p className="tabular-nums">{ui("documentation.selection", { selected: selected.size, total })}</p>
+          {!!filter.hidden && <p role="status" className="rounded-xl bg-amber-500/10 p-3 text-sm">
+            {ui("documentation.outsideResults", { hidden: filter.hidden })}
+          </p>}
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs @3xl:grid @3xl:gap-y-2 @3xl:border-y @3xl:py-3 @3xl:text-sm">
             {scope.map(workload => <div key={workload} className="flex items-start justify-between gap-1.5 text-muted-foreground">
               <span>{ui(productName[workload])}</span>
@@ -169,7 +174,7 @@ function Workspace({ tenantId }: { tenantId: string }) {
           <div className="mt-1 flex flex-wrap gap-2">
             {(["pdf", "docx"] as const).map(format =>
               <Button className={action + " flex-[1_1_12rem]"} key={format} data-document-export={format} variant={format === "pdf" ? "default" : "outline"}
-                disabled={!!busy || !selected.size} onClick={() => void run(format)}>
+                disabled={!!busy || filter.blocked} onClick={() => void run(format)}>
                 {ui(format === "pdf" ? "documentation.createPdf" : "documentation.createWord")}
               </Button>)}
           </div>
@@ -177,7 +182,7 @@ function Workspace({ tenantId }: { tenantId: string }) {
           {saved && <SavedDocument key={saved.job} handle={preview.handle} {...saved} />}
           <p className="text-xs leading-relaxed text-muted-foreground">{ui("documentation.redaction")}</p>
         </Tile>
-        <ConfigurationPicker key={preview.handle} preview={preview} selected={selected} disabled={!!busy} onChange={next => {
+        <ConfigurationPicker key={preview.handle} preview={preview} filter={filter} selected={selected} disabled={!!busy} onChange={next => {
           setSelected(next)
           setSaved(undefined)
           setError("")

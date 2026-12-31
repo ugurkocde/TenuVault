@@ -57,6 +57,8 @@ jobs:
       sha: ${{ steps.resolve.outputs.sha }}
       prerelease: ${{ steps.resolve.outputs.prerelease }}
       skip: ${{ steps.resolve.outputs.skip }}
+      previous_stable: ${{ steps.baselines.outputs.stable }}
+      previous_nightly: ${{ steps.baselines.outputs.nightly }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,6 +150,18 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "::notice::$channel release $tag from $sha"
 
+      - name: Choose published installers for the backup upgrade check
+        if: steps.resolve.outputs.skip != 'true'
+        id: baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease |
+            node .github/scripts/release-version.mjs baselines "$VERSION" |
+            jq -r 'to_entries[] | "\(.key)=\(.value)"' >> "$GITHUB_OUTPUT"
+
   checks:
     name: Typecheck and test
     outputs:
@@ -231,6 +245,24 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Run once per nightly, before signing. Set both Actions secrets below for the scoped
+      # test user. Repository variables can override the test bucket, owner and region.
+      # The bucket lifecycle expires each run's objects. The user has no delete permission.
+      - name: Test JSON and encrypted Secondary Copies on Amazon S3
+        if: runner.os == 'macOS' && needs.meta.outputs.channel == 'nightly'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.TENUVAULT_TEST_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TENUVAULT_TEST_S3_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ vars.TENUVAULT_TEST_S3_REGION || 'eu-north-1' }}
+          TENUVAULT_TEST_S3_BUCKET: ${{ vars.TENUVAULT_TEST_S3_BUCKET || 'tenuvault-nightly-test-863864096227' }}
+          TENUVAULT_TEST_S3_ACCOUNT_ID: ${{ vars.TENUVAULT_TEST_S3_ACCOUNT_ID || '863864096227' }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::notice::Skipping Secondary Copies on S3 because the test credentials are incomplete."
+            exit 0
+          fi
+          npx vitest run test/secondary-s3.integration.test.ts
 
       - name: Vet and test the MCP bridge
         working-directory: native/mcp-bridge
@@ -401,8 +433,7 @@ jobs:
           TENUVAULT_SMOKE_SECTION: backup-upgrade
         run: node .upgrade-test/scripts/smoke.mjs out/smoke-upgrade
 
-      - name: Check frozen 0.5.x backups and keyring
-        if: runner.os == 'macOS'
+      - name: Check frozen backups, keyring and recovery imports
         run: npm exec vitest run test/backup-upgrade.test.ts
 
       # The release is published only when the packaged app completes a browser sign-in. The test
@@ -468,11 +499,64 @@ jobs:
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
+  # Install previous releases only on fresh runners that never received signing credentials.
+  # Automatic nightlies skip checks, so explicitly require the signed package matrix to pass.
+  backup-continuity:
+    name: Verify installed backup upgrades (${{ matrix.name }})
+    needs: [meta, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            suffix: win-x64.exe
+          - name: macOS
+            os: macos-latest
+            suffix: mac-arm64.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      STABLE: ${{ needs.meta.outputs.previous_stable }}
+      NIGHTLY: ${{ needs.meta.outputs.previous_nightly }}
+      CANDIDATE: ${{ needs.meta.outputs.version }}
+    steps:
+      # Use the workflow's tests even for a promoted commit that predates them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Download the signed candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.name }}
+          path: ${{ runner.temp }}/installers
+      - name: Download the previous stable and nightly
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          for version in "$STABLE" "$NIGHTLY"; do
+            gh release download "v$version" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/installers" -p "TenuVault-$version-$SUFFIX"
+          done
+      - name: Verify signed upgrades, encrypted backup downloads and fresh starts
+        env:
+          EXPECTED_PUBLISHER: ${{ runner.os == 'Windows' && secrets.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME || '' }}
+        run: node .github/scripts/backup-continuity.mjs
+
   publish:
     name: Publish ${{ needs.meta.outputs.channel }} release
-    needs: [meta, checks, package]
+    needs: [meta, checks, package, backup-continuity]
     # Nightlies skip the checks job (CI ran it), and a skipped ancestor would skip this job by default.
-    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.package.result == 'success' }}
+    if: ${{ !cancelled() && needs.meta.result == 'success' && needs.package.result == 'success' && needs.backup-continuity.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

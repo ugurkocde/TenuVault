@@ -7,7 +7,8 @@ import { backupStoragePath } from "../../../../shared/backup-storage"
 import { typeForFolder, restoreCapability } from "../../../../shared/intune/registry"
 import { readOwnedDirectorySnapshot } from "~/lib/policies/backup-owner"
 import { validPolicyPath } from "~/lib/policies/restore"
-import { directoryRestoreOperation, directoryRestoreRequest, directoryRestoreVerifyOwner } from "../../../../main/restore/directory-dispatch"
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { directoryRestorePath, directoryRestoreOperation, directoryRestoreRequest, directoryRestoreVerifyOwner } from "../../../../main/restore/directory-dispatch"
 
 async function token(tenantId: string, appId: string, clientSecret: string, scope: string) {
   const response = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: appId, client_secret: clientSecret, scope, grant_type: "client_credentials" }) })
@@ -23,7 +24,12 @@ function outcomeResponse(result: Awaited<ReturnType<typeof directoryRestoreReque
 /** One owned directory object with bounded, individually approved relationship pages. */
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}))
-  const { tenantId, appId, clientSecret, storageAccountName, backupId, path, action } = body
+  const { tenantId, appId, clientSecret, storageAccountName, action } = body
+  let { backupId, path } = body
+  if (action === "resume" && !path && executionMetadata.getStore()?.governed) {
+    path = directoryRestorePath(tenantId, body.runId)
+    backupId = path.split("/")[0]
+  }
   if (["reconcile", "discard", "cancel"].includes(action)) {
     if (![tenantId, appId, clientSecret, body.runId].every(value => typeof value === "string" && value)) return NextResponse.json({ error: "Enter the saved directory page ID." }, { status: 400 })
     try {

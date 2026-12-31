@@ -1,5 +1,5 @@
 import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Loader2, Minus, PencilLine, Plus } from "lucide-react"
 import { FilterChips, SearchInput } from "@desktop/components/FilterControls"
 import { NoticeCard, noticeActionClass } from "@desktop/components/NoticeCard"
@@ -9,6 +9,12 @@ import { backupDate } from "~/lib/backup-job-display"
 import { cn } from "~/lib/utils"
 import { typeForFolder } from "../../../shared/intune/registry"
 import { LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS } from "../../../shared/large-backup"
+import { ACCESS_ERRORS } from "../../../shared/managed-access"
+import type { Plan } from "../../../shared/plans"
+import type { BackupTenant } from "./types"
+import { DirectoryRestore } from "./directory-restore"
+import { useTenantAccess } from "@desktop/lib/tenant-access"
+import { GatedButton } from "@desktop/components/PlanGate"
 
 interface SavedObject { id: string; name?: string }
 interface ObjectPage { count: number; items: SavedObject[]; next: number | null }
@@ -152,22 +158,85 @@ const CHANGES: Record<Change, { label: UiKey; tone: string; Icon: typeof Plus }>
   removed: { label: uiSource("common.deleted"), tone: "bg-red-50 text-red-700", Icon: Minus },
 }
 
-/** Inventory browsing reads one bounded window and replaces it on navigation. */
-export function LargeComparison({ credentials, backupId, baseline, baselineByFolder, folders }: { credentials: Record<string, unknown>; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[] }) {
+interface MemberChanges { added: string[]; removed: string[]; addedCount: number; removedCount: number }
+
+/** A page can show hundreds of changes. Subscribe to account changes only for reviews the admin opens. */
+function GroupReview({ tenant, baseline, id, plan, denied, unavailable, onBusyChange }: { denied?: string; unavailable: boolean; tenant: BackupTenant; baseline: string; id: string; plan: Plan | null; onBusyChange: (busy: boolean) => void }) {
   const ui = useUiText()
+  const [opened, setOpened] = useState(false)
+  const description = useId()
+  const [activity, setActivity] = useState<"idle" | "busy" | "restore">("idle")
+  const [keepResult, setKeepResult] = useState(false)
+  const busy = activity !== "idle"
+  const lostAccess = !!denied && !unavailable
+  useLayoutEffect(() => { if (lostAccess && activity === "restore") setKeepResult(true) }, [lostAccess, activity])
+  const close = lostAccess && !busy && !keepResult
+  useEffect(() => { if (close) setOpened(false) }, [close])
+  const reportBusy = useCallback((value: boolean, restoring: boolean) => { setActivity(restoring ? "restore" : value ? "busy" : "idle"); onBusyChange(value) }, [onBusyChange])
+  return <>
+    {denied && <p id={description} className="ml-11 text-sm text-muted-foreground">{denied}</p>}
+    {opened && !close
+      ? <fieldset disabled={unavailable && !busy && !keepResult} className="min-w-0">
+        <DirectoryRestore tenant={tenant} backupId={baseline} path={`${baseline}/Groups/${id}.json`} plan={plan} autoOpen active={!keepResult} resultOnly={keepResult && !busy} onBusyChange={reportBusy} />
+        {keepResult && !busy && <Button className="ml-11" size="sm" variant="outline" onClick={() => { setKeepResult(false); setOpened(false) }}>{ui("common.close")}</Button>}
+      </fieldset>
+      : <GatedButton disabled={!!denied} aria-describedby={denied ? description : undefined} className="ml-11" feature="directoryRestore" plan={plan} size="sm" variant="outline" aria-expanded={false} onClick={() => setOpened(true)}>{ui("directoryRestore.reviewThisGroup")}</GatedButton>}
+  </>
+}
+
+/** Member IDs are read on demand and kept only while this group is open. */
+function GroupMembers({ credentials, backupId, baseline, groupId }: { credentials: Record<string, unknown>; backupId: string; baseline: string; groupId: string }) {
+  const ui = useUiText()
+  const [members, setMembers] = useState<MemberChanges | null>(null)
+  const [error, setError] = useState("")
+  const connection = JSON.stringify(credentials)
+  useEffect(() => {
+    const controller = new AbortController()
+    void post<MemberChanges>("/api/large-backup-page", { ...credentials, backupId, baseline, folder: "Groups", groupId }, controller.signal, ui("largeInventory.inventoryCouldNotBeCompared"))
+      .then(result => { if (!controller.signal.aborted) setMembers(result) })
+      .catch(error => { if (!controller.signal.aborted) setError(error.message) })
+    return () => controller.abort()
+  }, [connection, backupId, baseline, groupId])
+  if (error) return <NoticeCard tone="error" summary={uiKnown(error)} />
+  if (!members) return <p role="status">{ui("largeInventory.comparingObjects")}</p>
+  return <div className="space-y-2 rounded-xl bg-gray-50 p-3">
+    <p>{ui("largeInventory.membershipCounts", { added: number(members.addedCount), removed: number(members.removedCount) })}</p>
+    {(["added", "removed"] as const).map(kind => members[kind].length > 0 && <div key={kind}>
+      <p className="font-medium">{kind === "added" ? ui("largeInventory.addedMembers") : ui("largeInventory.removedMembers")}</p>
+      <ul className="break-all font-mono text-xs">{members[kind].map(id => <li key={id}>{id}</li>)}</ul>
+      {members[kind].length < members[kind === "added" ? "addedCount" : "removedCount"] && <p>{ui("largeInventory.firstCountMatches", { total: number(members[kind].length) })}</p>}
+    </div>)}
+  </div>
+}
+
+/** Inventory browsing reads one bounded window and replaces it on navigation. */
+export function LargeComparison({ credentials, tenantName, plan = null, backupId, baseline, baselineByFolder, folders, onBusyChange }: { credentials: BackupTenant["credentials"] & { storageAccountName: string }; tenantName?: string; plan?: Plan | null; backupId: string; baseline: string; baselineByFolder?: Record<string, string>; folders: string[]; onBusyChange?: (busy: boolean) => void }) {
+  const ui = useUiText()
+  const [busyGroups, setBusyGroups] = useState(0)
+  const groupBusyChanged = useCallback((busy: boolean) => setBusyGroups(count => count + (busy ? 1 : -1)), [])
+  const busy = busyGroups > 0
+  useLayoutEffect(() => {
+    if (!busy || !onBusyChange) return
+    onBusyChange(true)
+    return () => onBusyChange(false)
+  }, [busy, onBusyChange])
   const [folder, setFolder] = useState(folders[0] ?? "")
   const [cursor, setCursor] = useState<[number, number]>([0, 0])
   const [page, setPage] = useState<ComparisonPage | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [error, setError] = useState("")
   const selectedBaseline = baselineByFolder?.[folder] ?? baseline
   const connection = JSON.stringify(credentials)
   const tenant = credentials.tenantId
+  const { access, reason } = useTenantAccess(tenant)
+  const restoreDenied = reason("restore", ["entra"])
+  const unavailable = access?.available === false && access.message !== ACCESS_ERRORS.denied
   const storage = credentials.storageAccountName
   useEffect(() => { setFolder(folders[0] ?? ""); setCursor([0, 0]); setPage(null) }, [tenant, storage, backupId, baseline, folders.join(",")])
   useEffect(() => {
     if (!folder) return
     const controller = new AbortController()
-    setPage(null); setError("")
+    setPage(null); setError(""); setExpanded(null)
     void post<ComparisonPage>("/api/large-backup-page", { ...credentials, backupId, baseline: selectedBaseline, folder, cursor }, controller.signal, ui("largeInventory.inventoryCouldNotBeCompared"))
       .then(result => { if (!controller.signal.aborted) setPage(result) })
       .catch(error => { if (!controller.signal.aborted) setError(error.message) })
@@ -181,7 +250,9 @@ export function LargeComparison({ credentials, backupId, baseline, baselineByFol
       <h2 className="text-lg font-medium tracking-tight text-gray-900">{ui("largeInventory.directoryObjects")}</h2>
       <p className="mt-1 text-gray-500">{ui("largeInventory.comparedSeparately")}</p>
     </div>
-    {folders.length > 1 && <FilterChips label={ui("largeInventory.objectType")} value={folder} onChange={value => { setFolder(value); setCursor([0, 0]) }} options={folders.map(value => ({ value, label: typeLabel(value) }))} />}
+    {folders.length > 1 && <fieldset disabled={busy} className="disabled:opacity-50">
+      <FilterChips label={ui("largeInventory.objectType")} value={folder} onChange={value => { setFolder(value); setCursor([0, 0]) }} options={folders.map(value => ({ value, label: typeLabel(value) }))} />
+    </fieldset>}
     {error && <NoticeCard tone="error" summary={uiKnown(error)} />}
     {!page && !error && <p className="flex items-center gap-2 text-gray-500"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{ui("largeInventory.comparingObjects")}</p>}
     {page && (page.changes.length === 0
@@ -189,17 +260,23 @@ export function LargeComparison({ credentials, backupId, baseline, baselineByFol
       : <ul className="max-h-96 divide-y divide-gray-100 overflow-y-auto rounded-2xl border border-gray-200">
         {page.changes.map(change => {
           const { label, tone, Icon } = CHANGES[change.change]
-          return <li className="flex items-center gap-3 px-4 py-2.5" key={change.id}>
-            <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", tone)} title={ui(label)}><Icon className="size-3.5" aria-hidden="true" /><span className="sr-only">{ui(label)}</span></span>
-            <ObjectName item={change} />
+          const reviewGroup = folder === "Groups" && change.change !== "added"
+          return <li className="space-y-2 px-4 py-2.5" key={change.id}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full", tone)} title={ui(label)}><Icon className="size-3.5" aria-hidden="true" /><span className="sr-only">{ui(label)}</span></span>
+              <ObjectName item={change} />
+              {reviewGroup && change.change === "modified" && <Button variant="outline" size="sm" aria-expanded={expanded === change.id} onClick={() => setExpanded(expanded === change.id ? null : change.id)}>{ui("largeInventory.compareMembers")}</Button>}
+            </div>
+            {reviewGroup && expanded === change.id && <GroupMembers credentials={credentials} backupId={backupId} baseline={selectedBaseline} groupId={change.id} />}
+            {reviewGroup && <GroupReview denied={restoreDenied} unavailable={unavailable} tenant={{ credentials, name: tenantName ?? tenant, storageAccountName: storage }} baseline={selectedBaseline} id={change.id} plan={plan} onBusyChange={groupBusyChanged} />}
           </li>
         })}
       </ul>)}
     {page && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs text-gray-500">
       <p>{ui(paged ? "largeInventory.checkedUnchangedOnPage" : "largeInventory.checkedUnchanged", { examined: number(page.examined), unchanged: number(page.unchanged) })}</p>
       {paged && <div className="flex gap-2">
-        <Button variant="outline" size="sm" disabled={!started} onClick={() => setCursor([0, 0])}>{ui("largeInventory.firstPage")}</Button>
-        <Button variant="outline" size="sm" disabled={!page.next} onClick={() => { if (page.next) setCursor(page.next) }}>{ui("common.nextPage")}</Button>
+        <Button variant="outline" size="sm" disabled={busy || !started} onClick={() => setCursor([0, 0])}>{ui("largeInventory.firstPage")}</Button>
+        <Button variant="outline" size="sm" disabled={busy || !page.next} onClick={() => { if (page.next) setCursor(page.next) }}>{ui("common.nextPage")}</Button>
       </div>}
     </div>}
   </section>

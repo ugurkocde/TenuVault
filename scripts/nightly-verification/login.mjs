@@ -3,9 +3,8 @@
  * (sign-in.mjs). Kept apart so its retry rules can be tested without a browser.
  *
  * Microsoft's page is a single-page app that reuses one Next/Sign in button for every step and can
- * re-render a field it just showed. On a slow night a value typed too early is wiped (the page then
- * says "Enter a valid email address"), or a submit is lost while the step changes (the password
- * stays typed and nothing happens). So each step is submitted from its own field with Enter and
+ * re-render a field it just showed. Fill and submit on separate passes so a cleared field is
+ * filled again and the password form's login is checked again before Enter. Each step
  * counts as sent as soon as the browser posts it to Microsoft, however late. A step with no post
  * for a while after its last attempt is typed again if the page wiped it and submitted again, a
  * few times at most. A sent step is never submitted again, however slow the answer: retrying
@@ -24,6 +23,9 @@ const EMPTY_FIELD_ERROR = /Enter a valid email address|Please enter your passwor
  */
 const USERNAME_FIELD = 'input[name="loginfmt"]:not(.moveOffScreen):not([aria-hidden="true"])'
 const PASSWORD_FIELD = 'input[name="passwd"]:not(.moveOffScreen):not([aria-hidden="true"])'
+// The password form posts this hidden value to Microsoft. An empty login gives AADSTS90100
+// even when the visible username field (loginfmt) was filled correctly.
+const FORM_LOGIN = 'input[name="login"]'
 /** Screens that need a person: consent, MFA registration or an MFA challenge. */
 // "Approval required" is the screen of the admin consent workflow (request approval from an admin).
 const CONSENT = /Permissions requested|Need admin approval|Approval required|Request approval/i
@@ -78,24 +80,69 @@ export async function completeLogin(page, username, password, options = {}) {
   const onRequest = (request) => {
     if (isCredentialPost(request)) posts++
   }
-  const steps = {
-    username: { field: page.locator(USERNAME_FIELD), value: username, submits: 0, sent: false, postsBefore: 0, triedAt: 0 },
-    password: { field: page.locator(PASSWORD_FIELD), value: password, submits: 0, sent: false, postsBefore: 0, triedAt: 0 },
+  const fieldStep = (selector, value) => ({ field: page.locator(selector), value, fills: 0, submits: 0, postsBefore: null, triedAt: 0 })
+  const steps = { username: fieldStep(USERNAME_FIELD, username), password: fieldStep(PASSWORD_FIELD, password) }
+  const posted = (step) => step.postsBefore !== null && posts > step.postsBefore
+  const usernameDeadline = now() + 60_000
+  let waitingForLogin = false
+
+  async function currentStep() {
+    waitingForLogin = false
+    const usernameVisible = await steps.username.field.isVisible().catch(() => false)
+    const passwordVisible = await steps.password.field.isVisible().catch(() => false)
+    // Both fields can match during a transition. Wait for just the active one.
+    if (usernameVisible && !passwordVisible) return "username"
+    if (steps.username.postsBefore === null) {
+      if (now() >= usernameDeadline) throw new Error(`Microsoft's login page did not ask for the username (${stoppedAt()}).`)
+      return null
+    }
+    if (usernameVisible || !passwordVisible || posted(steps.password)) return null
+    const login = await page.locator(FORM_LOGIN).inputValue({ timeout: Math.min(200, left()) }).catch(() => "")
+    if (!login.trim()) {
+      waitingForLogin = true
+      return null
+    }
+    if (login.trim().toLowerCase() !== username.trim().toLowerCase()) {
+      throw new LoginStopped(`Microsoft's password form is for a different account (${stoppedAt()}).`)
+    }
+    return "password"
   }
-  // A post since a step's last attempt means Microsoft has it: that step is never submitted again.
-  // Checked again right before every submit, since a post can arrive while the page is read.
-  const markSent = () => {
-    for (const step of Object.values(steps)) if (step.submits > 0 && posts > step.postsBefore) step.sent = true
+
+  async function enterField(name, error) {
+    const step = steps[name]
+    if (posted(step) || (step.submits > 0 && now() - step.triedAt < sentWithinMs)) return
+    const value = await step.field.inputValue({ timeout: actionTimeout() }).catch(() => null)
+    // A replacement field may disappear, or a late post may arrive while reading it.
+    if (value === null || posted(step) || now() >= deadline) return
+    const needsFill = value !== step.value
+    if (step.submits >= maxSubmits || (needsFill && step.fills >= maxSubmits)) {
+      throw new Error(`Microsoft's login page did not take the ${name} after ${maxSubmits} attempts${error ? `: ${error}` : ""} (${stoppedAt()}).`)
+    }
+    // Start watching before filling. A post at any point rules out another submit, even
+    // if the field is still visible and Microsoft has not yet answered.
+    step.postsBefore ??= posts
+    if (needsFill) {
+      step.fills++
+      await step.field.fill(step.value, { timeout: actionTimeout() }).catch(() => {})
+      return
+    }
+    step.submits++
+    await step.field.press("Enter", { timeout: actionTimeout() }).catch(() => {})
+    step.triedAt = now()
   }
+
   try {
     page.on("request", onRequest)
-    await steps.username.field.waitFor({ state: "visible", timeout: Math.min(60_000, left()) }).catch(() => {
-      throw new Error(`Microsoft's login page did not ask for the username (${stoppedAt()}).`)
-    })
     while (now() < deadline) {
       if (atApp()) return
-      markSent()
       const body = await page.locator("body").innerText({ timeout: Math.min(1000, left()) }).catch(() => "")
+      // Full-page Microsoft errors have no inline alert. Keep the code, never the surrounding
+      // account or troubleshooting details, in the public workflow log.
+      const code = body.match(/\bAADSTS\d+\b/i)?.[0].toUpperCase()
+      if (code) {
+        const detail = code === "AADSTS90100" ? ": login parameter is empty or not valid" : ""
+        throw new LoginStopped(`Microsoft refused the sign-in: ${code}${detail} (${stoppedAt()}).`)
+      }
       if (/Stay signed in\?/i.test(body) && (await page.locator("#idBtn_Back").isVisible().catch(() => false))) {
         // "No": the test browser keeps nothing, and the answer does not change the sign-in.
         await page.locator("#idBtn_Back").click({ timeout: actionTimeout() }).catch(() => {})
@@ -106,37 +153,13 @@ export async function completeLogin(page, username, password, options = {}) {
       } else {
         const error = await loginError(page, Math.min(200, left()))
         if (error && !EMPTY_FIELD_ERROR.test(error)) throw new LoginStopped(`Microsoft refused the sign-in: ${error} (${stoppedAt()})`)
-        const name = (await steps.password.field.isVisible().catch(() => false))
-          ? "password"
-          : (await steps.username.field.isVisible().catch(() => false)) ? "username" : null
-        const step = name ? steps[name] : null
-        markSent()
-        // A sent step waits for Microsoft's answer. A step is submitted again only when the browser
-        // posted nothing for 15 seconds after its last attempt: a request counts when it is sent, not
-        // when it is answered, so a slow answer never looks like a lost submit.
-        if (step && !step.sent && now() < deadline && (step.submits === 0 || now() - step.triedAt >= sentWithinMs)) {
-          if (step.submits >= maxSubmits) {
-            throw new Error(`Microsoft's login page did not take the ${name} after ${maxSubmits} attempts${error ? `: ${error}` : ""} (${stoppedAt()}).`)
-          }
-          const before = posts
-          try {
-            if ((await step.field.inputValue({ timeout: actionTimeout() })) !== step.value) await step.field.fill(step.value, { timeout: actionTimeout() })
-            // The previous attempt's post may still arrive while the field is typed into.
-            if (posts > before && step.submits > 0) step.sent = true
-            else {
-              step.submits++
-              step.postsBefore = before
-              await step.field.press("Enter", { timeout: actionTimeout() })
-            }
-          } catch {
-            // The page replaced the field mid-action: look at the page again.
-          }
-          step.triedAt = now()
-        }
+        const name = await currentStep()
+        if (name) await enterField(name, error)
       }
       await sleep(Math.min(500, left()))
     }
     if (atApp()) return
+    if (waitingForLogin) throw new Error(`Microsoft's password form did not supply a login (${stoppedAt()}).`)
     throw new Error(`Microsoft's login did not return to the app within ${Math.round(timeoutMs / 1000)} seconds (${stoppedAt()}).`)
   } finally {
     page.off("request", onRequest)

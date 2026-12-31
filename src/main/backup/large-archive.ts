@@ -190,11 +190,13 @@ export interface ArchiveSource {
   close(): Promise<void>
 }
 
+type FileVisitor = (name: string, body: Buffer, archiveSize: number) => Promise<void>
+
 class TarReader {
   offset = 0
   files = 0
   readonly hash = createHash("sha256")
-  constructor(private readonly file: ArchiveSource, readonly size: number) {}
+  constructor(private readonly file: ArchiveSource, readonly size: number, private readonly onFile?: FileVisitor) {}
   async bytes(size: number): Promise<Buffer> {
     if (this.offset + size > this.size) throw new Error("Truncated archive")
     const buffer = Buffer.alloc(size)
@@ -235,6 +237,7 @@ class TarReader {
     const bytes = await this.bytes(size)
     const value = raw ? bytes : JSON.parse(bytes.toString("utf8"))
     if (size % BLOCK && (await this.bytes(BLOCK - size % BLOCK)).some(byte => byte !== 0)) throw new Error("Invalid tar padding")
+    await this.onFile?.(expected, bytes, this.size)
     return value
   }
   async end() {
@@ -243,13 +246,13 @@ class TarReader {
   }
 }
 export interface ReviewedLargeArchive { tenantId: string; backupId: string; digest: string; count: number; path: string; companionId?: string; source?: () => ArchiveSource }
-async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>, source?: () => ArchiveSource): Promise<ReviewedLargeArchive> {
+async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>, source?: () => ArchiveSource, onFile?: FileVisitor): Promise<ReviewedLargeArchive> {
   const purpose = source ? "secondary" : "archive"
   const file: ArchiveSource = source ? source() : await open(path, "r")
   try {
     const size = (await file.stat()).size
     if (size > LARGE_ARCHIVE_MAX) throw new Error("Archive exceeds 32 GiB")
-    const tar = new TarReader(file, size)
+    const tar = new TarReader(file, size, onFile)
     const manifest = await tar.next("tenuvault-manifest.json")
     const mixed = manifest?.version === 3
     if ((!mixed && manifest?.version !== 2) || !identity.test(manifest.sourceTenantId) || !(mixed ? /^backup-\d{4}-\d{2}-\d{2}-\d{6}$/ : /^backup-large-\d{4}-\d{2}-\d{2}-\d{6}$/).test(manifest.backupId) || (mixed && !/^backup-large-\d{4}-\d{2}-\d{2}-\d{6}$/.test(manifest.companionId))) throw new Error("Invalid archive identity")
@@ -296,6 +299,19 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
 export async function reviewEncryptedArchive(source: () => ArchiveSource): Promise<ReviewedLargeArchive> {
   return { ...await visitArchive("", undefined, source), source }
 }
+
+/** Re-read a reviewed archive in wire order, preserving the exact JSON used for file hashes. */
+export async function visitArchiveFiles(archive: ReviewedLargeArchive, onFile: FileVisitor) {
+  const checked = await visitArchive(archive.path, undefined, archive.source, onFile)
+  if (checked.digest !== archive.digest || checked.tenantId !== archive.tenantId || checked.backupId !== archive.backupId) throw new Error("The archive changed since review")
+}
+
+/** Reconstruct the same tar stream for review and the second import pass, entirely in memory. */
+export async function* archiveRecords(files: AsyncIterable<{ name: string; body: Buffer }>) {
+  for await (const file of files) yield* record(file.name, file.body)
+  yield Buffer.alloc(2 * BLOCK)
+}
+
 export const reviewLargeArchive = (path: string) => visitArchive(path)
 export async function importLargeArchive(store: LocalBlobStore, archive: ReviewedLargeArchive): Promise<void> {
   const account = `tvlocal-${archive.tenantId}`

@@ -38,6 +38,7 @@ export function fakeDeps(options: { plans?: Record<string, Plan>; graph?: (tenan
   const profile = (tenantId: string): TenantProfile | null =>
     plans[tenantId.toLowerCase()] ? { tenantId: tenantId.toLowerCase(), name: `Tenant ${tenantId.slice(0, 4)}`, clientId: "99999999-9999-9999-9999-999999999999", storageAccountName: `tvlocal-${tenantId.toLowerCase()}` } : null
   const deps: FeatureDeps = {
+    canEditConfig: async () => true,
     records: new TenantRecords(store, now),
     plan: async (tenantId) => {
       const plan = plans[tenantId.toLowerCase()]

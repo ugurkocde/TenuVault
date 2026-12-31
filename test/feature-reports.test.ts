@@ -613,3 +613,36 @@ describe("mass change alerts after backup", () => {
     expect(outboxOf(w.deps, TENANT_A)).toEqual([])
   })
 })
+
+it("publishes scheduled reports only to the admitted view and stops when the comparison loses access", async () => {
+  const { AccessGate } = await import("../src/main/managed-backup/gate")
+  const { effectiveRights } = await import("../src/shared/managed-access")
+  const { ApiHost } = await import("../src/main/api/host")
+  const { INTERNAL_API_ORIGIN } = await import("../src/shared/constants")
+  const w = world()
+  const account = w.deps.tenant(TENANT_A)!.storageAccountName
+  let role: "viewer" | "restoreOperator" | "auditor" = "viewer"
+  const gate = new AccessGate({ enabled: true, mode: async () => "roles", account: () => account,
+    read: async () => ({ mode: "roles", protocolVersion: 2, schemaVersion: 3, serviceVersion: "1.0.0", account,
+      rights: effectiveRights([{ sid: TENANT_A, role, workloads: ["intune"] }], [TENANT_A]) } as import("../src/shared/managed-backup").ManagedStatus),
+    tenants: () => [TENANT_A], jobTenant: () => undefined, selection: () => ({ services: ["intune"] }) })
+  w.deps.background = (id, rule, run) => gate.background(id, rule, run)
+  const host = new ApiHost({ routes: w.routes, guard: (req, meta) => gate.guard(req, meta.trigger, meta),
+    bindAccess: (req, body, meta) => gate.bindAccess(new URL(req.url).pathname, JSON.parse(body), meta) })
+  const read = (action: string, reportId?: string) => host.dispatch(new Request(INTERNAL_API_ORIGIN + PATH, {
+    method: "POST", body: JSON.stringify({ action, tenantId: TENANT_A, reportId }) }))
+  await call(w.routes, PATH, { tenantId: TENANT_A, action: "save-settings", afterScheduledBackup: true })
+  await afterScheduledBackup(w.deps, TENANT_A, driftResult().comparison.id)
+  const view = await (await read("get-status")).json()
+  expect(view.reports).toHaveLength(1)
+  expect((await read("get-report", view.reports[0].id)).status).toBe(200)
+  role = "restoreOperator"
+  await gate.status(TENANT_A, true)
+  expect(view.settings.lastAutomatic.reportId).toBe(view.reports[0].id)
+  expect(await (await read("get-status")).json()).toMatchObject({ reports: [], settings: { lastAutomatic: null } })
+  expect((await read("get-report", view.reports[0].id)).status).toBe(404)
+  w.deps.api = async () => { role = "auditor"; return Response.json(driftResult()) }
+  await afterScheduledBackup(w.deps, TENANT_A, "backup-2026-11-07-020000")
+  expect(w.deps.records.list(DOMAINS.changeReports, TENANT_A)).toHaveLength(1)
+  expect((await read("get-status")).status).toBe(403)
+})

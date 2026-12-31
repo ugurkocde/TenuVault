@@ -50,7 +50,7 @@ mkdirSync(output, { recursive: true })
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 const args = [appPath, "--proxy-server=http://127.0.0.1:1", `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
-if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11", "--password-store=basic")
+if (process.platform === "linux") args.push("--ozone-platform=x11", "--password-store=basic")
 const app = spawn(electronPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
 let log = ""
 for (const stream of [app.stdout, app.stderr]) stream.on("data", (data) => { log += data })

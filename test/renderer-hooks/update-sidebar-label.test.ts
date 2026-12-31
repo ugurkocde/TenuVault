@@ -1,6 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { MemoryRouter } from "react-router-dom"
 import type { UpdateStatus } from "../../src/shared/ipc"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -42,7 +43,7 @@ function render(): HTMLDivElement {
   act(() => {
     root = createRoot(container)
     roots.push(root)
-    root.render(createElement(UpdateSidebarLabel))
+    root.render(createElement(MemoryRouter, null, createElement(UpdateSidebarLabel)))
   })
   return container
 }
@@ -75,7 +76,7 @@ afterEach(() => {
   vi.clearAllMocks()
   updatesStatus.mockResolvedValue({ state: "idle" })
   updatesCheck.mockResolvedValue({ state: "idle" })
-  updatesInstall.mockResolvedValue(undefined)
+  updatesInstall.mockImplementation(async (version: string) => ({ state: "installing", onQuit: false, version }))
 })
 
 describe("UpdateSidebarLabel", () => {
@@ -99,10 +100,10 @@ describe("UpdateSidebarLabel", () => {
     const label = button(container)
     expect(label).not.toBeNull()
     expect(label?.className).toContain("bg-green-700")
-    expect(label?.textContent).toContain("Update available")
+    expect(label?.textContent).toContain("Restart after download")
     expect(label?.textContent).toContain("0.3.1")
     expect(label?.getAttribute("aria-disabled")).toBeNull()
-    expect(label?.getAttribute("aria-label")).toBe("Update available: download and install TenuVault 0.3.1")
+    expect(label?.getAttribute("aria-label")).toBe("Restart after download · TenuVault 0.3.1")
   })
 
   it("keeps the label readable for a long nightly version, with the full version in the tooltip", async () => {
@@ -110,10 +111,10 @@ describe("UpdateSidebarLabel", () => {
     const container = render()
     await flush()
     const label = button(container)
-    expect(label?.textContent).toContain("Update available")
+    expect(label?.textContent).toContain("Restart and update")
     expect(label?.textContent).not.toContain("0.3.1-nightly.20261017090000")
     expect(label?.getAttribute("title")).toBe("TenuVault 0.3.1-nightly.20261017090000")
-    expect(label?.getAttribute("aria-label")).toBe("Update available: download and install TenuVault 0.3.1-nightly.20261017090000")
+    expect(label?.getAttribute("aria-label")).toBe("Restart and update · TenuVault 0.3.1-nightly.20261017090000")
   })
 
   it("shows a 6 character stable version but hides wider ones", async () => {
@@ -121,16 +122,15 @@ describe("UpdateSidebarLabel", () => {
     const container = render()
     await flush()
     const label = button(container)
-    expect(label?.textContent).toContain("Update available")
+    expect(label?.textContent).toContain("Restart and update")
     expect(label?.textContent).toContain("10.2.3")
-    // The label itself never shrinks; the version span absorbs any overflow.
     const spans = [...label!.querySelectorAll("span")]
-    expect(spans[0]?.className).toContain("shrink-0")
-    expect(spans[1]?.className).toContain("truncate")
+    expect(spans[0]?.className).toContain("min-w-0")
+    expect(spans[1]?.className).toContain("shrink-0")
     for (const version of ["0.10.12", "10.20.30", "10.100.10"]) {
       emit({ state: "ready", version })
       await flush()
-      expect(button(container)?.textContent).toContain("Update available")
+      expect(button(container)?.textContent).toContain("Restart and update")
       expect(button(container)?.textContent).not.toContain(version)
       expect(button(container)?.getAttribute("title")).toBe(`TenuVault ${version}`)
     }
@@ -146,7 +146,7 @@ describe("UpdateSidebarLabel", () => {
     expect(button(container)?.getAttribute("aria-disabled")).toBe("true")
     expect(button(container)?.hasAttribute("disabled")).toBe(false)
     expect(button(container)?.textContent).toContain("Downloading 40%")
-    expect(button(container)?.getAttribute("aria-label")).toBe("Downloading 40 percent. TenuVault 0.3.1-nightly.20261017090000 installs when the download finishes.")
+    expect(button(container)?.getAttribute("aria-label")).toBe("Downloading 40 percent. TenuVault will restart to install 0.3.1-nightly.20261017090000 when the download finishes.")
     expect(button(container)?.textContent).not.toContain("0.3.1-nightly.20261017090000")
     emit({ state: "downloading", version: "0.3.1-nightly.20261017090000", percent: 80 })
     expect(button(container)?.textContent).toContain("Downloading 80%")
@@ -158,11 +158,36 @@ describe("UpdateSidebarLabel", () => {
     expect(updatesInstall).toHaveBeenCalledTimes(1)
   })
 
+  it("does not install a different build when a channel change and download are batched", async () => {
+    updatesStatus.mockResolvedValue({ state: "downloading", version: "0.3.1", percent: 40 })
+    const container = render()
+    await flush()
+    await click(button(container)!)
+    emit({ state: "ready", version: "0.4.0" })
+    await flush()
+    expect(updatesInstall).not.toHaveBeenCalled()
+    await click(button(container)!)
+    expect(updatesInstall).toHaveBeenCalledExactlyOnceWith("0.4.0")
+  })
+
+  it("keeps a stale-build warning visible while an update is checked and links to Updates", async () => {
+    let finish!: (value: UpdateStatus) => void
+    updatesStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const container = render()
+    emit({ state: "checking", previousInstall: { runningVersion: "0.3.0", version: "0.3.1", onQuit: false } })
+    await act(async () => finish({ state: "idle" }))
+    expect(container.querySelector("a")?.getAttribute("href")).toBe("/portal/settings?section=updates")
+    expect(container.textContent).toContain("Review update in Settings")
+    emit({ state: "installing", version: "0.3.1", onQuit: false })
+    expect(button(container)?.getAttribute("aria-disabled")).toBe("true")
+    expect(container.querySelector("a")).toBeNull()
+  })
+
   it("installs right away when pressed after the download finished", async () => {
     updatesStatus.mockResolvedValue({ state: "ready", version: "0.3.1" })
     const container = render()
     await flush()
-    expect(button(container)?.textContent).toContain("Update available")
+    expect(button(container)?.textContent).toContain("Restart and update")
     await click(button(container)!)
     expect(updatesInstall).toHaveBeenCalledTimes(1)
     expect(button(container)?.getAttribute("aria-disabled")).toBe("true")
@@ -203,7 +228,7 @@ describe("UpdateSidebarLabel", () => {
     emit({ state: "idle" })
     expect(button(container)).toBeNull()
     emit({ state: "downloading", version: "0.3.1", percent: 50 })
-    expect(button(container)?.textContent).toContain("Update available")
+    expect(button(container)?.textContent).toContain("Restart after download")
     expect(button(container)?.getAttribute("aria-disabled")).toBeNull()
     emit({ state: "ready", version: "0.3.1" })
     await flush()

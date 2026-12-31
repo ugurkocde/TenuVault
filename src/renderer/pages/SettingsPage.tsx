@@ -1,5 +1,7 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { LanguageSetting } from "../components/LanguageSetting"
 import { type UiKey, UiText, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
+import { AzureSettingsSync } from "../components/AzureSettingsSync"
 import { SharedAdministration } from "../components/SharedAdministration"
 import { SecondaryCopies } from "../components/SecondaryCopies"
 import { CLOUD_BACKUP_GUIDE_URL } from "../../shared/cloud-backup"
@@ -18,7 +20,7 @@ import { Button } from "~/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
 import { Dialog, DialogAnimationProvider, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { storageLabel } from "~/lib/storage-label"
-import type { AppInfo, AppPreferences, BackgroundLaunchStatus, ProxyCredentialSummary, SignedInAccount, UpdateStatus } from "../../shared/ipc"
+import type { AppInfo, AppPreferences, BackgroundLaunchStatus, ProxyCredentialSummary, SignedInAccount } from "../../shared/ipc"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { RETENTION_TIER_LIMITS, validRetentionTier } from "../../shared/backup-retention"
 import { retentionTierSummary } from "../lib/retention-text"
@@ -45,6 +47,7 @@ import { SettingsTransfer } from "../components/SettingsTransfer"
 import type { TransferApplyResult } from "../../shared/settings-transfer"
 import { WhatsNewDialog, WhatsNewEntryNotes } from "../components/WhatsNewDialog"
 import { useWhatsNew } from "../lib/whats-new"
+import { useUpdateStatus } from "../lib/update-status"
 import { useConfirm } from "~/components/ConfirmDialog"
 import { SetupDiagnosticsSetting } from "../components/SetupDiagnostics"
 
@@ -53,6 +56,8 @@ function RestoreWrites({ active }: { active: boolean }) {
   const tenants = useTenants().filter(tenant => tenant.credentials?.tenantId)
   const [selected, setSelected] = useState("")
   const tenantId = tenants.some(tenant => tenant.credentials?.tenantId === selected) ? selected : tenants[0]?.credentials?.tenantId
+  const { reason } = useTenantAccess(tenantId)
+  const denied = reason("restore")
   if (!tenantId) {
     return (
       <Card>
@@ -68,8 +73,10 @@ function RestoreWrites({ active }: { active: boolean }) {
           {tenants.map(tenant => <option key={tenant.id} value={tenant.credentials!.tenantId}>{tenant.name}</option>)}
         </select>
       </label>
-      <IdentityRestoreSafety key={`identity-${tenantId}`} tenantId={tenantId} />
+      {denied ? <p role="status">{denied}</p> : <>
+      {!reason("restore", ["entra"]) && <IdentityRestoreSafety key={`identity-${tenantId}`} tenantId={tenantId} />}
       <TenantRestoreWrites key={tenantId} tenantId={tenantId} active={active} />
+      </>}
     </div>
   )
 }
@@ -262,6 +269,7 @@ function BackupsOnDevice() {
   const { hash } = useLocation()
   const tenants = useTenants()
   // A shared folder can hold tenants another device backs up with its own key; only this device's tenants matter.
+  const { reason } = useTenantAccess(tenants.flatMap(t => t.credentials?.tenantId ?? []))
   const inventory = useLocalInventoryProblems(settings, localTenantIds(tenants))
 
   useEffect(() => {
@@ -302,10 +310,10 @@ function BackupsOnDevice() {
           <p className="text-xs font-medium text-gray-500">{ui("settings.folder")}</p>
           <p className="break-all rounded-2xl bg-gray-50 px-4 py-3 font-mono text-xs text-gray-700">{settings?.localFolder ?? "..."}</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => void run(async () => setSettings(await bridge.backups.chooseFolder()))}>
+            <Button variant="outline" size="sm" title={reason("config.edit")} disabled={!!reason("config.edit")} onClick={() => void run(async () => setSettings(await bridge.backups.chooseFolder()))}>
               <FolderOpen className="mr-2 h-4 w-4" /> {ui("settings.changeFolder")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => void run(() => bridge.backups.openFolder())}>
+            <Button variant="ghost" size="sm" title={reason("raw.export")} disabled={!!reason("raw.export")} onClick={() => void run(() => bridge.backups.openFolder())}>
               {ui("settings.openFolder")}
             </Button>
           </div>
@@ -345,7 +353,7 @@ function BackupsOnDevice() {
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
-              id="save-recovery-key"
+              id="save-recovery-key" title={reason("recovery.key")} disabled={!!reason("recovery.key")}
               variant="outline"
               size="sm"
               onClick={() =>
@@ -360,7 +368,7 @@ function BackupsOnDevice() {
             >
               <Save className="mr-2 h-4 w-4" /> {ui("settings.saveRecoveryKey")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setImporting((v) => !v)}>
+            <Button variant="ghost" size="sm" title={reason("recovery.key")} disabled={!!reason("recovery.key")} onClick={() => setImporting((v) => !v)}>
               <Upload className="mr-2 h-4 w-4" /> {ui("settings.importARecoveryKey")}
             </Button>
           </div>
@@ -764,22 +772,27 @@ export function BackgroundAndRetention() {
 export function Updates() {
   const ui = useUiText()
   const [prefs, setPrefs] = useState<AppPreferences | null>(null)
-  const [status, setStatus] = useState<UpdateStatus>({ state: "idle" })
+  const { status, check, install } = useUpdateStatus()
+  const [requesting, setRequesting] = useState(false)
+  const [installError, setInstallError] = useState<string>()
+  const installing = requesting || status.state === "installing"
   const { state: whatsNewState } = useWhatsNew()
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const [pendingNotesOpen, setPendingNotesOpen] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const failed = (error: unknown): UpdateStatus => ({ state: "error", message: error instanceof Error ? error.message : String(error) })
   const load = () => {
     setLoadError(null)
     bridge.preferences.get().then(setPrefs, (error: unknown) => setLoadError(error instanceof Error ? error.message : String(error)))
   }
-  useEffect(() => {
-    load()
-    bridge.updates.status().then(setStatus, (error: unknown) => setStatus(failed(error)))
-    return bridge.updates.onChanged(setStatus)
-  }, [])
+  useEffect(load, [])
+  const restart = async (version: string) => {
+    setRequesting(true)
+    setInstallError(undefined)
+    try { await install(version) }
+    catch (error) { setInstallError(error instanceof Error ? error.message : String(error)) }
+    finally { setRequesting(false) }
+  }
   const set = async (changes: Partial<AppPreferences>) => {
     setSaveError(null)
     try {
@@ -800,7 +813,11 @@ export function Updates() {
         return ui("settings.downloadingVersionVersionPercent", { version: status.version, percent: status.percent })
       case "ready":
         return ui("settings.versionVersionIsReadyTo", { version: status.version })
+      case "installing":
+        return ui(status.onQuit ? "settings.installOnQuit" : "settings.restartingForUpdate", { version: status.version })
       case "error":
+        if (status.phase === "install") return ui("settings.installUpdateFailed", { message: uiKnown(status.message) })
+        if (status.phase === "download") return ui("settings.downloadUpdateFailed", { message: uiKnown(status.message) })
         return ui("settings.couldNotCheckForUpdates", { message: uiKnown(status.message) })
       case "disabled":
         return prefs.autoUpdateManaged ? ui("settings.yourOrganizationManagesUpdatesFor") : ui("settings.automaticUpdatesAreOff")
@@ -821,7 +838,7 @@ export function Updates() {
             type="checkbox"
             className="h-4 w-4"
             checked={prefs.autoUpdate}
-            disabled={prefs.autoUpdateManaged}
+            disabled={prefs.autoUpdateManaged || installing}
             onChange={(e) => void set({ autoUpdate: e.target.checked })}
           />
           {ui("settings.downloadAndInstallUpdatesAutomatically")}
@@ -831,7 +848,7 @@ export function Updates() {
             type="checkbox"
             className="h-4 w-4"
             checked={prefs.nightlyUpdates}
-            disabled={prefs.autoUpdateManaged || !prefs.autoUpdate}
+            disabled={prefs.autoUpdateManaged || !prefs.autoUpdate || installing}
             onChange={(e) => void set({ nightlyUpdates: e.target.checked })}
           />
           {ui("settings.getNightlyBuilds")}
@@ -840,14 +857,19 @@ export function Updates() {
         <p className="text-xs text-gray-500">
           {ui("settings.enableThisToTryPreview")}
         </p>
-        <p className="text-gray-600">{describe()}</p>
+        {whatsNewState?.currentVersion && <p className="font-medium">{ui("common.tenuvaultVersion", { version: whatsNewState.currentVersion })}</p>}
+        {status.previousInstall && !installing && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-amber-900">
+          {ui(status.previousInstall.onQuit ? "settings.stillRunningAfterQuit" : "settings.stillRunningAfterRestart", { version: status.previousInstall.version, runningVersion: status.previousInstall.runningVersion })}
+        </p>}
+        <p role={status.state === "error" ? "alert" : "status"} className={status.state === "error" ? "text-red-700" : "text-gray-600"}>{describe()}</p>
+        {status.state === "ready" && installError && <p role="alert" className="text-red-700">{ui("settings.installUpdateFailed", { message: uiKnown(installError) })}</p>}
         <div className="flex gap-2">
-          {status.state === "ready" ? (
-            <Button size="sm" className="bg-blue-600 hover:bg-blue-700" onClick={() => void bridge.updates.install()}>
-              {ui("settings.restartAndUpdate")}
+          {status.state === "ready" || status.state === "installing" ? (
+            <Button size="sm" disabled={installing} className="bg-blue-600 hover:bg-blue-700" onClick={() => void restart(status.version)}>
+              {installing ? ui("updateSidebarLabel.installingUpdate") : ui("settings.restartAndUpdate")}
             </Button>
           ) : (
-            <Button size="sm" variant="outline" disabled={!prefs.autoUpdate || status.state === "checking"} onClick={() => void bridge.updates.check().then(setStatus, (error: unknown) => setStatus(failed(error)))}>
+            <Button size="sm" variant="outline" disabled={!prefs.autoUpdate || status.state === "checking" || status.state === "downloading"} onClick={() => void check()}>
               <RefreshCw className="mr-2 h-4 w-4" /> {ui("common.checkNow")}
             </Button>
           )}
@@ -1023,12 +1045,13 @@ export default function SettingsPage() {
   }, [])
   const { hash } = useLocation()
   const section = resolveSettingsSection(searchParams.get("section"), hash)
+  const copyTenant = hash === "#secondary-copies" ? searchParams.get("tenant") ?? undefined : undefined
 
   // Keep every panel mounted and only toggle visibility, so unsaved edits and
   // loaded state survive switching sections. Start each section at the top,
   // except when a deep link targets a control inside the storage section.
   useEffect(() => {
-    if (hash.startsWith("#sign-in-") && isGuid(hash.slice("#sign-in-".length))) {
+    if (hash === "#azure-settings-sync" || hash === "#secondary-copies" || (hash.startsWith("#sign-in-") && isGuid(hash.slice("#sign-in-".length)))) {
       const frame = requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "nearest" }))
       return () => cancelAnimationFrame(frame)
     }
@@ -1095,7 +1118,7 @@ export default function SettingsPage() {
         <div className="min-w-0 w-full max-w-5xl flex-1">
           {panel("signin", <div className="space-y-6"><TenantSettings active={section === "signin"} /><ProxySignInSettings /></div>)}
           {panel("services", <ServicesSettings active={section === "services"} />)}
-          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><SecondaryCopies active={section === "storage"} /><SharedAdministration /><RestoreWrites active={section === "storage"} /></div>)}
+          {panel("storage", <div className="space-y-6"><BackupsOnDevice /><div id="secondary-copies"><SecondaryCopies active={section === "storage"} initialTenant={copyTenant} /></div><AzureSettingsSync active={section === "storage"} initialTenant={hash === "#azure-settings-sync" ? searchParams.get("tenant") : null} /><SharedAdministration /><RestoreWrites active={section === "storage"} /></div>)}
           {/* Only the preferences card loads again after an import, so a Backup Reader draft stays. */}
           {panel("background", <div className="space-y-6"><BackgroundAndRetention key={reloads.background ?? 0} /><BackupReaderSettings /></div>)}
           {panel("notifications", <NotificationSettings />)}

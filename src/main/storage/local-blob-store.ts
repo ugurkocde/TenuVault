@@ -897,6 +897,7 @@ export class LocalBlobStore {
   private hardLinks = true
   private readonly blobWrites = new Map<string, Promise<void>>()
   /** Damage found by the read that built each inventory. */
+  private readonly invalidManifestJson = new WeakSet<Entry>()
   private readonly damageOf = new WeakMap<Map<string, Entry>, InventoryDamage>()
   /** When every file of each folder was last checked; see delete. */
   private readonly checkedAt = new Map<string, number>()
@@ -921,6 +922,16 @@ export class LocalBlobStore {
   ) {
     if (masterKeys.length === 0) throw new Error("A backup encryption key is required.")
     this.keyring = masterKeys.map(deriveKeys)
+  }
+
+  private partialAuditReads = false
+
+  get reportsAuditGaps() { return this.partialAuditReads }
+
+  static sharedAuditReader(root: string, masterKeys: Buffer[]) {
+    const reader = new LocalBlobStore(root, masterKeys)
+    reader.partialAuditReads = true
+    return reader
   }
 
   async containerExists(account: string, container: string): Promise<boolean> {
@@ -953,6 +964,40 @@ export class LocalBlobStore {
     } catch {
       return []
     }
+  }
+
+  /** A service listing keeps one sorted name index per container, never file
+   * contents. New listings check every stamp as usual. Continuations also
+   * invalidate on a write, index rebuild or external directory change. */
+  private historyNames = new WeakMap<Map<string, Entry>, { names: string[]; generation: number }>()
+  async historyPage(account: string, container: string, prefix: string, delimiter: string, marker: string) {
+    const dir = this.dir(account, container)
+    const cached = marker ? await this.entries(account, container) : undefined
+    const previous = cached && this.historyNames.get(cached)
+    const current = previous && !this.dirty.has(dir) && previous.generation === (this.generations.get(dir) ?? 0) ? previous : undefined
+    const entries = current && cached ? cached : await this.checkedEntries(account, container)
+    const folder = backupFolderOf(prefix)
+    if (folder) await this.assertAvailable(entries, folder)
+    const names = current?.names ?? [...entries.keys()].sort()
+    if (!current) this.historyNames.set(entries, { names, generation: this.generations.get(dir) ?? 0 })
+    const rows: { name: string; prefix: boolean; modified?: string }[] = []
+    let low = 0, high = names.length
+    while (low < high) {
+      const mid = (low + high) >>> 1
+      if (names[mid]! < (marker || prefix)) low = mid + 1
+      else high = mid
+    }
+    let next = ""
+    for (let i = low; i < names.length; i++) {
+      const name = names[i]!
+      if (!name.startsWith(prefix)) break
+      const cut = delimiter ? name.indexOf(delimiter, prefix.length) : -1
+      const key = cut < 0 ? name : name.slice(0, cut + delimiter.length)
+      if (rows.at(-1)?.name === key) continue
+      if (rows.length === 32) { next = key; break }
+      rows.push({ name: key, prefix: cut >= 0, modified: cut < 0 ? entries.get(name)?.lastModified.toUTCString() : undefined })
+    }
+    return { rows, next, unreadable: this.damageOf.get(entries)?.files.length ?? 0 }
   }
 
   async list(account: string, container: string, prefix = ""): Promise<StoredBlob[]> {
@@ -1025,6 +1070,23 @@ export class LocalBlobStore {
     const damage = this.damageOf.get(entries)
     if (!damage?.unattributed) return new BlobNotFoundError(name)
     return new IncompleteInventoryError(damage.files.length, `${name} could not be found, and ${damage.unattributed} file${damage.unattributed === 1 ? "" : "s"} in the backup folder could not be read, so it may be in one of them. ${RECOVERY}`)
+  }
+
+  // Only the service can use an independent ownership marker for discovery when
+  // an authenticated manifest is malformed. A quarantined folder stays closed.
+  async historyMarker(account: string, container: string, name: string) {
+    const folder = backupFolderOf(name)
+    if (!folder || name !== folder + "/" + BACKUP_OWNER_FILE) throw new BlobNotFoundError(name)
+    try { return await this.get(account, container, name) }
+    catch (error) {
+      if (!(error instanceof IncompleteInventoryError) || error.backup !== folder) throw error
+      const entries = await this.checkedEntries(account, container)
+      const marker = entries.get(name)
+      const manifest = entries.get(folder + "/metadata.json")
+      if (!marker || !manifest || !this.invalidManifestJson.has(manifest) ||
+          this.damageOf.get(entries)?.files.some(file => file.backup === folder && file.file !== manifest.file)) throw error
+      return this.readBody(account, container, marker, entries)
+    }
   }
 
   async get(account: string, container: string, name: string): Promise<{ blob: StoredBlob; data: Buffer }> {
@@ -2565,7 +2627,16 @@ export class LocalBlobStore {
     // Other containers fail closed, as the backup container did before damage could be traced.
     if (![BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container)) {
       const count = retired.length + unreadableFiles.length + [...claims.values()].reduce((sum, list) => sum + list.length, 0)
-      if (count) throw new IncompleteInventoryError(count)
+      if (count && this.partialAuditReads && container === "audit-logs") {
+        // Only the service's separate audit reader can see a partial inventory.
+        // Never install this inventory in a writer or cleanup process.
+        const files = [...retired, ...unreadableFiles.map(({ file, why }) => damagedFile(file, why, null))]
+        for (const duplicates of claims.values()) {
+          for (const file of duplicates) files.push({ file, reason: DUPLICATE_REASON, kind: "duplicate", backup: null })
+        }
+        this.damageOf.set(entries, { files, unavailable: new Map(), unattributed: count })
+        this.damagedStamps.set(entries, new Map(files.map(({ file }) => [file, before.get(file) ?? "missing"])))
+      } else if (count) throw new IncompleteInventoryError(count)
       return entries
     }
 
@@ -2617,6 +2688,7 @@ export class LocalBlobStore {
         // A manifest removed since the listing no longer describes a backup.
         if (isMissing(error)) { entries.delete(entry.name); continue }
         damage.hasNonConflictDamage = true
+        if (error instanceof SyntaxError) this.invalidManifestJson.add(entry)
         damage.files.push(damagedFile(entry.file, unreadable(error), folder))
         unavailable(folder, "its manifest (metadata.json) could not be read.")
         continue

@@ -36,6 +36,13 @@ Use the raw endpoint, which takes the whole body as one event. The default JSON 
 3. In TenuVault, choose **Splunk HEC (raw)**. Set **https URL** to the collector URL with the path `/services/collector/raw` and the source type, for example `https://splunk.example.com:8088/services/collector/raw?sourcetype=tenuvault`.
 4. Paste the token alone into **HEC token**. TenuVault sends it as `Authorization: Splunk <token>`, together with the channel Splunk asks for on raw requests (`X-Splunk-Request-Channel`, your tenant ID).
 
+<figure class="docs-screenshot" data-focus="51.5 29.3 21.4 2.2">
+  <a href="/images/screenshots/siem-splunk.webp" aria-label="Open full-size screenshot of the Splunk webhook preset">
+    <img src="/images/screenshots/siem-splunk.webp" alt="Add a channel with Webhook selected and Splunk HEC (raw) chosen under Send to" width="1440" height="2117" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Choose Splunk HEC (raw) to preselect Flat JSON and the Authorization header. Paste only the token into HEC token.</figcaption>
+</figure>
+
 With the body format **CEF**, use a source type that reads CEF instead.
 
 Splunk does not remove duplicates by itself. TenuVault can send an alert again when it did not get the answer, so search on `eventId` (`externalId` with CEF) and keep one row per value.

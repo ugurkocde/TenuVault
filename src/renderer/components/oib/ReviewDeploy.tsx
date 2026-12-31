@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLocale, uiText, useUiText } from "@desktop/lib/i18n"
 import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { useQueries } from "@tanstack/react-query"
@@ -140,6 +141,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
   // A deployment writes policies like a restore, so missing restore access is added here, as at the first restore.
   const credentials = tenant ? { tenantId: tenant.tenantId, appId: tenant.appId } : undefined
   const access = useRestoreAccess(credentials, !job && folders.length > 0)
+  const denied = useTenantAccess(tenant?.tenantId).reason("restore", ["intune"])
   const accessIssues = access.issuesFor(folders)
   const accessPending = folders.length > 0 && access.checking
   const [justification, setJustification] = useState("")
@@ -321,7 +323,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
           : mergeReviews.some(review => review.removed.length > 0) && ui("oib.acceptedCustomizationsListedAsNo"))}
       </Toggle></div>}
       <ActionBar summary={blocking ? ui("oib.jobIsStillRunningWait", { job: blocking.label }) : undefined} error={error} back={{ label: ui("oib.backToTheReview"), onClick: () => setPhase("review") }}>
-        <button type="button" className={primary} disabled={!!blocking || !mergeReady || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>
+        <button type="button" className={primary} title={denied} disabled={!!denied || !!blocking || !mergeReady || !assignmentsReady || accessIssues.length > 0 || accessPending || extrasBlocked || (updates.length > 0 && !acknowledged) || (approval && !justification.trim())} onClick={deploy}>
           {kind === "fix" ? <RotateCcw className="h-4 w-4" aria-hidden="true" /> : <Rocket className="h-4 w-4" aria-hidden="true" />}
           {mode === "new"
             ? createUnassigned ? ui("oib.backUpAndCreateUnassigned") : kind === "fix" ? ui("oib.backUpAndReset") : extras.length ? ui("oib.backUpAndDeployTo", { count: extras.length + 1 }) : ui("oib.backUpAndDeploy")
@@ -378,6 +380,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
       })}
     </section>}
     {notes && <div className="mt-4">{notes}</div>}
+    {denied && <p role="status">{denied}</p>}
     {credentials && accessIssues.length > 0 && <div className="mt-4"><RestoreAccess credentials={credentials} issues={accessIssues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} /></div>}
     <div className="mt-5 space-y-5">
       <BackupChoice storage={storage} backup={backup} mode={mode} onChoose={setChoice} kind={kind} skip={createUnassigned ? undoDescription : skipText(kind)} />
@@ -410,7 +413,7 @@ export function ReviewDeploy({ batches: given, flow, kind = "deploy", onBack, ba
     </div>
     <ActionBar summary={accessIssues.length || extrasBlocked ? ui("oib.addRestoreAccessFirst") : [creates.length && ui("common.countNewPolicies", { count: creates.length }), updates.length && updateSummary].filter(Boolean).join(", ")} status={backup.loading ? ui("oib.checkingTheLatestBackup") : null} error={error}
       back={onBack ? { label: backLabel ?? ui("oib.changeSelection"), onClick: () => { setRetry(null); onBack() } } : undefined}>
-      <button type="button" className={primary} disabled={!items.length || !mergeReady || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => {
+      <button type="button" className={primary} disabled={!!denied || !items.length || !mergeReady || !assignmentsReady || backup.loading || accessIssues.length > 0 || accessPending || extrasBlocked} onClick={() => {
         setAcknowledged(false); setPhase("confirm")
         // The justification goes to Intune, so it stays English.
         const n = updates.length, updated = createUnassigned ? `${n} unassigned ${n === 1 ? "copy" : "copies"}` : `${n} ${n === 1 ? "update" : "updates"} in place`

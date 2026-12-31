@@ -62,6 +62,50 @@ it("reviews replacements by default and binds a single confirm to the new choice
   }
 })
 
+it("requires a fresh choice of differing policies and discards a cleared selection", async () => {
+  const calls: Record<string, unknown>[] = []
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    calls.push(body)
+    if (body.action === "plan") return Response.json({ deployment: { id: String(calls.length) } })
+    return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: body.id } })
+  })
+  const container = document.createElement("div")
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const pause = async () => act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+  try {
+    const findings = [{ key: "first", status: "Different", settingId: "example", recommended: "on", observed: [
+      { policyId: "standard", policyName: "Standard", value: "on" },
+      { policyId: "special", policyName: "Special audience", value: "off", targeting: { state: "review", targets: [{ kind: "group", groupId: "group-a" }] } },
+      { policyId: "draft", policyName: "Draft", value: "off", targeting: { state: "unassigned", targets: [] } },
+    ] }]
+    await act(async () => root.render(createElement(FixDialog, {
+      tenant: { name: "Example", credentials: { tenantId: "sample" } } as never,
+      assessment: { reference: "Example", runId: "test", findings } as never, scopeNames: { "group-a": "Exception group" },
+      findings: findings as never, names: { settings: {}, options: {} }, policies: [], onApplied: vi.fn(), onClose: vi.fn(),
+    })))
+    await pause()
+    expect(calls).toEqual([])
+    const candidates = document.querySelectorAll<HTMLInputElement>('fieldset input[type="checkbox"]')
+    expect(candidates).toHaveLength(2)
+    expect(candidates[0]!.closest("label")?.textContent).toContain("Exception group")
+    expect(candidates[1]!.closest("label")?.textContent).toContain("Draft")
+    await act(async () => candidates[1]!.click())
+    await pause()
+    expect(calls[0]).toMatchObject({ action: "plan", replaceTargets: { first: ["draft"] } })
+    await act(async () => candidates[1]!.click())
+    await pause()
+    expect(calls.map(c => c.action)).toEqual(["plan", "preview", "discard"])
+    const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and fix")
+    expect(confirm?.disabled).toBe(true)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(["changed", "stale", "cancel", "retain", "refresh", "lock", "backup", "402", "403", "428"])("keeps the correct review on %s", async mode => {
   const calls: string[] = []
   let plans = 0

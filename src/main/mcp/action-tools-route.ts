@@ -1,3 +1,4 @@
+import { visibleApproval } from "../managed-backup/restore-access"
 import { verifySnapshot } from "../../portal/lib/policies/backup-manifest"
 import { resolveReplacement, requesterContext, Restorer } from "../../portal/lib/policies/graph-restore"
 import { identityRestoreBlocker } from "../../portal/lib/policies/identity-order"
@@ -156,7 +157,7 @@ async function approvalStatus(ctx: ReadContext, ids: string[]) {
   const context = requesterContext(token, ctx.tenantId)
   if (!context || mcpGraphGrant(token)?.kind !== "delegated") throw new McpRequestError(401, "Sign in to this tenant in TenuVault.")
   const restorer = new Restorer(readGraph(token, ctx), { mode: "copy", assignments: false, approvalContext: context })
-  const records = restoreApprovals(ctx.tenantId)
+  const records = restoreApprovals(ctx.tenantId).filter(visibleApproval)
   const approvals = await Promise.all(ids.map(async approvalId => {
     const record = records.find(entry => entry.id === approvalId && entry.origin === "restore")
     if (record) {

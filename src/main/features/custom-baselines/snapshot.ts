@@ -6,7 +6,7 @@ import { FOLDER } from "./model"
 
 /**
  * Reads the Settings Catalog policies of one backup through the app's own backup routes
- * (list-backups, list-backup-contents, restore-preview), the same way the hygiene explorer
+ * (list-backups, list-backup-contents, history-snapshots), the same way the hygiene explorer
  * reads backups, so local and Azure storage behave the same. Nothing is read from the tenant.
  */
 
@@ -78,7 +78,7 @@ export async function readSnapshot(deps: FeatureDeps, tenantId: string, backupId
   if (!paths.length) throw new FeatureError("This backup holds no Settings Catalog policies.", 404)
   const items: SnapshotPolicies["items"] = []
   for (let start = 0; start < paths.length; start += CHUNK) {
-    const preview = await json(await deps.api("/api/restore-preview", tenantId, { backupId, paths: paths.slice(start, start + CHUNK) }), "Reading the backup")
+    const preview = await json(await deps.api("/api/history-snapshots", tenantId, { backupId, paths: paths.slice(start, start + CHUNK) }), "Reading the backup")
     for (const entry of (Array.isArray(preview.items) ? preview.items : []) as Array<{ folder?: string; snapshot?: Item; error?: string }>) {
       if (entry.folder !== FOLDER) continue
       const name = entry.snapshot?.name

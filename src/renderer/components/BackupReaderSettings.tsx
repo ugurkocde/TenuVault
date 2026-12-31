@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiLanguage, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useState } from "react"
 import { AlertCircle, Check, CheckCircle2, Copy, Download, ExternalLink, Loader2, RefreshCw, ShieldCheck, Trash2 } from "lucide-react"
@@ -137,9 +138,11 @@ export function BackupReaderSettings() {
     })
   }
 
+  const { reason } = useTenantAccess(tenantId)
   if (!tenants.length) return null
   const { reader, verified, waiting, managed, daysLeft, expiry, command, excluded, roleChange, storageAccountName, canAct } = readerView(state)
-  const disabled = !canAct || !!busy
+  const denied = reason("config.edit")
+  const disabled = !!denied || !canAct || !!busy
   const configured = state?.services ?? []
   // App sign-in can also be turned off in the Sign-in section while this card stays open.
   const readsWithApp = signIn?.active ?? state?.appSignIn
@@ -167,6 +170,7 @@ export function BackupReaderSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 px-7 pb-7 text-sm text-gray-700">
+        {denied && <p role="status">{denied}</p>}
         {state && !state.available && <UpgradeNote feature="backupReader" />}
         {state && !state.supported && <p>{ui("settings.availableInTheInstalledWindows")}</p>}
         {tenants.length > 1 && (
@@ -186,7 +190,7 @@ export function BackupReaderSettings() {
           <div className="space-y-2 rounded-xl border border-gray-200 p-4">
             <p role="status">{ui("settings.auditStuckAuditEventS", { auditStuck: state.auditStuck })}</p>
             <p>{ui("settings.deliverThemUsingYourAdministrator")}</p>
-            <Button variant="outline" disabled={!!busy} onClick={() => void run("audit", () => bridge.backupReader.deliverAudit(tenantId))}>
+            <Button variant="outline" disabled={!!denied || !!busy} onClick={() => void run("audit", () => bridge.backupReader.deliverAudit(tenantId))}>
               {busy === "audit" ? ui("settings.deliveringAuditEvents") : ui("settings.deliverAuditEventsAsAdministrator")}
             </Button>
           </div>
@@ -272,7 +276,7 @@ export function BackupReaderSettings() {
               </p>
             )}
             <div className="flex flex-wrap gap-2 pt-2">
-              <Button variant="outline" size="sm" disabled={disabled} onClick={() => void run("test", () => bridge.backupReader.test(tenantId))}>
+              <Button variant="outline" size="sm" title={reason("backup.run")} disabled={!!reason("backup.run") || !canAct || !!busy} onClick={() => void run("test", () => bridge.backupReader.test(tenantId))}>
                 {busy === "test" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />} {reader.lastTest ? ui("settings.testAgain") : ui("settings.testNow")}
               </Button>
               {!managed && !reader.renewalPending && !renewing && (
@@ -280,10 +284,10 @@ export function BackupReaderSettings() {
                   <RefreshCw className="mr-2 h-4 w-4" /> {ui("settings.renewCertificate")}
                 </Button>
               )}
-              <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run("verify", () => bridge.backupReader.verify(tenantId, reader.clientId, false))}>
+              <Button variant="outline" size="sm" disabled={!!denied || !!busy} onClick={() => void run("verify", () => bridge.backupReader.verify(tenantId, reader.clientId, false))}>
                 {busy === "verify" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />} {ui("settings.verifyAgain")}
               </Button>
-              <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void remove()}>
+              <Button variant="ghost" size="sm" disabled={!!denied || !!busy} onClick={() => void remove()}>
                 <Trash2 className="mr-2 h-4 w-4" /> {ui("common.remove")}
               </Button>
             </div>
@@ -322,7 +326,7 @@ export function BackupReaderSettings() {
                 <Button size="sm" disabled={disabled} onClick={() => void run("verify", () => bridge.backupReader.verify(tenantId, reader.clientId, false))}>
                   {busy === "verify" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />} {ui("settings.verify")}
                 </Button>
-                <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void remove()}><Trash2 className="mr-2 h-4 w-4" /> {ui("settings.cancelSetup")}</Button>
+                <Button variant="ghost" size="sm" disabled={!!denied || !!busy} onClick={() => void remove()}><Trash2 className="mr-2 h-4 w-4" /> {ui("settings.cancelSetup")}</Button>
               </div>
             </li>
           </ol>
@@ -333,7 +337,7 @@ export function BackupReaderSettings() {
             <li>
               <p className="font-medium">{reader.renewalPending ? ui("settings.saveTheRenewalCertificate") : ui("settings.saveTheCertificate")}</p>
               <p className="mt-1 text-xs">{reader.credential === "windowsStore" ? ui("settings.onlyThePublicCertificateItsPrivate") : ui("settings.onlyThePublicCertificateIts")}</p>
-              <Button className="mt-2" variant="outline" size="sm" disabled={!!busy} onClick={() => void run("export", async () => {
+              <Button className="mt-2" variant="outline" size="sm" disabled={!!denied || !!busy} onClick={() => void run("export", async () => {
                 const result = await bridge.backupReader.exportCertificate(tenantId)
                 if (!result.saved) return undefined
                 toast(result.fileName ? ui("settings.certificateSavedAsFileName", { fileName: result.fileName }) : ui("settings.certificateSavedAsACer"), "success")
@@ -351,7 +355,7 @@ export function BackupReaderSettings() {
                 <Button variant="outline" size="sm" onClick={() => void copyScript()}>
                   {copied === "script" ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}{copied === "script" ? ui("common.copied") : ui("common.copySetupScript")}
                 </Button>
-                <Button variant="outline" size="sm" disabled={!!busy} onClick={() => void run("script", async () => {
+                <Button variant="outline" size="sm" disabled={!!denied || !!busy} onClick={() => void run("script", async () => {
                   const result = await bridge.backupReader.exportScript(tenantId)
                   if (result.saved) toast(ui("settings.setupScriptSaved"), "success")
                 })}>
@@ -389,12 +393,12 @@ export function BackupReaderSettings() {
                   {busy === "verify" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />} {ui("settings.verify")}
                 </Button>
                 {reader.renewalPending && (
-                  <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void run("remove", () => bridge.backupReader.cancelRenewal(tenantId))}>
+                  <Button variant="ghost" size="sm" disabled={!!denied || !!busy} onClick={() => void run("remove", () => bridge.backupReader.cancelRenewal(tenantId))}>
                     <Trash2 className="mr-2 h-4 w-4" /> {ui("settings.cancelRenewal")}
                   </Button>
                 )}
                 {!verified && (
-                  <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => void remove()}>
+                  <Button variant="ghost" size="sm" disabled={!!denied || !!busy} onClick={() => void remove()}>
                     <Trash2 className="mr-2 h-4 w-4" /> {ui("settings.cancelSetup")}
                   </Button>
                 )}

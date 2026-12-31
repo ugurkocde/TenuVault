@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
 import { RestoreTargetAccess } from "../components/RestoreAccess"
@@ -163,7 +164,8 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const runTargets = run.data?.targets ?? []
   const readyTargets = runTargets.filter(target =>
     readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
-  const restoreAccessBlocked = readyTargets.some(({ targetTenantId }) =>
+  const denied = useTenantAccess([sourceId, ...readyTargets.map(t => t.targetTenantId)]).reason("restore", ["intune"])
+  const restoreAccessBlocked = !!denied || readyTargets.some(({ targetTenantId }) =>
     tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.
   const requestOf = (target: SyncTarget) => (runId && target.promotionId ? `${runId}:${target.promotionId}` : "")
@@ -486,6 +488,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
         />
       )}
 
+      {step === 3 && denied && <p role="status">{denied}</p>}
       {step === 3 && readyTargets.flatMap(({ targetTenantId: id, changeSet }) => {
         const target = tenantOf(id)
         return target?.credentials && changeSet ? [<RestoreTargetAccess key={id} credentials={target.credentials} name={target.name}

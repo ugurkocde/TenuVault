@@ -1,0 +1,148 @@
+<dialog id="screenshot-viewer" aria-label="Screenshot" data-pagefind-ignore>
+	<div class="tools">
+		<button type="button" class="zoom">Actual size</button>
+		<a>Open original</a>
+		<form method="dialog"><button autofocus>Close</button></form>
+	</div>
+	<div class="viewport" tabindex="0" role="region" aria-label="Screenshot detail">
+		<img alt="" />
+	</div>
+</dialog>
+
+<script>
+	const viewer = document.querySelector<HTMLDialogElement>('#screenshot-viewer')!
+	const viewport = viewer.querySelector<HTMLElement>('.viewport')!
+	const original = viewer.querySelector('a')!
+	const full = viewer.querySelector('img')!
+	const zoom = viewer.querySelector<HTMLButtonElement>('.zoom')!
+	let center = [0.5, 0.5]
+
+	// Keep the app control in view when changing from the overview to native pixels.
+	function showDetail(detail: boolean) {
+		zoom.textContent = detail ? 'Fit image' : 'Actual size'
+		viewport.classList.toggle('detail', detail)
+		viewport.scrollTo(full.width * center[0] - viewport.clientWidth / 2,
+			full.height * center[1] - viewport.clientHeight / 2)
+	}
+	zoom.addEventListener('click', () => showDetail(!viewport.classList.contains('detail')))
+	full.addEventListener('click', (event) => {
+		center = [event.offsetX / full.width, event.offsetY / full.height]
+		showDetail(!viewport.classList.contains('detail'))
+	})
+	viewer.addEventListener('click', (event) => {
+		if (event.target === viewer || event.target === viewport) viewer.close()
+	})
+
+	for (const figure of document.querySelectorAll<HTMLElement>('.docs-screenshot[data-focus]')) {
+		const link = figure.querySelector('a')
+		const image = link?.querySelector('img')
+		if (!image || !link) continue
+
+		// All four values are percentages of the original screenshot. The close-up
+		// reuses those same pixels, so a change of theme or column width needs no new asset.
+		const [x, y, w, h] = figure.dataset.focus!.split(/\s+/).map(Number)
+		const midX = x + w / 2
+		const above = y + h / 2 > 50
+		const overlay = document.createElement('span')
+		overlay.className = 'shot-overlay not-content'
+		overlay.setAttribute('aria-hidden', 'true')
+		const highlight = document.createElement('span')
+		highlight.className = 'shot-focus'
+		const crop = document.createElement('span')
+		crop.className = 'shot-crop'
+		const copy = image.cloneNode(false) as HTMLImageElement
+		copy.alt = ''
+		copy.style.cssText = `width:${10000 / w}%;left:${-100 * x / w}%;top:${-100 * y / h}%`
+		crop.append(copy)
+		highlight.style.cssText = `left:${x}%;top:${y}%;width:${w}%;height:${h}%`
+		const stem = document.createElement('span')
+		stem.className = 'shot-stem'
+		stem.style.left = midX + '%'
+		stem.style[above ? 'bottom' : 'top'] = (above ? 100 - y : y + h) + '%'
+		overlay.append(highlight, stem, crop)
+		link.append(overlay)
+
+		// Put the detail on the side with more space, clear of the highlighted control.
+		const observer = new ResizeObserver(([entry]) => {
+			const { width, height } = entry.contentRect
+			if (!width || !height) return
+			const gap = Math.min(42, height * 0.1)
+			const room = (above ? y : 100 - y - h) - 100 * gap / height - 4
+			const pixels = Math.max(1.6, Number(image.getAttribute('width')) / width)
+			const scale = Math.min(width < 500 ? 4 : 2.6, pixels, 90 / w, room / h)
+			stem.style.height = gap + 'px'
+			crop.style.width = w * scale + '%'
+			crop.style.height = h * scale + '%'
+			crop.style.left = Math.max(5, Math.min(95 - w * scale, midX - w * scale / 2)) + '%'
+			crop.style[above ? 'bottom' : 'top'] = `calc(${above ? 100 - y : y + h}% + ${gap}px)`
+		})
+		observer.observe(link)
+
+		// Preserve the full-size href for modified clicks and readers without JavaScript.
+		link.setAttribute('aria-haspopup', 'dialog')
+		link.setAttribute('aria-label', 'Enlarge screenshot. ' + image.alt)
+		link.addEventListener('click', (event) => {
+			if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return
+			event.preventDefault()
+			center = [midX / 100, (y + h / 2) / 100]
+			full.alt = image.alt
+			full.src = original.href = link.href
+			viewer.showModal()
+			showDetail(false)
+		})
+	}
+</script>
+
+<style>
+	:global(html:has(#screenshot-viewer[open])) { overflow: hidden; }
+	dialog {
+		width: 96vw;
+		max-width: none;
+		max-height: 96dvh;
+		padding: 0;
+		border: 1px solid var(--tv-line);
+		border-radius: var(--tv-radius-md);
+		background: var(--tv-surface);
+		color: var(--sl-color-white);
+		margin: auto;
+	}
+	dialog[open] { display: block; }
+	dialog::backdrop { background: rgb(12 10 9 / 80%); }
+	.tools {
+		display: flex;
+		gap: 0.5rem;
+		padding: 0.625rem;
+		align-items: center;
+		font-size: 0.875rem;
+		border-bottom: 1px solid var(--tv-line);
+	}
+	.tools form { margin-inline-start: auto; }
+	.tools button, .tools a {
+		display: block;
+		font: inherit;
+		color: inherit;
+		text-decoration: none;
+		background: var(--tv-surface-2);
+		cursor: pointer;
+		border-radius: 2rem;
+		border: 0;
+		padding: 0.55rem clamp(0.5rem, 2vw, 1rem);
+	}
+	.tools :is(button, a):hover { background: var(--tv-surface-hover); }
+	.viewport {
+		display: flex;
+		overflow: auto;
+		overscroll-behavior: contain;
+		max-height: calc(96dvh - 4.5rem);
+	}
+	img {
+		cursor: zoom-in;
+		flex: none;
+		width: auto;
+		height: auto;
+		max-width: 100%;
+		max-height: calc(96dvh - 4.5rem);
+		margin: auto;
+	}
+	.detail img { max-width: none; max-height: none; cursor: zoom-out; }
+</style>

@@ -1,5 +1,6 @@
 "use client"
 
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { AppMetadataRemovalNotice } from "~/components/tenants/app-metadata-removal-notice"
 import { Link } from "react-router-dom"
@@ -104,6 +105,9 @@ function TenantsPageContent() {
 
   // Use context hooks
   const tenants = useTenants()
+  const { forTenant } = useTenantAccess(tenants.map(t => t.credentials?.tenantId ?? ""))
+  const backupDenied = (t: Tenant) => forTenant(t.credentials?.tenantId, "backup.run")
+  const bulkDenied = tenants.filter(t => selectedTenants.includes(t.id)).map(backupDenied).find(Boolean)
   // The name a refresh must preserve is the one the tenant has when it finishes, which may
   // be a rename made while the fetch was in flight.
   const tenantsRef = useRef(tenants)
@@ -834,7 +838,7 @@ function TenantsPageContent() {
                 size="sm"
                 className="bg-coral-600 text-white hover:bg-coral-700"
                 onClick={handleBulkBackup}
-                disabled={isBulkBackup}
+                title={bulkDenied} disabled={!!bulkDenied || isBulkBackup}
               >
                 <Download className="h-4 w-4 mr-1" />
                 {ui("tenants.backupSelected")}
@@ -1137,12 +1141,12 @@ function TenantsPageContent() {
               {/* Actions */}
               <div className="flex gap-2" data-no-select>
                 <Button
-                  className="w-full bg-coral-600 text-white hover:bg-coral-700"
+                  className="w-full bg-coral-600 text-white hover:bg-coral-700" title={backupDenied(tenant)}
                   onClick={(e) => {
                     e.stopPropagation()
                     chooseBackup(tenant)
                   }}
-                  disabled={backupPending(tenant) || tenant.isLoading}
+                  disabled={!!backupDenied(tenant) || backupPending(tenant) || tenant.isLoading}
                 >
                   {backupPending(tenant) ? (
                     <>
@@ -1408,8 +1412,8 @@ function TenantsPageContent() {
                           size="icon"
                           variant="outline"
                           className="size-9"
-                          aria-label={backupPending(tenant) ? `${tenant.name}: ${backupButtonLabel(backupJobFor(tenant))}` : ui("tenants.backUpTenantName", { tenantName: tenant.name })} title={backupPending(tenant) ? backupButtonLabel(backupJobFor(tenant)) : undefined} onClick={() => chooseBackup(tenant)}
-                          disabled={backupPending(tenant) || tenant.isLoading}
+                          aria-label={backupPending(tenant) ? `${tenant.name}: ${backupButtonLabel(backupJobFor(tenant))}` : ui("tenants.backUpTenantName", { tenantName: tenant.name })} title={backupPending(tenant) ? backupButtonLabel(backupJobFor(tenant)) : backupDenied(tenant)} onClick={() => chooseBackup(tenant)}
+                          disabled={!!backupDenied(tenant) || backupPending(tenant) || tenant.isLoading}
                         >
                           {backupPending(tenant) ? (
                             <Loader2 className="h-4 w-4 animate-spin" />

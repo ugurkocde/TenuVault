@@ -223,7 +223,7 @@ function backupApi(options: { listStatus?: number; policies?: Item[]; metadata?:
         { folder: "AutopilotDevices", policies: [{ path: `${body.backupId}/AutopilotDevices/SN-0001.json` }] },
       ], metadata: options.metadata ?? { Status: "Success", Scope: { Excluded: ["Apps"] }, SkippedTypes: [], FailedTypes: [] } } })
     }
-    if (path === "/api/restore-preview") {
+    if (path === "/api/history-snapshots") {
       const paths = body.paths as string[]
       if (paths.some((entry) => entry.includes("/AutopilotDevices/"))) return Response.json({ error: "devices read" }, { status: 500 })
       return Response.json({ items: paths.map((path) => ({ path, folder: "ConfigurationPolicies", snapshot: policies.find((p) => path.endsWith(`/${p.id}.json`)) })) })
@@ -342,7 +342,7 @@ describe("/api/hygiene", () => {
     const { api, calls } = backupApi({ backups: [{ id: "backup-2026-09-30-020000", timestamp: "2026-09-30T02:00:00Z", status: "CompletedWithWarnings" }, { id: "backup-2026-09-29-020000", timestamp: "2026-09-29T02:00:00Z", status: "Succeeded" }] })
     const res = await call(routes(fakeDeps({ api, graph: graphOf(async () => ({ status: 403, body: {} })) })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })
     expect(res.status).toBe(200)
-    expect(calls).toContain("/api/restore-preview")
+    expect(calls).toContain("/api/history-snapshots")
     expect(res.body.scans[0].collectedAt).toBe("2026-09-29T02:00:00Z")
     expect(res.body.scans[0].completeness).toBe("complete")
   })

@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { trialName } from "../../shared/trial-notices"
 import { ServiceBackupNotice } from "../components/ServiceBackupNotice"
@@ -24,6 +25,7 @@ import { toast } from "../lib/toast"
 export default function OverviewPage() {
   const ui = useUiText()
   const tenants = useTenants()
+  const { forTenant } = useTenantAccess(tenants.map(t => t.credentials?.tenantId ?? ""))
   const { schedules, error: schedulesError, loading: schedulesLoading } = useSchedules()
   const { status } = useLicense()
   const { setSelectedTenantId } = useSelectedTenant()
@@ -251,7 +253,7 @@ export default function OverviewPage() {
                     {ui("common.checkLicense")}
                   </Button>
                 )}
-                <Button size="sm" onClick={() => backUp(tenant)} disabled={!account || !tenantPlan(license)}>
+                <Button size="sm" onClick={() => backUp(tenant)} title={forTenant(tenantId, "backup.run")} disabled={!!forTenant(tenantId, "backup.run") || !account || !tenantPlan(license)}>
                   <Play className="h-4 w-4" />
                   {ui("common.backUpNow")}
                 </Button>

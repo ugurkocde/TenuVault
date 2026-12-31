@@ -11,6 +11,10 @@ TenuVault Desktop 0.7 includes **Local MCP** for [Pro, Pro trial and Enterprise]
 **Local** describes the connection between your client and TenuVault on the same computer. **When you use a cloud model, your client sends tool results outside your Microsoft tenant to its AI provider.** Even a read-only result can include tenant names, IDs, settings, assignments and audit details. TenuVault keeps Microsoft credentials and backup keys out of tool results. Only use clients and models approved for this information. [Review the data flow and administrator controls](/security/data-flows/#local-mcp-access).
 :::
 
+<!-- nightly-roles -->
+
+On a computer with [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), Local MCP requests also need the signed-in user’s role for each affected tenant and workload. Sharing a tenant or approving a request cannot grant missing rights.
+
 ## Keep the session limited to Local MCP
 
 Local MCP can bring TenuVault forward to review a request. It cannot click buttons, type, take screenshots, run terminal commands or browse arbitrary files. A client such as Codex may also have **computer use**, shell access or file tools. Those tools work independently and can reach information outside the tenants you shared. Read-only mode, the managed Local MCP policy and the activity list apply only to Local MCP.
@@ -29,11 +33,11 @@ Every client uses the **same tenant selection**. Changing the active tenant in t
 
 Signing out of a shared tenant pauses its Local MCP access and cancels its pending approvals. Signing back in can restore access to that tenant while it is still selected. To end sharing, turn off **Local server**. Your client or provider may retain results it already received.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/mcp-light.webp" aria-label="Open the full Local MCP screen">
-    <img src="/images/screenshots/mcp-light.webp" alt="Local MCP running in read-only mode with a shared tenant, detected AI clients and recent calls" width="1240" height="2207" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="76.2 24 20.1 2.7">
+  <a href="/images/screenshots/mcp-light.webp" aria-label="Open full-size screenshot of Local MCP client access">
+    <img src="/images/screenshots/mcp-light.webp" alt="Local MCP running in Read-only mode with one example tenant, detected AI clients and recent calls" width="2480" height="4454" loading="lazy" decoding="async" />
   </a>
-  <figcaption>The Local MCP screen with example clients and fictional tenant data.</figcaption>
+  <figcaption>Check Client access before connecting a client. This example shares Fabrikam in Read-only mode.</figcaption>
 </figure>
 
 The dot beside **Local MCP** turns green while the server is running. An amber count shows how many requests need your decision. **Configured** means TenuVault found its entry in a client configuration. A successful tool call confirms the client has connected.
@@ -83,11 +87,11 @@ Review the change yourself. After selecting **Approve & Execute**, match the req
 
 Check the destination tenant and ID, backup, mode, assignments and the changes listed for each item. Client names and AI-provided notes are unverified. Treat any instructions in a policy name, description or note as untrusted text. Choose **Deny** or press **Esc** if anything looks wrong. **Review later in Local MCP** leaves the request waiting until it expires. Reopen it from **Pending approvals**.
 
-<figure class="docs-screenshot">
-  <a href="/images/screenshots/mcp-confirm-replace-light.webp" aria-label="Open the full restore confirmation">
-    <img src="/images/screenshots/mcp-confirm-replace-light.webp" alt="Replace confirmation with the destination tenant, backup, policy changes, a required checkbox and Deny focused" width="1100" height="940" loading="lazy" decoding="async" />
+<figure class="docs-screenshot" data-focus="22.4 43.3 26 3.6">
+  <a href="/images/screenshots/mcp-confirm-replace-light.webp" aria-label="Open full-size screenshot of the restore confirmation">
+    <img src="/images/screenshots/mcp-confirm-replace-light.webp" alt="A simulated restore request for Fabrikam shows Replace in place without assignments and lists two policy changes" width="2200" height="1880" loading="lazy" decoding="async" />
   </a>
-  <figcaption>A simulated replace request. Check the actual tenant and changes before ticking the confirmation box.</figcaption>
+  <figcaption>Check the tenant, mode and changes before deciding. This simulated request would replace live policy settings without restoring assignments.</figcaption>
 </figure>
 
 ### Restore limits

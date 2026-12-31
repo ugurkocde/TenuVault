@@ -1,3 +1,5 @@
+import { CIS_SELECT_REPLACEMENTS, replacementCandidates } from "../../../shared/frameworks/cis-assignments"
+import { exceptionBlockers, plannedIdentities } from "./exceptions"
 import { hasChildInstances, parsePolicies, remediationPayload, rootMatches, type Assessment, type BaselinePolicy, type Finding, type Json } from "../../../shared/frameworks/policies"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
@@ -10,6 +12,7 @@ import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previe
 import { readCurrent } from "../change-sets/graph"
 import { snapshotHash, MAX_OPERATIONS, type ChangeSetContent, type ChangeSetRecord } from "../change-sets/model"
 import { cisBenchmarksAllowed, FrameworkError, requireDeliveredCisPolicies } from "../../frameworks/service"
+import { loadWorkspace } from "../../frameworks/workspaces"
 import { PlanRequired } from "../../../shared/plans"
 import { findingRemediation } from "../../../shared/frameworks/cis-certification"
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
@@ -51,6 +54,8 @@ export interface CisRemediationRecord extends ListedRecord {
   pendingAssignment?: import("../../../shared/oib/assignments").OibAssignmentSpec
   assignmentOf?: string
   runId: string | null
+  /** Identities frozen at plan time so later accepted exceptions also protect a retained plan. */
+  exceptionKeys?: string[]
   items: CisRemediationItem[]
   changeSetId: string | null
   rollbackChangeSetId: string | null
@@ -66,6 +71,7 @@ export interface PlanCisInput {
   findings: Finding[]
   selectedFindingKeys?: string[]
   createFindingKeys?: string[]
+  replaceTargets?: Record<string, string[]>
   selectedPolicyIndexes?: number[]
 }
 
@@ -229,6 +235,10 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   const createKeys = new Set(input.createFindingKeys ?? [])
   if (whole && findingKeys.size) throw new FeatureError("Select either findings or whole benchmark policies, not both.")
   if (!whole && !findingKeys.size) throw new FeatureError("Select deviating findings or whole benchmark policies.")
+  const targets = input.replaceTargets ?? {}
+  if (typeof targets !== "object" || Array.isArray(targets) || Object.keys(targets).some(key => !findingKeys.has(key) || createKeys.has(key))) {
+    throw new FeatureError("A selected finding is not part of this assessment.")
+  }
   const type = typeForFolder("ConfigurationPolicies")!
 
   // The limit counts change-set operations, which is what MAX_OPERATIONS protects: one create
@@ -253,7 +263,17 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
       // The same rule the per-recommendation remediation indication shows (cis-certification.ts).
       if (findingRemediation(finding.status) !== "remediable") throw new FeatureError("Only deviating findings (Different or Missing) can be remediated. Present findings need no change and Review findings need a profile choice first.")
       if (!policies[finding.policyIndex]?.settings[finding.settingIndex]) throw new FeatureError("A selected finding does not match the benchmark pack.")
-      const observed = finding.status === "Different" && !createKeys.has(key) ? [...new Set(finding.observed.map((observation) => observation.policyId))] : []
+      const replace = finding.status === "Different" && !createKeys.has(key)
+      let observed = replace ? [...new Set(finding.observed.map(o => o.policyId))] : []
+      if (observed.length > 1 || Object.hasOwn(targets, key)) {
+        const requested = targets[key]
+        const candidates = new Set(replacementCandidates(finding).map(o => o.policyId))
+        if (!replace || !Array.isArray(requested) || !requested.length || new Set(requested).size !== requested.length ||
+            requested.some(id => !candidates.has(id))) {
+          throw new FeatureError(CIS_SELECT_REPLACEMENTS)
+        }
+        observed = requested
+      }
       // Missing settings, and a Different finding with no observation, go into the new policy of their pack policy.
       if (!observed.length) creates.set(finding.policyIndex, [...(creates.get(finding.policyIndex) ?? []), finding])
       for (const policyId of observed) {
@@ -264,6 +284,9 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
     if (creates.size > MAX_OPERATIONS) throw tooMany(creates.size)
   }
 
+  const exceptionKeys = plannedIdentities(policies, findings.filter(f => findingKeys.has(f.key)), policyIndexes)
+  const blocked = exceptionBlockers(loadWorkspace(tenant, "cis-benchmarks"), exceptionKeys)
+  if (blocked.length) throw new FeatureError(blocked[0]!, 409)
   const rawGraph = await deps.graph(tenant)
   requireCisBenchmarksEnabled(tenantId)
   const graph: GraphCall = async (method, path, body, callOptions) => {
@@ -287,8 +310,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   }
   if (whole) for (const policyIndex of policyIndexes) create(policyIndex, [])
   for (const [policyIndex, selected] of creates) create(policyIndex, selected)
-  // Every tenant policy holding a selected Different setting with another value is updated,
-  // so conflicting policies converge. A policy already holding the recommended value is left alone.
+  // For a shared setting only explicitly selected policies are read for replacement.
   for (const [targetId, candidates] of updates) {
     requireCisBenchmarksEnabled(tenantId)
     let live: Item | null
@@ -320,7 +342,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   const record = deps.records.create<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, {
     title: input.title.trim(), status: "in-review",
     summary: `${items.length} benchmark ${items.length === 1 ? "policy" : "policies"} ready for review. New policies are created unassigned.`,
-    tenantId: tenant, reference: input.reference, benchmarkName: input.benchmarkName?.trim() || null, runId: input.runId ?? null, items, changeSetId: null, rollbackChangeSetId: null,
+    tenantId: tenant, reference: input.reference, benchmarkName: input.benchmarkName?.trim() || null, runId: input.runId ?? null, items, exceptionKeys, changeSetId: null, rollbackChangeSetId: null,
   }, { actor, reason: "Planned a benchmark deployment" })
   let changeSet: Stored<ChangeSetRecord>
   try {

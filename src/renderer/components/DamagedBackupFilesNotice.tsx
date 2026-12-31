@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { UiText, uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { Download, FolderOpen, Loader2, Upload } from "lucide-react"
@@ -112,6 +113,7 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState("")
   const [openError, setOpenError] = useState("")
+  const { reason } = useTenantAccess(tenantId)
   const [exporting, setExporting] = useState(false)
   const [exportStatus, setExportStatus] = useState("")
   useEffect(() => { setExportStatus("") }, [count, listLoading])
@@ -185,10 +187,10 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
       tone={known && keyFiles === count ? "neutral" : "error"}
       summary={ui("damagedBackupFilesNotice.countBackupFilesNeedAttention", { count })}
       action={keyFiles > 0
-        ? <Button type="button" variant="outline" size="sm" className="bg-white" disabled={pending || refreshing || exporting} onClick={() => setImporting(value => !value)}>
+        ? <Button type="button" variant="outline" size="sm" className="bg-white" title={reason("recovery.key")} disabled={!!reason("recovery.key") || pending || refreshing || exporting} onClick={() => setImporting(value => !value)}>
             <Upload className="mr-2 h-4 w-4" /> {ui("common.importRecoveryKey")}
           </Button>
-        : <Button type="button" variant="outline" size="sm" className="bg-white" onClick={() => void openFolder()}>
+        : <Button type="button" variant="outline" size="sm" className="bg-white" title={reason("raw.export")} disabled={!!reason("raw.export")} onClick={() => void openFolder()}>
             <FolderOpen className="mr-2 h-4 w-4" /> {ui("damagedBackupFilesNotice.openBackupFolder")}
           </Button>}
       details={<>
@@ -197,11 +199,11 @@ export function DamagedBackupFilesNotice({ count, kinds, names, unavailable, ten
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-3">
             {tenantId && <button type="button" className={`inline-flex items-center gap-1 ${noticeActionClass}`}
-              disabled={pending || refreshing || exporting || listLoading || Boolean(listError)} onClick={() => void exportFiles()}>
+              title={reason("raw.export")} disabled={!!reason("raw.export") || pending || refreshing || exporting || listLoading || Boolean(listError)} onClick={() => void exportFiles()}>
               {exporting ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}
               {exporting ? ui("damagedBackupFilesNotice.preparingList") : ui("damagedBackupFilesNotice.saveFullFileListCsv")}
             </button>}
-            {keyFiles > 0 && <button type="button" className={noticeActionClass} onClick={() => void openFolder()}>{ui("damagedBackupFilesNotice.openBackupFolder")}</button>}
+            {keyFiles > 0 && <button type="button" className={noticeActionClass} title={reason("raw.export")} disabled={!!reason("raw.export")} onClick={() => void openFolder()}>{ui("damagedBackupFilesNotice.openBackupFolder")}</button>}
           </div>
           <p><UiText id="damagedBackupFilesNotice.toStartInAnEmpty" components={{ a: <Link className={noticeActionClass} to={settingsHref("storage")} /> }} /></p>
           <p>

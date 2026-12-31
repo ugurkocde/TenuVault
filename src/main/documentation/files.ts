@@ -91,7 +91,9 @@ export async function recoverStaging(store: KeyValueStore & { keys(): string[] }
 
 export async function publishDocument(
   path: string, format: DocumentFormat | "zip", bytes: Buffer, validate: () => Promise<void>, destination?: Destination, journal?: KeyValueStore,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted()
   if (!bytes.length || bytes.length > MAX_OUTPUT || (format === "pdf" ? bytes.toString("ascii", 0, 5) !== "%PDF-" : bytes.readUInt32LE(0) !== 0x04034b50)) {
     throw new DocumentationError("The report could not be saved in this format. Try fewer sections.")
   }
@@ -109,11 +111,13 @@ export async function publishDocument(
         const identity = fileId(await file.stat({ bigint: true }))
         journal.set(stagePrefix + id, JSON.stringify({ path: temp, identity }))
       }
-      await file.writeFile(bytes)
+      await file.writeFile(bytes, { signal })
+      signal?.throwIfAborted()
       await file.sync()
     } finally { await file.close() }
     // A native Save dialog confirms replacement. An unattended run must never overwrite.
     await validate()
+    signal?.throwIfAborted()
     if (destination) {
       await checkFolder(destination)
       await link(temp, path)
@@ -134,7 +138,7 @@ export async function matchingReport(folder: Destination, name: string, digest: 
 }
 
 /** Recheck the file published by Desktop before handing it to another application. */
-export async function matchingDocument(path: string, digest: string, folder?: Destination) {
+export async function matchingDocument(path: string, digest: string, folder?: Destination, signal?: AbortSignal) {
   const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== "ENOENT") throw error
     return undefined
@@ -143,7 +147,18 @@ export async function matchingDocument(path: string, digest: string, folder?: De
   const file = await open(path, "r")
   try {
     const current = await file.stat()
-    if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size || digestOf(await file.readFile()) !== digest) return
+    if (current.ino !== info.ino || current.dev !== info.dev || current.size !== info.size) return
+    // Keep verification cancellable without allocating another full PDF.
+    const hash = createHash("sha256")
+    const block = Buffer.allocUnsafe(Math.min(info.size, 1024 * 1024))
+    for (let offset = 0; offset < info.size;) {
+      signal?.throwIfAborted()
+      const { bytesRead } = await file.read(block, 0, Math.min(block.length, info.size - offset), offset)
+      if (!bytesRead) return
+      hash.update(block.subarray(0, bytesRead))
+      offset += bytesRead
+    }
+    if (hash.digest("hex") !== digest) return
   } finally { await file.close() }
   if (folder) await checkFolder(folder)
   const latest = await lstat(path)

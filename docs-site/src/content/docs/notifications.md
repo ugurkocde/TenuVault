@@ -9,7 +9,22 @@ Nothing is sent until you add a channel and an alert. A **channel** is a destina
 
 **Fastest start: Set up alerts.** While a tenant cannot send yet, the **Alerts** tab starts with a setup card that says what is missing. **Set up alerts** walks through four short steps: where alerts go (this computer, a Teams channel, email, or a destination you already have), what should alert you (the recommended set is ticked: backup and restore problems, policies deleted or unassigned, and Conditional Access changes, but not successful backups), whether alerts should also run from Azure while this computer is off, and a review. **Turn on alerts** then creates the destination and the alerts, turns on the change watching they need (every 15 minutes, TenuVault's own changes ignored) and sends one test message. The destination step lets you choose whether the channel includes who made each change. Everything it creates is an ordinary channel, alert and change watching setting, editable in the same tabs at any time. Webhooks, group recipients, several destinations, one policy or one setting, and the Teams card layout stay one click deeper in those tabs, as described below. If a step fails halfway, the setup says what was already saved and trying again continues without duplicates: alerts it recognizes by their name are kept. A test that cannot be delivered, for example because `Mail.Send` is still missing, does not undo the setup.
 
+<figure class="docs-screenshot" data-focus="8.1 30.7 34 4.3">
+  <a href="/images/screenshots/alerts-setup.webp" aria-label="Open full-size screenshot of the recommended alerts">
+    <img src="/images/screenshots/alerts-setup.webp" alt="The What alerts you step has backup and restore problems, deleted or unassigned policies and Conditional Access changes selected" width="1440" height="1437" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Review the recommended events before continuing. The first option covers missed backups and partial restores.</figcaption>
+</figure>
+
 For the recovery options behind restore alerts, see the overview of how to [restore Intune policies](https://www.tenuvault.com/intune-restore).
+
+## Shared Windows service notifications
+
+<!-- nightly-roles -->
+
+**Alerts** and change watching belong to your Windows profile. An Administrator sets up [service notifications](/getting-started/service-roles/#set-service-notifications) separately under **Shared administration > Notifications**. The service can send backup results, copy failures and certificate warnings to webhooks or Teams workflows while everyone is signed out.
+
+An Administrator must update or pause the Azure watcher for a tenant with roles. Until they update it, the watcher keeps sending the previous alerts. Deploying it from TenuVault also requires Restore Operator for both workloads and the usual Azure permissions.
 
 ## Events
 
@@ -121,9 +136,19 @@ Teams notifications use a Workflows incoming webhook, the supported replacement 
 
 Messages arrive as an Adaptive Card posted by Workflows: a header tinted by severity (red for critical, amber for warning) with a **Critical**, **Warning** or **Info** label, then the event title, summary, details and changed items, with readable UTC times. Intune change digests end with an **Open the Intune admin center** button, a fixed Microsoft address like the one in email. Good to know: the workflow belongs to the person who created it and stops when that account is disabled, and tenant policies for the Workflows app can block it. If a test message fails, the channel shows the answer it got.
 
-![An Intune change digest as a Workflows card in a Teams channel: an amber Warning header, twelve changes with who made them and when, and an Open the Intune admin center button](/images/notifications/notifications-teams.png)
+<figure class="docs-screenshot" data-focus="5.1 22.4 21.1 3">
+  <a href="/images/notifications/notifications-teams.png" aria-label="Open full-size screenshot of the Teams change digest">
+    <img src="/images/notifications/notifications-teams.png" alt="Teams Workflows card for Contoso showing twelve Intune changes across eleven lines" width="950" height="1657" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>The Changes count includes repeated edits. Two updates to the same BitLocker policy share a line in this example.</figcaption>
+</figure>
 
-![A Backup failed card in a Teams channel: a red Critical header, then the backup name, result, policies saved, item failures, failed types and trigger](/images/notifications/notifications-teams-backup.png)
+<figure class="docs-screenshot" data-focus="4.4 59.9 28.8 13.6">
+  <a href="/images/notifications/notifications-teams-backup.png" aria-label="Open full-size screenshot of the failed backup notification">
+    <img src="/images/notifications/notifications-teams-backup.png" alt="Critical Teams card listing zero policies saved and four item failures in a scheduled backup" width="950" height="730" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Check Policies saved and Item failures together. This scheduled backup saved no policies.</figcaption>
+</figure>
 
 ### Teams card layout
 
@@ -158,7 +183,12 @@ Recipients can be:
 
 Mail arrives as HTML with a severity badge, one row per change with a colored verb marker (created, updated, deleted, assigned, unassigned), readable UTC times, and, for Intune change digests, a button into the Intune admin center. The same design is used by the desktop app and the Azure watcher. Links in mail are fixed Microsoft addresses chosen by TenuVault; links from tenant data are never rendered.
 
-![An Intune change digest as HTML email with severity badge, verb markers and an admin center button](/images/notifications/notifications-email.png)
+<figure class="docs-screenshot" data-focus="10.3 44.8 23.8 4.5">
+  <a href="/images/notifications/notifications-email.png" aria-label="Open full-size screenshot of the email digest">
+    <img src="/images/notifications/notifications-email.png" alt="An emailed Intune digest with Assigned, Unassigned and Created rows and UTC times" width="760" height="640" loading="lazy" decoding="async" />
+  </a>
+  <figcaption>Read the action beside each policy. The example shows WiFi Corp assigned and then unassigned a minute later.</figcaption>
+</figure>
 
 ### Syslog over TLS
 

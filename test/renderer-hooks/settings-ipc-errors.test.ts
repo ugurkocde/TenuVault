@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   getPrefs: vi.fn(),
   setPrefs: vi.fn(),
   updateStatus: vi.fn(),
+  install: vi.fn(),
   check: vi.fn(),
   scope: vi.fn(),
   tenants: vi.fn<() => Pick<Tenant, "id" | "name" | "credentials">[]>(),
@@ -38,7 +39,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
       switchConnection: state.switchConnection,
     },
     preferences: { get: state.getPrefs, set: state.setPrefs },
-    updates: { status: state.updateStatus, check: state.check, onChanged: () => () => undefined },
+    updates: { status: state.updateStatus, install: state.install, check: state.check, onChanged: () => () => undefined },
     backgroundLaunch: { status: async () => ({ supported: true, installed: false }) },
     backupReader: { status: async () => ({ supported: true, available: false, reader: null }) },
     backups: {
@@ -162,6 +163,34 @@ describe("Settings sections on IPC errors", () => {
     const container = await render(createElement(Updates))
     await act(async () => { button(container, "Check now")!.click() })
     expect(container.textContent).toContain("Could not check for updates: feed unreachable")
+  })
+
+  it.each([true, false])("shows the running and expected builds after a failed installation on quit (%s)", async onQuit => {
+    const version = "0.7.1-nightly.20261102150100"
+    const runningVersion = "0.7.1-nightly.20261102140000"
+    state.getPrefs.mockResolvedValue(prefs)
+    state.updateStatus.mockResolvedValue({ state: "ready", version, previousInstall: { version, runningVersion, onQuit } })
+    const container = await render(createElement(Updates))
+    expect(alertText(container)).toContain(version)
+    expect(alertText(container)).toContain(runningVersion)
+    expect(alertText(container)).toContain(onQuit ? "on quit" : "reopened")
+    expect(container.textContent).toContain("without reopening")
+    state.install.mockRejectedValueOnce(new Error("IPC unavailable")).mockResolvedValueOnce({ state: "installing", version, onQuit: false })
+    await act(async () => button(container, "Restart and update")!.click())
+    expect(state.install).toHaveBeenCalledWith(version)
+    expect(alertText(container)).toContain("Could not install the update. IPC unavailable")
+    await act(async () => button(container, "Restart and update")!.click())
+    expect(button(container, "Installing update")?.disabled).toBe(true)
+    expect(alertText(container)).toBe("")
+    expect(container.textContent).toContain("Wait for TenuVault to reopen automatically")
+  })
+
+  it.each(["install", "download"])("distinguishes %s failures from a failed check", async phase => {
+    state.getPrefs.mockResolvedValue(prefs)
+    state.updateStatus.mockResolvedValue({ state: "error", phase, message: "Access denied" })
+    const container = await render(createElement(Updates))
+    expect(alertText(container)).toContain(`Could not ${phase} the update. Access denied`)
+    expect(button(container, "Check now")?.disabled).toBe(false)
   })
 
   it("shows a schedule load failure on the panel and blocks saving over the saved schedule", async () => {

@@ -1,3 +1,4 @@
+import { useTenantAccess } from "@desktop/lib/tenant-access"
 import { MacDetection } from "./AppDetailsDialog"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
@@ -43,6 +44,7 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
   const [result, setResult] = useState<AppRestoreResult | null>(null)
   const alive = useRef(true), operation = useRef<string | null>(null)
   const stopped = useRef(false)
+  const denied = useTenantAccess([tenant, target]).reason("restore", ["intune"])
   const destination = tenants.find(t => t.credentials?.tenantId.toLowerCase() === target)
   const authenticated = signedIn.includes(target)
   const targetPlan = target ? restoreDestinationPlan(status, tenant, target) : "unknown"
@@ -172,7 +174,7 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
         {running && <div role="status" className="space-y-3 rounded-xl bg-secondary p-4 text-sm"><p>{phase}</p><p>{ui("appBackup.leavingThisPageStopsThe")}</p><Button variant="outline" onClick={() => { stopped.current = true; if (operation.current) void bridge.appSources.cancel(tenant, operation.current).catch(() => {}) }}>{ui("appBackup.stopRestore")}</Button></div>}
         {error && <p role="alert" className="rounded-xl border p-4 text-sm">{error}</p>}
       </div>}
-      <div className="flex flex-wrap justify-end gap-2 border-t pt-4"><Button variant="outline" disabled={running || loading || signingIn} onClick={onClose}>{result ? ui("common.done") : ui("common.close")}</Button>{!result && <Button disabled={running || loading || signingIn || deviceStarting || !!deviceCode || !authenticated || !confirmed || targetPlan === "excluded" || !review?.settingsHash || !!review.blocker || !name.trim()} onClick={() => void restore()}>{running ? ui("appBackup.restoring") : ui("appBackup.restoreUnassignedApp")}</Button>}</div>
+      <div className="flex flex-wrap justify-end gap-2 border-t pt-4"><Button variant="outline" disabled={running || loading || signingIn} onClick={onClose}>{result ? ui("common.done") : ui("common.close")}</Button>{!result && <Button title={denied} disabled={!!denied || running || loading || signingIn || deviceStarting || !!deviceCode || !authenticated || !confirmed || targetPlan === "excluded" || !review?.settingsHash || !!review.blocker || !name.trim()} onClick={() => void restore()}>{running ? ui("appBackup.restoring") : ui("appBackup.restoreUnassignedApp")}</Button>}</div>
       <UpgradeDialog feature="appRestoreOtherTenant" open={planDialog} onOpenChange={setPlanDialog} tenantId={target || null} />
     </DialogContent>
   </Dialog>

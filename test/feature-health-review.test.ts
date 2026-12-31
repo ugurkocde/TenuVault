@@ -176,6 +176,31 @@ describe("health review runs and findings", () => {
 })
 
 describe("health review schedule", () => {
+  it("keeps scheduled findings in their original view and stops before saving on revocation", async () => {
+    const { executionMetadata } = await import("../src/main/api/execution-metadata")
+    const w = world()
+    w.setBackupAge(50)
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-schedule", enabled: true })
+    let revoked = false
+    w.deps.background = (id, rule, run) => {
+      expect([id, rule]).toEqual([TENANT_A, "config.edit"])
+      return executionMetadata.run({ historyView: "original", recheckAccess: async () => {
+        if (revoked) throw new Error("Access denied")
+      } }, run)
+    }
+    const evidence = (historyView: string) => executionMetadata.run({ historyView }, async () => [
+      runsOf(w.deps, TENANT_A).length,
+      (await call(w.routes, PATH, { tenantId: TENANT_A, action: "list-findings" })).body.findings.length,
+    ])
+    await tick(w.deps, { sleep: noSleep })
+    expect(await evidence("original")).toEqual([1, 1])
+    expect(await evidence("other")).toEqual([0, 0])
+    revoked = true
+    w.advanceHours(25)
+    await tick(w.deps, { sleep: noSleep })
+    expect(await evidence("original")).toEqual([1, 1])
+  })
+
   it("runs one catch-up review after missed windows, then waits a full interval", async () => {
     const w = world()
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-schedule", enabled: true, intervalHours: 24 })

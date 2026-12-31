@@ -18,4 +18,10 @@ as long as Electron has it. It copies the encrypted blobs unchanged, asks
 the app to list and export both snapshots, compares every exported policy and
 manifest with the original, and uses the same OS account to verify the stored
 keyring after exit. The Linux smoke exercises the same payload comparisons.
-macOS CI runs the frozen fixture tests alongside its normal packaged smoke.
+Both platforms run the fixture tests, including the clean profile and recovery key imports.
+
+Before each stable or nightly publication, `scripts/backup-continuity.mjs` also drives the
+signed Windows and macOS apps through upgrades and restarts. Each app creates its own
+encrypted backups with a synthetic tenant and all object types excluded. The original
+DPAPI account or macOS Keychain stays in place. This lets the signed apps exercise their
+own key storage without sharing a macOS Keychain item with the development fixture helper.

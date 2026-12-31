@@ -1,3 +1,4 @@
+import { projectedRead } from "../managed-backup/history"
 import { DocumentationError } from "./errors"
 import { createHash } from "node:crypto"
 import { backupManifest, type ManifestEntry } from "../../portal/lib/policies/backup-manifest"
@@ -25,6 +26,9 @@ function check(valid: unknown): asserts valid {
   if (!valid) throw new SourceError("The backup inventory is invalid or incomplete.")
 }
 
+const projections = new WeakSet<Uint8Array>()
+export const verifiedProjection = (bytes: Uint8Array) => projections.has(bytes)
+
 export async function readBytes(storage: DocumentStorage, path: string, limit = MAX_BACKUP_ARCHIVE_BYTES) {
   storage.signal.throwIfAborted()
   const response = await storage.read(path)
@@ -34,11 +38,12 @@ export async function readBytes(storage: DocumentStorage, path: string, limit = 
   const bytes = await readBytesCapped(response, limit)
   storage.signal.throwIfAborted()
   check(bytes)
+  if (projectedRead(response)) projections.add(bytes)
   return bytes
 }
 
 export function decode(bytes: Uint8Array, sha256?: string) {
-  if (sha256 !== undefined) check(createHash("sha256").update(bytes).digest("hex") === sha256)
+  if (sha256 !== undefined && !verifiedProjection(bytes)) check(createHash("sha256").update(bytes).digest("hex") === sha256)
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
 }
 

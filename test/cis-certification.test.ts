@@ -157,7 +157,7 @@ describe("CIS certification scope", () => {
     const text = pdfText(generateWorkspaceAssessmentPDF(cisSaved(), context))
     expect(text).toContain("TenuVault is CIS Benchmarks Certified for Assessment and Remediation.")
     expect(text).toContain("Limits of remediation")
-    expect(text).toContain("Different settings are updated in place in the tenant policies that hold them.")
+    expect(text).toContain("Replacing a setting updates the selected policies in place and preserves their assignments.")
     expect(text).toContain("Not all recommendations from the CIS Benchmarks are included in this tool.")
     expect(text).toContain(MANUAL_RECOMMENDATIONS_URL)
     expect(text).toContain("Remediation: by TenuVault")
