@@ -28,6 +28,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { BackgroundTasksPanel } from "../../src/renderer/components/BackgroundTasksPanel"
 import HygieneTab from "../../src/renderer/features/hygiene/HygieneTab"
 import { clearFinishedBackgroundTasks, startBackgroundTask } from "../../src/renderer/lib/background-tasks"
+import * as driftJobs from "../../src/renderer/lib/drift-jobs"
+import * as frameworkJobs from "../../src/renderer/lib/framework-jobs"
+import * as cisJobs from "../../src/renderer/lib/cis-jobs"
 import { Toaster } from "../../src/renderer/lib/toast"
 import type { Tenant } from "../../src/portal/contexts/TenantContext"
 
@@ -100,6 +103,32 @@ describe("background activity panel", () => {
     document.body.innerHTML = ""
     clearFinishedBackgroundTasks()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    { failed: true, completed: false },
+    { failed: true, completed: true },
+    { failed: false, completed: true },
+  ])("reports finished tasks in the header (failed=$failed, completed=$completed)", async ({ failed, completed }) => {
+    vi.spyOn(driftJobs, "useDriftJobs").mockReturnValue([])
+    vi.spyOn(frameworkJobs, "useFrameworkJobs").mockReturnValue([])
+    vi.spyOn(cisJobs, "useCisJobs").mockReturnValue([])
+    const container = mount(createElement(MemoryRouter, null, createElement(BackgroundTasksPanel)))
+    await act(async () => {
+      if (failed) startBackgroundTask("failure", { title: "First task" }, async () => { throw new Error("Task error") })
+      if (completed) startBackgroundTask("success", { title: "Second task" }, async () => "Finished")
+    })
+    const header = container.querySelector('[aria-label="Background activity"] h2')!.parentElement!
+    if (failed) {
+      expect(header.textContent).toContain("Failed")
+      expect(header.textContent).not.toContain("Done")
+      expect(header.querySelector("svg.text-destructive")).not.toBeNull()
+      expect(header.querySelector("svg.text-green-700")).toBeNull()
+    } else {
+      expect(header.textContent).toContain("Done")
+      expect(header.querySelector("svg.text-green-700")).not.toBeNull()
+    }
   })
 
   it("shows a running task in the new language after a change", async () => {

@@ -130,6 +130,15 @@ async function render(element: ReturnType<typeof createElement>): Promise<HTMLDi
   return container
 }
 
+it("accounts for every protected policy in the dashboard bars", async () => {
+  const policies = { configurationPolicies: 30, deviceConfigurations: 20, compliancePolicies: 10, appProtectionPolicies: 8, conditionalAccess: 2 }
+  mocks.stats = { ...sampleStats, latestCompleteBackup: { ...sampleBackup, policies } }
+  const page = await render(createElement(DashboardPage))
+  const rows = [...page.querySelectorAll("li:has(.tv-bar-track)")]
+  expect(rows.at(-1)?.textContent).toBe("Other types78")
+  expect(rows.reduce((sum, row) => sum + Number(row.querySelector(".tabular-nums")?.textContent), 0)).toBe(sampleBackup.policiesBackedUp)
+})
+
 describe("Start now removal surfaces on Dashboard and Schedule status", () => {
   it("shows a neutral Paused badge, one pause line, and a choose-method action on Dashboard when a tenant needs a sign-in method", async () => {
     mocks.stats = sampleStats

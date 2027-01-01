@@ -34,11 +34,25 @@ export function needsRun(statuses, tag, now = Date.now()) {
   return latest.state === "pending" && now - Date.parse(latest.created_at) > 3 * 3_600_000
 }
 
+// Partial runs and license recovery are useful for diagnosis, but cannot certify a nightly.
+export function checkTargets(targets, recover) {
+  if (recover) throw new Error("Use run.mjs directly for license recovery.")
+  if (!Array.isArray(targets) || targets.some(target => target?.os === "windows" && target.disposable !== true)) {
+    throw new Error("App sign-in needs a dedicated, disposable Windows target.")
+  }
+  for (const [os, required] of [["windows", ["generated", "tpm", "managedIdentity"]], ["macos", ["generated"]]]) {
+    const covers = targets.some(target => target?.os === os && Array.isArray(target.credentials) && required.every(kind => target.credentials.includes(kind)))
+    if (!covers) throw new Error(`The ${os} target is missing or does not test all required Backup Reader credentials.`)
+  }
+}
+
 /** What a run's output says, for a status everyone can read. */
 export function outcome(code, output) {
   const checks = output.split("\n").flatMap((line) => /^(ok  |FAIL) (.+?) \(\d+ ms\)/.exec(line)?.slice(1, 3).join("|") ?? [])
   const failed = checks.filter((check) => check.startsWith("FAIL")).map((check) => check.split("|")[1])
-  if (code === 0 && failed.length === 0 && checks.length > 0) return { state: "success", text: `${checks.length} checks passed on Windows and macOS` }
+  if (code === 0 && failed.length === 0 && checks.length > 0 && output.trimEnd().endsWith("App sign-in works end to end.")) {
+    return { state: "success", text: `${checks.length} checks passed on Windows and macOS` }
+  }
   return { state: "failure", text: failed.length ? `failed: ${failed[0]}${failed.length > 1 ? ` and ${failed.length - 1} more` : ""}` : "the test did not finish" }
 }
 
@@ -51,7 +65,6 @@ function setStatus(sha, state, description) {
 
 /** Downloads what the computers install and checks it against the digests GitHub lists. */
 function download(release, folder) {
-  mkdirSync(folder, { recursive: true })
   const wanted = release.assets.filter((asset) => /-(mac-arm64\.zip|win-x64\.exe)$/.test(asset.name))
   if (wanted.length !== 2) throw new Error(`${release.tag_name} does not have both installers.`)
   for (const asset of wanted) {
@@ -94,12 +107,17 @@ async function main() {
   closeSync(handle)
   let result = { state: "error", text: "the test could not start" }
   let output = ""
+  let startingTargets = false
   try {
     log(`Testing ${tag}`)
     setStatus(sha, "pending", `${tag}: running`)
-    const installers = join(home, "installers", tag)
-    for (const old of readdirSync(join(home, "installers"))) if (old !== tag) rmSync(join(home, "installers", old), { recursive: true, force: true })
+    checkTargets(config.targets, process.env.APP_SIGN_IN_E2E_RECOVER)
+    const root = join(home, "installers")
+    const installers = join(root, tag)
+    mkdirSync(installers, { recursive: true })
+    for (const old of readdirSync(root)) if (old !== tag) rmSync(join(root, old), { recursive: true, force: true })
     download(release, installers)
+    startingTargets = true
     if (config.before) execFileSync(resolve(home, config.before[0]), config.before.slice(1), { stdio: "inherit", timeout: 300_000 })
     for (let attempt = 1; attempt <= 2 && result.state !== "success"; attempt++) {
       const run = spawnSync(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "run.mjs"), resolve(configPath), tag, installers], { encoding: "utf8", timeout: 90 * 60_000, maxBuffer: 64e6 })
@@ -111,7 +129,7 @@ async function main() {
     output += `${error?.stack ?? error}\n`
     log(error?.message ?? error)
   } finally {
-    if (config.after) spawnSync(resolve(home, config.after[0]), config.after.slice(1), { stdio: "inherit", timeout: 300_000 })
+    if (startingTargets && config.after) spawnSync(resolve(home, config.after[0]), config.after.slice(1), { stdio: "inherit", timeout: 300_000 })
     mkdirSync(join(home, "logs"), { recursive: true })
     writeFileSync(join(home, "logs", `${tag}.log`), output)
     rmSync(lock, { force: true })

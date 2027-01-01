@@ -21,13 +21,15 @@ The certification belongs to TenuVault, not to your tenant. Assessment results c
 
 ## Plans
 
+<!-- nightly-0.7 -->
+
 | Plan | What you can do |
 | --- | --- |
 | Community | Preview the certified scope and open a sample report with fictional data. Benchmark downloads and assessments require Pro or Enterprise. |
 | Pro | Assess all available Levels, inspect evidence, follow manual steps, re-check settings, compare results over time, export reports, track work and record exceptions. |
 | Enterprise | Fix one or more findings, manage assignments, automatically check changes and compare tenants in Portfolio. |
 
-Existing Pro subscriptions with remediation keep it until the current term ends. Saved assessments, local follow-up notes and rollback stay available after a downgrade. See [Plans and features](/licensing/).
+In 0.7.0, new subscriptions need Enterprise to apply fixes. See [existing Pro terms](/licensing/#existing-pro-and-msp-subscriptions) for earlier licenses. Saved assessments, local follow-up notes and rollback stay available after a downgrade.
 
 CIS Controls is not available yet and stays marked **Coming soon**.
 

@@ -7,7 +7,9 @@ You manage your license under **More** > **License** in the TenuVault sidebar. T
 
 ## Billing and tenant limits
 
-Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. [Get an Enterprise quote as a PDF](https://www.tenuvault.com/quote?plan=enterprise) or send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
+Community covers one tenant without a key. Pro covers two tenants with monthly or yearly billing. Enterprise is billed yearly and lets you add tenants. See [prices and tenant limits](/licensing/#plans-at-a-glance).
+
+You can pay by invoice for either yearly plan. Get a PDF quote for [yearly Pro](https://www.tenuvault.com/quote?plan=pro) or [Enterprise](https://www.tenuvault.com/quote?plan=enterprise) and send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com).
 
 ## Support and SLA
 
@@ -17,9 +19,9 @@ Email [support@tenuvault.com](mailto:support@tenuvault.com) for help with a paid
 
 Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older versions still show **MSP**.
 
-Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. This includes annual Pro subscriptions bought by invoice.
+Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. This includes annual Pro subscriptions bought by invoice. See [Existing Pro and MSP subscriptions](/licensing/#existing-pro-and-msp-subscriptions) for the audit log and CIS fixes on earlier Pro licenses.
 
-These existing annual subscriptions do not renew automatically when the current term ends. Contact [support@tenuvault.com](mailto:support@tenuvault.com) before then to agree on new terms.
+Monthly and yearly subscriptions bought online by card renew automatically unless you cancel or automatic renewal is already off. Check your [customer portal](#manage-your-subscription) for your renewal status. Yearly subscriptions paid by invoice do not renew automatically. We send a renewal quote before the term ends.
 
 ## How license checks work
 
@@ -176,7 +178,7 @@ Trial keys that were emailed earlier keep working until their end date.
 
 ## Manage your subscription
 
-Click **Manage subscription** on the **License** page to open the customer portal at [polar.sh/ugurlabs/portal](https://polar.sh/ugurlabs/portal) in your browser. There you can manage your subscription and release installations you no longer use.
+Click **Manage subscription** on the **License** page to open the customer portal at [polar.sh/ugurlabs/portal](https://polar.sh/ugurlabs/portal) in your browser. There you can check your renewal status, cancel a card subscription and release installations you no longer use. If you cancel, your license stays active until the end of the current billing period.
 
 ### More than two tenants
 
@@ -233,15 +235,14 @@ You can close the picker with **Decide later** without choosing. A notice and **
 
 ### More time and purchasing help
 
-A trial key works for a tenant that has not had a Pro trial yet. If the tenant already used a tenant trial or another emailed trial key, TenuVault keeps the saved key and any existing coverage. The key can still work for another eligible tenant. Buy Pro by card to continue. For Enterprise, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice) for a quote or an invoice.
+A trial key works for a tenant that has not had a Pro trial yet. If the tenant already used a tenant trial or another emailed trial key, TenuVault keeps the saved key and any existing coverage. The key can still work for another eligible tenant. [Buy a plan](/licensing/#buy-a-plan) to continue with paid features.
 
 Trial notices offer Buy Pro, a self-service extension when available, and a way to contact us.
 Use **Extend trial** in a notice or on the License page. The button shows the extension length
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-Waiting for purchase approval or need an Enterprise quote or invoice? For help with your trial or order, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
-You can ask questions there too. The link does not send tenant or account details.
+See [Billing and tenant limits](#billing-and-tenant-limits) for yearly Pro and Enterprise quotes. For help with your trial or order, write to [support@tenuvault.com](mailto:support@tenuvault.com). The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has
 one day left and when it ends. Clicking opens the License page. Each notice appears at most once

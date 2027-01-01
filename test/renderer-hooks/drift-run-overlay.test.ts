@@ -15,6 +15,7 @@ const driftStore = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   finishListeners: new Set<(job: DriftJob, load: string) => void>(),
   failures: {} as Record<string, string>,
+  start: vi.fn(),
   cancel: vi.fn(),
   cancelFails: false,
   loadResult: vi.fn(async (): Promise<string> => "loaded"),
@@ -48,6 +49,7 @@ vi.mock("../../src/renderer/lib/drift-jobs", async () => {
       return { result: results[tenantId.toLowerCase()] ?? null, loaded: tenantId.toLowerCase() in results }
     },
     startDriftScan: async (tenantId: string) => {
+      driftStore.start(tenantId)
       const job: DriftJob = {
         jobId: `job-${tenantId}`, tenantId: tenantId.toLowerCase(), status: "running", phase: "comparing",
         detail: "Comparing policies: 4 of 10", done: 4, total: 10, percent: 44,
@@ -92,11 +94,12 @@ vi.mock("../../src/portal/contexts/TenantContext", () => ({
 vi.mock("../../src/renderer/lib/license", () => ({ useTenantPlan: () => "pro" }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { license: { open: async () => undefined } } }))
 vi.mock("../../src/renderer/lib/plan-dialog", () => ({ showFeaturePlanError: () => undefined }))
+const defaultBackups = vi.hoisted(() => [
+  { id: "backup-new", status: "completed", timestamp: "2026-10-17T10:00:00.000Z" },
+  { id: "backup-old", status: "completed", timestamp: "2026-10-16T10:00:00.000Z" },
+])
 const backupList = vi.hoisted(() => ({
-  backups: [
-    { id: "backup-new", status: "completed", timestamp: "2026-10-17T10:00:00.000Z" },
-    { id: "backup-old", status: "completed", timestamp: "2026-10-16T10:00:00.000Z" },
-  ],
+  backups: defaultBackups as typeof defaultBackups | null,
   loading: false, error: "",
 }))
 vi.mock("../../src/renderer/lib/backup-list", () => ({
@@ -161,6 +164,8 @@ function overlay(container: HTMLDivElement): HTMLElement | null {
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   for (const container of containers.splice(0)) container.remove()
+  Object.assign(backupList, { backups: defaultBackups, loading: false, error: "" })
+  driftStore.start.mockClear()
   driftStore.job = undefined
   driftStore.result = null
   driftStore.results = {}
@@ -172,6 +177,57 @@ afterEach(() => {
 })
 
 describe("DriftDetectionPage run overlay", () => {
+  it("waits for a second complete backup, then starts just once", async () => {
+    tenant.id = "10101010-1010-1010-1010-101010101010"
+    driftStore.results = { [tenant.id]: null }
+    backupList.backups = defaultBackups.slice(1)
+    const container = render()
+    await flush()
+    expect(driftStore.start).not.toHaveBeenCalled()
+    expect(overlay(container)).toBeNull()
+    expect(container.textContent).toContain("Drift detection starts after your second complete backup")
+
+    backupList.backups = defaultBackups
+    act(() => driftStore.setResult(null))
+    await flush()
+    expect(overlay(container)).not.toBeNull()
+    act(() => driftStore.setJob(undefined))
+    await flush()
+    expect(driftStore.start).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not compare an ordinary backup with a large backup", async () => {
+    tenant.id = "20202020-2020-2020-2020-202020202020"
+    driftStore.results = { [tenant.id]: null }
+    backupList.backups = [defaultBackups[0]!, { ...defaultBackups[1]!, id: "backup-large-old" }]
+    const container = render()
+    await flush()
+    expect(driftStore.start).not.toHaveBeenCalled()
+    expect(overlay(container)).toBeNull()
+    expect(container.textContent).toContain("Drift detection starts after your second complete backup")
+  })
+
+  it("waits for the backup list to load", async () => {
+    tenant.id = "30303030-3030-3030-3030-303030303030"
+    driftStore.results = { [tenant.id]: null }
+    backupList.backups = null
+    backupList.loading = true
+    const container = render()
+    await flush()
+    expect(driftStore.start).not.toHaveBeenCalled()
+    expect(overlay(container)).toBeNull()
+  })
+
+  it("does not auto-start from cached backups after a list error", async () => {
+    tenant.id = "40404040-4040-4040-4040-404040404040"
+    driftStore.results = { [tenant.id]: null }
+    backupList.error = "Unable to list backups"
+    const container = render()
+    await flush()
+    expect(driftStore.start).not.toHaveBeenCalled()
+    expect(container.textContent).toContain(backupList.error)
+  })
+
   it("shows the auto-started first scan as an overlay without taking focus, then reveals its result", async () => {
     tenant.id = "11111111-1111-1111-1111-111111111111"
     driftStore.results = { [tenant.id]: null }

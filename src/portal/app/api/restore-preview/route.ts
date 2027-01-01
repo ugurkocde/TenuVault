@@ -5,7 +5,7 @@ import { type NextRequest, NextResponse } from "next/server"
 import { previewAssignedGroups, readAssignedGroups } from "~/lib/policies/group-restore"
 import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { mapLimit } from "../../../../shared/map-limit"
-import { validPolicyPath } from "~/lib/policies/restore"
+import { redactSnapshot, validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
 import { graphCaller, resolveReplacement } from "~/lib/policies/graph-restore"
 import { itemName, typeForFolder, type Item, type ReviewChange } from "../../../../shared/intune/registry"
@@ -136,11 +136,7 @@ async function readItems(request: NextRequest, history: boolean) {
       const response = await readBlob(path)
       if (!response.ok) return { path, folder: type.folder, name: fallbackName, live: "error", error: "The backup file could not be read.", blocker: "The backup file could not be read.", replaceBlocker: "The backup file could not be read." }
       const snapshot = (await response.json()) as Item
-      if (type.folder === "AppleAutomatedEnrollment" && Array.isArray(snapshot.enrollmentProfiles)) {
-        for (const profile of snapshot.enrollmentProfiles) {
-          if (profile && typeof profile === "object" && !Array.isArray(profile)) delete profile.adminAccountPassword
-        }
-      }
+      redactSnapshot(type.folder, snapshot)
       const details = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot) }
       const item: PreviewItem = { ...details, ...restoreCapabilities(type, snapshot) }
       if (ownership) item.replaceBlocker = ownership

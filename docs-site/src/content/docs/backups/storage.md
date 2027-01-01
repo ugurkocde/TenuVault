@@ -174,7 +174,7 @@ To choose how long backups are kept:
 
 The default is 30 days. This personal setting applies to the tenants in this profile. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), the shared retention period applies to the service account. If the desktop cannot verify it, cleanup waits. Only an Administrator can change shared retention. Direct storage access on another computer can still delete backups.
 
@@ -224,7 +224,7 @@ Cleanup requires an app ownership claim for this tenant that agrees with the man
 Backup History shows a short remnant notice with known storage costs and recovery guidance. For an unfinished large half with no size manifest, it explicitly says that the full payload cost is unavailable; inspect storage for the total. Recover needed files during the grace period. Check ownership before manually removing unverified remnants. Large cleanup runs only when large storage is used; an ordinary-only backup does not enumerate the large container for retention.
 
 :::caution
-Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, use the same daily, monthly and yearly settings and time zone on each computer. Each computer applies its own settings, so shorter settings on one can delete backups another would keep. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
+Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, agree on the same retention settings and time zone. With [Azure settings sync](/getting-started/multiple-admins/#sync-backup-choices-between-computers), the publishing profile manages automatic cleanup for the participating desktops. Independent profiles, the Windows service and Azure Automation can still delete backups the publisher would keep.
 :::
 
 On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and Enterprise tenants keep what you choose.

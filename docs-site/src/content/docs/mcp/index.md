@@ -11,8 +11,6 @@ TenuVault Desktop 0.7 includes **Local MCP** for [Pro, Pro trial and Enterprise]
 **Local** describes the connection between your client and TenuVault on the same computer. **When you use a cloud model, your client sends tool results outside your Microsoft tenant to its AI provider.** Even a read-only result can include tenant names, IDs, settings, assignments and audit details. TenuVault keeps Microsoft credentials and backup keys out of tool results. Only use clients and models approved for this information. [Review the data flow and administrator controls](/security/data-flows/#local-mcp-access).
 :::
 
-<!-- nightly-roles -->
-
 On a computer with [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), Local MCP requests also need the signed-in user’s role for each affected tenant and workload. Sharing a tenant or approving a request cannot grant missing rights.
 
 ## Keep the session limited to Local MCP

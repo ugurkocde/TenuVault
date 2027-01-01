@@ -78,6 +78,25 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator isolation" :
     }
     return { root, store, account, fetcher, requests, write, read, request, seed, refuse: (status: number, at = "all", code?: string) => { refused = status; failAt = at; refusalCode = code } }
   }
+  it("reads only a selected backup item, including legacy paths, after checking ownership", async () => {
+    const { seed, write, request, requests } = await setup()
+    const backupId = "backup-2026-11-16-000000"
+    await seed(backupId)
+    await write(backupId, "DeviceCompliancePolicies/legacy.json", { id: "legacy" })
+    await write(backupId, "AppleAutomatedEnrollment/profile.json", { enrollmentProfiles: [{ adminAccountPassword: "hidden", id: "one" }] })
+    const list = await (await contents(request({ backupId }))).json()
+    const path = list.content.groups.find((group: { folder: string }) => group.folder === "CompliancePolicies").policies[0].path
+    const read = (itemPath: string) => contents(request({ backupId, itemPath }))
+    requests.length = 0
+    expect(await (await read(path)).json()).toEqual({ snapshot: { id: "legacy" } })
+    expect(requests.some(url => /comp=list|one.json|profile.json/.test(url))).toBe(false)
+    expect(await (await read(backupId + "/AppleAutomatedEnrollment/profile.json")).json()).toEqual({ snapshot: { enrollmentProfiles: [{ id: "one" }] } })
+    expect((await read(backupId + "/../metadata.json")).status).toBe(400)
+    expect((await read(path.replace("-16-", "-15-"))).status).toBe(400)
+    await write(backupId, "metadata.json", { TenantId: "22222222-2222-2222-2222-222222222222" })
+    expect((await read(path)).status).toBe(403)
+  })
+
   it.each(["mixed", "large", "partial", "reader"])("reopens committed primary storage for a %s secondary copy", async kind => {
     undo = registerTestTypes([largeType])
     const f = await setup()
