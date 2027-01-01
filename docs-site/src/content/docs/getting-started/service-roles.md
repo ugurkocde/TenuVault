@@ -3,7 +3,7 @@ title: "Assign roles on a shared Windows server"
 description: Switch a Windows backup service to roles, give colleagues access, check their permissions and review activity.
 ---
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 Use roles to control what each Windows account can do in TenuVault for one tenant on one computer. You need Pro or Enterprise. The Windows host administrator installs the service. A TenuVault **Administrator** manages access inside the app.
 
@@ -39,7 +39,7 @@ Review the two **Sensitive permissions** separately.
 
 ### Before you switch
 
-1. Record the 0.7.0 service’s operator group and members, storage destinations, schedule and last successful backup. Verify that you can retrieve the recovery key. Review [independent access](#limit-access-outside-tenuvault), including keys and history copied to desktops.
+1. Record the service’s operator group and members, storage destinations, schedule and last successful backup. Verify that you can retrieve the recovery key. Review [independent access](#limit-access-outside-tenuvault), including keys and history copied to desktops.
 2. Create a separate local group for service Administrators. Add the first Administrator. Have them sign out of Windows and back in. Check the group with `whoami /groups` in their session.
 3. Tell colleagues when the service will restart, which workload and role they will receive and who to contact if access is missing. Ask them to finish edits and leave personal schedules paused. Wait for backups and copies to finish. Before removing Administrator access, check **Secondary copies** in the affected Windows profile. If copies still need the primary backup, retention stays paused. Restore Administrator access to that profile to retry or explicitly discard unfinished copies.
 4. [Update the all-users app and tenant service](/getting-started/multiple-admins/#upgrade-or-remove) to the same build with roles. Reload **Settings > Storage and recovery > Shared administration**. Check the running version. Updating alone leaves the service in operators mode.
@@ -80,7 +80,7 @@ Leave out storage options. Add `-WhatIf` to preview the switch. Check the group 
 
 Before enabling roles, you can stay in operators mode. If the switch fails, the installer tries to restore the previous registration, file permissions, deployment settings and database. Verify the mode before resuming work. If rollback fails, [preserve the named snapshot](#recover-a-retained-service-snapshot).
 
-After a successful switch there is no in-place command to turn roles off. The old service cannot use the roles registration. An operators service refuses a database with roles. Removing the service keeps its data. Do not downgrade to 0.7.0 or reinstall in operators mode over it. To restore the old team’s rights, assign the group the permissions it needs in **Access**. If locked out, [recover Administrator access](#recover-administrator-access).
+After a successful switch there is no in-place command to turn roles off. The old service cannot use the roles registration. An operators service refuses a database with roles. Removing the service keeps its data. Do not downgrade to a build without roles or reinstall in operators mode over it. To restore the old team’s rights, assign the group the permissions it needs in **Access**. If locked out, [recover Administrator access](#recover-administrator-access).
 
 ## Install with roles
 

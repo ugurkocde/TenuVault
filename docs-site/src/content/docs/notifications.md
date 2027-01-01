@@ -20,7 +20,7 @@ For the recovery options behind restore alerts, see the overview of how to [rest
 
 ## Shared Windows service notifications
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 **Alerts** and change watching belong to your Windows profile. An Administrator sets up [service notifications](/getting-started/service-roles/#set-service-notifications) separately under **Shared administration > Notifications**. The service can send backup results, copy failures and certificate warnings to webhooks or Teams workflows while everyone is signed out.
 

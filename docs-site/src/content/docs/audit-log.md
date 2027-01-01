@@ -77,7 +77,7 @@ TenuVault attempts to queue events before delivery. A failed recording does not 
 * If they "are kept encrypted on this device", keep this installation until they are saved.
 * If they "are held in memory for this session", keep TenuVault open until they are saved.
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), Auditors and Administrators can open **Shared administration > Activity**. Check the Windows SID, action, result and assignment changes, including sensitive permissions. Activity groups repeated refusals, failures and desktop reports by Windows account, action, result and minute. They have separate storage from successful service changes. Service operations use the source `windows-service`.
 
@@ -129,13 +129,15 @@ Cleanup keeps entry files with missing or mixed tenant IDs. It removes only deta
 
 ## Plan requirements
 
+<!-- nightly-0.7 -->
+
 | Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Record TenuVault operations and open recent backups | Yes | Yes | Yes |
 | View, search, export and clean up the audit trail | No | Existing grants | Yes |
 | Capture and export the Intune audit archive | No | Existing grants | Yes |
 
-Existing Pro keys keep access unless their signed grant explicitly excludes the audit feature. Enterprise includes access. As with other paid features, cached access can continue offline for up to 14 days after term end.
+In 0.7.0, new subscriptions need Enterprise for audit access. See [existing Pro terms](/licensing/#existing-pro-and-msp-subscriptions) for subscriptions, one-time purchases and manually issued licenses. Paid access can continue offline for up to 14 days after the last successful license check.
 
 ## Archived Intune audit events
 

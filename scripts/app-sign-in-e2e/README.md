@@ -28,6 +28,7 @@ The change and its result are read from Intune with a separate identity, not fro
 | File | Purpose |
 |---|---|
 | `run.mjs` | The checks, for the computers in the configuration |
+| `first-backup.mjs` | Handles automatic or manual continuation after the access check, verifies local encrypted storage and checks the first backup result |
 | `target.mjs` | One computer over SSH: install, start, forwarded ports, clean up |
 | `lab.mjs` | The test's own identity in the tenant: reader certificate and test policy |
 | `nightly.mjs` | Finds a new nightly, runs the checks, records the result, emails a failure |
@@ -84,6 +85,15 @@ node scripts/app-sign-in-e2e/nightly.mjs <config.json> <tag>    # this nightly, 
 A timer runs the first form. The result is the commit status `App sign-in end to end` on the nightly's
 commit. A run that fails is tried once more before it counts, and is then emailed. `RELEASING.md` says what
 the result means for a stable release.
+
+The nightly test requires a disposable Windows target with all three credentials and a macOS
+target with the generated certificate. For a diagnostic run on one target, pass its name to
+`run.mjs` as the last argument. Diagnostic and license recovery runs do not publish a result.
+
+If a result is missing, check the timer on the computer that runs `nightly.mjs`. Its working
+copy must include the current test scripts. Open `logs/<tag>.log` beside the configuration file
+to see each failed step on each computer. The public status names only the first failure.
+Keep the log private. After correcting the failure, use the second command with the same tag.
 
 The organization's license covers five installations. If a run could not release its own, it says so and keeps
 the profile. This releases it:

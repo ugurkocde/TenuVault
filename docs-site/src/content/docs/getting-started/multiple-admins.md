@@ -124,7 +124,7 @@ Check local retention before selecting **Disconnect**. This profile can resume a
 
 An all-users installation keeps settings and sign-ins in separate Windows profiles. Give each operator an individual Windows account. No shared local login is required. Pro and Enterprise operators can manage one tenant schedule from those profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
-The commands below use the original **operators** mode. Individual roles require a nightly build after 0.7.0. For different permissions, follow [Install with roles](/getting-started/service-roles/#install-with-roles) instead.
+The commands below give every member of the **operators** group full service access. For different permissions, follow [Install with roles](/getting-started/service-roles/#install-with-roles) instead.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -259,9 +259,7 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 
 ## Give each admin a role
 
-<!-- nightly-roles -->
-
-A Windows host administrator can [switch a 0.7.0 service to roles](/getting-started/service-roles/#switch-an-existing-service-to-roles) or [install a new service with roles](/getting-started/service-roles/#install-with-roles). A normal update keeps the existing mode.
+A Windows host administrator can [switch an existing service to roles](/getting-started/service-roles/#switch-an-existing-service-to-roles) or [install a new service with roles](/getting-started/service-roles/#install-with-roles). A normal update keeps the existing mode.
 
 Already using roles? [Assign access](/getting-started/service-roles/#give-a-colleague-access) or [join from another Windows profile](/getting-started/service-roles/#join-on-the-same-server). Check [what roles cannot protect](/getting-started/service-roles/#limit-access-outside-tenuvault) before granting storage access.
 
