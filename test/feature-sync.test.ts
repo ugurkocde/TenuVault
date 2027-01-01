@@ -1058,6 +1058,28 @@ describe("Sync status", () => {
 })
 
 describe("Sync backups", () => {
+  it("refuses a governed skip before approval and allows a new backed-up copy after a claimed skip", async () => {
+    const context = setup()
+    const { run, targets } = await planned(context)
+    const id = targets[0]!.promotion!.id
+    const preview = (await context.post({ tenantId: TENANT_B, action: "preview", id })).body.changeSet
+    const approve = { tenantId: TENANT_B, action: "approve", id, contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint }
+    const governed = (body: Record<string, unknown>) => executionMetadata.run({ governed: true }, () => context.post(body))
+    expect(await governed({ ...approve, backup: "none" })).toMatchObject({ status: 403, body: { error: "The Windows service requires a pre-change backup." } })
+    expect(changeSets(context, TENANT_B)[0]!.status).toBe("in-review")
+    expect(context.deps.records.get<PromotionRecord>(DOMAINS.promotions, TENANT_B, id)!.sync!.backup).toBeUndefined()
+
+    context.targets[TENANT_B]!.failWrite = method => method === "POST" ? 400 : undefined
+    expect((await applied(context, TENANT_B, id, { backup: "none" })).body.changeSet.status).toBe("failed")
+    context.targets[TENANT_B]!.failWrite = undefined
+    expect((await governed({ ...approve, backup: "new" })).status).toBe(409)
+    expect((await governed({ tenantId: TENANT_A, action: "discard-run", id: run.id })).status).toBe(409)
+    expect((await governed({ tenantId: TENANT_B, action: "retry", id, contentHash: preview.contentHash, confirm: true })).status).toBe(403)
+    await executionMetadata.run({ governed: true }, () => synced(context))
+    expect(context.backups).toEqual([TENANT_B])
+    expect(context.targets[TENANT_B]!.policies.size).toBe(1)
+  })
+
   it.each([true, false])("settles only interrupted unbacked copies under governance (captured=%s)", async captured => {
     const context = setup()
     const { targets } = await planned(context)

@@ -68,6 +68,7 @@ vi.mock("../../src/portal/contexts/BackupProgressContext", () => ({ useBackupPro
 vi.mock("../../src/portal/components/drift/revert-progress-modal", () => ({
   RevertProgressModal: () => null,
 }))
+const originalDrifts = state.result.drifts
 const originalBackups = state.backups.backups
 let root: Root | undefined
 afterEach(() => {
@@ -76,6 +77,7 @@ afterEach(() => {
   document.body.replaceChildren()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  state.result.drifts = originalDrifts
   state.result.jobId = "job"
   state.result.largeFolders = []
   state.backups.backups = originalBackups
@@ -265,4 +267,35 @@ it.each(["distinct", "duplicate", "changed scan", "changed tenant", "changed sto
   expect(requests).toMatchObject([
     { policyId: "CompliancePolicies-0", backupPath: "backup-older/CompliancePolicies/item.json" },
   ])
+})
+
+it.each(["intune", "entra"])("uses the backup path for %s-only restore actions and confirmations", async workload => {
+  vi.stubGlobal("navigator", { platform: "Win32" })
+  vi.stubGlobal("tenuvault", { backups: {
+    effectiveAccess: async () => ({ governed: true, available: true, rights: { restore: [workload] } }),
+    onAccessChanged: () => () => {},
+  } })
+  const drift = { ...originalDrifts[0]!, fromBackup: "backup-2026-10-16-100000", type: "Device Configuration" }
+  state.result.drifts = [
+    drift,
+    { ...drift, id: "access", configName: "Access policy", changeType: "deleted", type: "Conditional Access policies", backupFile: "ConditionalAccessPolicies/item.json" },
+    { ...drift, id: "invalid", configName: "Invalid path", backupFile: "DeviceConfigurations/extra/item.json" },
+  ]
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root!.render(createElement(MemoryRouter, null, createElement(DriftDetectionPage))))
+  const button = (label: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!
+  for (const item of state.result.drifts) {
+    const row = [...document.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(b => b.textContent?.includes(item.configName))!
+    await act(async () => row.click())
+    const deleted = item.changeType === "deleted"
+    const allowed = item.configName !== "Invalid path" && workload === (deleted ? "entra" : "intune")
+    const action = deleted ? "Recreate" : "Revert"
+    for (const [label, confirm] of [[action, action + " policy"], [deleted ? "Restore as copy" : "Restore previous version as copy", "Create copy"]] as const) {
+      expect(button(label).disabled).toBe(!allowed)
+      if (!allowed) continue
+      await act(async () => button(label).click())
+      expect(button(confirm).disabled).toBe(false)
+      await act(async () => button("Cancel").click())
+    }
+  }
 })

@@ -170,7 +170,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
   onDetails: (tenantId: string | null) => void
 }) {
   const ui = useUiText()
-  const { forTenant } = useTenantAccess(targets.map(entry => entry.target.targetTenantId))
+  const { accessFor, forTenant } = useTenantAccess(targets.map(entry => entry.target.targetTenantId))
   const box = useRef<HTMLDivElement>(null)
   const sourceNode = useRef<HTMLDivElement>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -262,6 +262,9 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
         {targets.map((entry, index) => {
           const { target, phase, name, domain } = entry
           const id = target.targetTenantId
+          const access = accessFor(id)
+          const retryDenied = !access ? ui("common.checking") : access.governed && backupOf(target) === "none"
+            ? ui("sync.restartWithBackup") : forTenant(id, "restore", ["intune"])
           const stage = phase === "writing" ? applyStage(target, !!entry.active) : null
           const { text, problems } = nodeText(entry, errors[id] ?? null, notes[id] ?? null, stage)
           const finished = FINISHED.includes(phase)
@@ -307,7 +310,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
                     </Button>
                   )}
                   {(phase === "partial" || phase === "failed") && retryable(target) && (
-                    <Button type="button" size="sm" variant="secondary" title={forTenant(id, "restore", ["intune"])} disabled={!!forTenant(id, "restore", ["intune"]) || retrying} aria-describedby={`retry-${id}`} onClick={() => onRetry(target)}>
+                    <Button type="button" size="sm" variant="secondary" title={retryDenied} disabled={!!retryDenied || retrying} aria-describedby={`retry-${id}`} onClick={() => onRetry(target)}>
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       {ui("sync.retryFailed")}
                     </Button>
@@ -320,7 +323,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
                 </div>
               )}
               {finished && (phase === "partial" || phase === "failed") && retryable(target) && (
-                <p id={`retry-${id}`} className="mt-2 text-xs text-gray-500">{backupOf(target) === "none" ? ui("sync.retryAppliesWithoutABackup") : ui("sync.retryBacksUpFirst")}</p>
+                <p id={`retry-${id}`} className="mt-2 text-xs text-gray-500">{retryDenied ?? (backupOf(target) === "none" ? ui("sync.retryAppliesWithoutABackup") : ui("sync.retryBacksUpFirst"))}</p>
               )}
               {mayHaveWritten(target) && !entry.storage && <p className="mt-2 text-xs text-amber-800">{ui(NO_ROLLBACK)}</p>}
             </div>

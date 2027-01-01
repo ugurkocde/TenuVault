@@ -14605,6 +14605,7 @@
     "recordedInTheAuditLog": "Enregistré dans le journal d'audit",
     "rejectedInTheReview": "Rejeté lors de l'examen.",
     "remediations": "Corrections",
+    "restartWithBackup": "Le service Windows exige une sauvegarde. Vérifiez ce qui a été copié, puis sélectionnez « Démarrer une nouvelle copie » et « Sauvegarder d'abord ».",
     "retryAppliesWithoutABackup": "La nouvelle tentative s'applique sans sauvegarde, comme au lancement de cette copie.",
     "retryBacksUpFirst": "La nouvelle tentative effectue d'abord une sauvegarde.",
     "retryFailed": "Réessayer les échecs",

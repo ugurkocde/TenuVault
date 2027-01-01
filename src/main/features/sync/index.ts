@@ -290,6 +290,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const target = syncTarget(deps, tenantId, body)
       await requireRunTenants(deps, tenantId, target)
       const backup = approvedBackup(body)
+      if (backup === "none" && executionMetadata.getStore()?.governed) throw new FeatureError("The Windows service requires a pre-change backup.", 403)
       // Under the tenant write that an apply claims under, so an apply never claims a choice in
       // between this check and the store below: an overlapping apply is refused instead.
       return withTenantWrite(tenantId, "Copy to Tenants approval", async () => {

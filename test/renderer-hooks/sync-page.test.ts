@@ -107,7 +107,7 @@ let runs: Map<string, { run: Record<string, unknown>; targets: Array<Record<stri
 let failed: Set<string>
 
 const changeSetOf = (target: string, action: "create" | "update", status: string) => ({
-  id: `cs-${target}`, status, kind: "change", title: "Sync", origin: { workflow: "sync", recordId: `pr-${target}` }, targetTenantId: target, sourceTenantId: A, sourceVersion: null, ticket: null,
+  id: `cs-${target}`, tenantId: target, status, kind: "change", title: "Sync", origin: { workflow: "sync", recordId: `pr-${target}` }, targetTenantId: target, sourceTenantId: A, sourceVersion: null, ticket: null,
   operations: [{ key: "op-1", folder: "ConfigurationPolicies", action, targetId: action === "update" ? "linked-1" : null, name: "Windows Defender Antivirus", source: { tenantId: A, objectId: P1, version: null, label: "Windows Defender Antivirus" }, proposedHash: HASH, setsAssignments: false, assignmentsHash: null, diff: [], diffTruncated: false }],
   dependencies: [], proposalId: "p", contentHash: HASH, review: null, preChange: null, results: {}, rollbackOf: null, attempts: 0, lastError: null, createdAt: "2026-11-09T10:00:00Z", updatedAt: "2026-11-09T10:00:00Z", history: [],
 })
@@ -1086,4 +1086,56 @@ describe("Sync runs planned and never approved", () => {
     expect(time.getAttribute("title")).toMatch(/2026/)
     expect(time.textContent).toMatch(/ago|yesterday|just now|last|in /)
   })
+})
+
+function windowsAccess(governed: Set<string>) {
+  vi.stubGlobal("navigator", { platform: "Win32" })
+  vi.stubGlobal("tenuvault", { backups: {
+    effectiveAccess: async (id: string) => ({ governed: governed.has(id), available: true, rights: { restore: ["intune"] } }),
+    onAccessChanged: () => () => {},
+  } })
+}
+
+it("requires a backup if any selected target becomes governed, even one without storage", async () => {
+  const governed = new Set([A])
+  windowsAccess(governed)
+  const container = await render()
+  await toReview(container, ["Contoso Germany", "Contoso Japan"])
+  const skip = container.querySelector<HTMLInputElement>('input[value="none"]')!
+  await click(skip)
+  expect(skip.checked).toBe(true)
+  governed.add(D)
+  await act(async () => { window.dispatchEvent(new Event("focus")) })
+  expect(skip.disabled).toBe(true)
+  expect(skip.checked).toBe(false)
+  expect(container.textContent).toContain("The Windows service requires a pre-change backup.")
+  expect(container.textContent).not.toContain("unless you choose Skip the backup")
+  await click(button(container, "Approve and copy to 1 tenant"))
+  await until(() => calls.some(call => call.action === "apply"), "backed-up copy")
+  expect(calls.filter(call => call.action === "approve").map(call => [call.tenantId, call.body.backup])).toEqual([[B, "new"]])
+})
+
+it.each(["approved", "failed"])("offers a new backed-up copy when a target with a stored skip becomes governed (%s)", async status => {
+  const governed = new Set<string>()
+  windowsAccess(governed)
+  if (status === "approved") scenario.conflictApply = [B]
+  else scenario.failFirstApply = [B]
+  const container = await render()
+  await toReview(container, ["Contoso Germany"])
+  await click(container.querySelector<HTMLInputElement>('input[value="none"]')!)
+  await click(button(container, "Approve and copy to 1 tenant"))
+  await until(() => !!button(container, "Retry failed"), "failed copy")
+  governed.add(B)
+  await act(async () => { window.dispatchEvent(new Event("focus")) })
+  expect(button(container, "Retry failed")?.disabled).toBe(true)
+  expect(node(container, "Contoso Germany").textContent).toContain("Start a new copy")
+  await click(button(container, "Details"))
+  expect(button(container, "Apply to tenant")).toBeUndefined()
+  expect(button(container, "Reconcile and retry")).toBeUndefined()
+  await click(button(container, "Start a new copy"))
+  await toReview(container, ["Contoso Germany"])
+  expect(container.querySelector<HTMLInputElement>('input[value="new"]')!.checked).toBe(true)
+  await click(button(container, "Approve and copy to 1 tenant"))
+  await until(() => node(container, "Contoso Germany")?.textContent?.includes("Backup taken first") === true, "new copy")
+  expect(calls.filter(call => call.action === "approve").map(call => call.body.backup)).toEqual(["none", "new"])
 })
