@@ -65,6 +65,7 @@ import { ChangeList } from "~/components/drift/change-list"
 import { BackupPairPicker } from "~/components/drift/backup-pair-picker"
 import { backupDate } from "~/lib/backup-job-display"
 import { type BackupSummary } from "~/components/backup/types"
+import { isLargeBackup } from "../../../../shared/backup-storage"
 import { backupCompleteness, driftActionBlockers, type Drift, type DriftBackupRef, type SettingNames } from "../../../../shared/intune/drift"
 import { settingLabel } from "../../../../shared/intune/drift-format"
 import { driftCsv, driftExportName, driftJson } from "../../../../shared/intune/drift-export"
@@ -264,25 +265,36 @@ export default function DriftDetectionPage() {
     setFilter(NO_DRIFT_FILTER)
   }, [selectedTenant?.id, selectedTenant?.credentials, storageAccountName])
 
-  const completeBackups = backups.filter(backup => backupCompleteness(backup.status) === "complete")
+  const latestPair = useMemo(() => {
+    const newest = new Map<boolean, string>()
+    for (const backup of backups) {
+      if (backupCompleteness(backup.status) !== "complete") continue
+      const large = isLargeBackup(backup.id)
+      const comparison = newest.get(large)
+      if (comparison) return { baseline: backup.id, comparison }
+      newest.set(large, backup.id)
+    }
+    return null
+  }, [backups])
   const shownError = error || backupList.error
 
-  // The picker shows the pair of the shown result, or the default pair: the two newest complete backups.
+  // The picker shows the pair of the shown result, or the first complete pair of the same storage class.
   useEffect(() => {
     if (pairTouched.current) return
     if (result) {
       setLatestMode(Boolean(result.baselineByFolder))
       setPair({ baseline: result.baseline.id, comparison: result.comparison.id })
     }
-    else if (completeBackups.length >= 2) setPair({ baseline: completeBackups[1]!.id, comparison: completeBackups[0]!.id })
-  }, [result?.baseline.id, result?.comparison.id, result?.baselineByFolder, backups])
+    else if (latestPair) setPair(latestPair)
+  }, [result?.baseline.id, result?.comparison.id, result?.baselineByFolder, latestPair])
 
-  // A tenant without a saved result is compared once in the background when the page opens.
+  // A tenant without a saved result is compared in the background once a comparable pair is available.
   useEffect(() => {
     if (!tenantId || !storageAccountName || !loaded || result || job || autoStarted.has(tenantId)) return
+    if (!latestPair || backupList.error) return
     autoStarted.add(tenantId)
     startDriftScan(tenantId).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : ui("drift.theDriftScanCouldNot")))
-  }, [tenantId, storageAccountName, loaded, result, job])
+  }, [tenantId, storageAccountName, loaded, result, job, latestPair, backupList.error])
 
   const startScan = async (chosen?: { baseline: string; comparison: string }) => {
     if (!tenantId) return
@@ -295,8 +307,6 @@ export default function DriftDetectionPage() {
       setError(failure instanceof Error ? failure.message : ui("drift.theDriftScanCouldNot"))
     }
   }
-
-  const latestPair = completeBackups.length >= 2 ? { baseline: completeBackups[1]!.id, comparison: completeBackups[0]!.id } : null
 
   const drifts: Drift[] = useMemo(
     () => (result?.drifts ?? []).map(drift => ({ ...drift, tenant: selectedTenant?.name ?? drift.tenant })),
@@ -316,7 +326,7 @@ export default function DriftDetectionPage() {
   // A failed or refused scan newer than the shown result.
   const failedJob = job && job.status === "failed" && (!result || (job.finishedAt ?? "") > result.lastScan) ? job : null
   // The loaded list decides, so a backup made after a scan found too few lifts the notice.
-  const insufficient = !running && !result && (backupsLoaded ? completeBackups.length < 2 : failedJob?.code === "INSUFFICIENT_BACKUPS")
+  const insufficient = !running && !result && (backupsLoaded ? !latestPair : failedJob?.code === "INSUFFICIENT_BACKUPS")
   const showResult = !!result && !!selectedTenant
   const hasCoverageNotice = Boolean(result?.unknownTypes?.length || result?.legacyReadFailure || result?.largeFolders?.length)
   const multipleBaselines = new Set(Object.values(result?.baselineByFolder ?? {})).size > 1

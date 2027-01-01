@@ -6,7 +6,7 @@ import { restoreMatrixRow } from "../../shared/intune/restore-matrix"
 import { isGuid, normalizeGuid } from "../../shared/security"
 import { resolveObjectIds } from "./object-id-map"
 import { safetyReader } from "./safety-reader"
-import type { GuardedStep } from "./guarded-run"
+import type { GuardedEntry, GuardedStep } from "./guarded-run"
 
 const urls = ["complianceUrl", "discoveryUrl", "termsOfUseUrl"]
 const registration = "isMdmEnrollmentDuringRegistrationDisabled"
@@ -22,6 +22,18 @@ export function enrollmentNotices(snapshot: Item, live: Item): string[] {
 }
 
 export const enrollmentOff = "Automatic enrollment is now off. Preview this policy again and confirm the restore to add the selected groups."
+const enrollmentStillOff = "Automatic enrollment is currently off according to Microsoft Graph. The group change is unconfirmed. Check the enrollment scope and included groups in Microsoft Entra."
+const enrollmentGroupUnconfirmed = "Automatic enrollment was off before TenuVault started adding groups and may still be off. The group change is unconfirmed. Check the current enrollment scope and included groups in Microsoft Entra."
+const enrollmentGroupCheck = "The group change is unconfirmed. Check the enrollment scope and included groups in Microsoft Entra."
+const enrollmentPauseUnconfirmed = "Automatic enrollment may be off. Microsoft Graph did not confirm the pause. Check the enrollment scope and included groups in Microsoft Entra."
+export const enrollmentEarlier = "An earlier restore has an unanswered enrollment change. Automatic enrollment may be off. Check the scope and included groups in Microsoft Entra, then read back the saved outcome in Settings."
+export const enrollmentFailureNotices = [enrollmentOff, enrollmentStillOff, enrollmentGroupUnconfirmed, enrollmentGroupCheck, enrollmentPauseUnconfirmed, enrollmentEarlier]
+
+// An All → Selected restore pauses first. A retry from None starts with enrollment already off.
+export function addsGroupsFromOff(before: Item | null | undefined, target?: Item): boolean {
+  return (before?.appliesTo === "all" || before?.appliesTo === "none") && target?.appliesTo === "selected"
+}
+
 const root = "https://graph.microsoft.com/beta/"
 const metadata = ["id", "displayName", "description", "isValid", "@odata.context", "@odata.type", "@odata.etag"]
 const refuse = (message: string): never => { throw new RestoreSafetyError(message) }
@@ -63,6 +75,31 @@ export async function resolveEnrollmentGroups(token: string, fetchImpl: typeof f
 }
 
 type Change = { method: "PATCH" | "POST" | "DELETE"; suffix: string; expected: Item; body?: Item; label: string }
+export function enrollmentProgress(changes: Change[], index: number, reason: string): string {
+  const message = changes[index]!.label
+  return `Enrollment change ${index + 1} of ${changes.length} (${message}), ${index} completed. ${reason}`
+}
+
+export function pendingEnrollmentNotice(sent: Item, live?: Item): string {
+  if (sent.appliesTo === "none") return enrollmentPauseUnconfirmed
+  if (live?.appliesTo === "none") return enrollmentStillOff
+  // Only the first add starts with enrollment off. Later adds follow a confirmed selection.
+  return !live && Array.isArray(sent.includedGroups) && sent.includedGroups.length === 1 ? enrollmentGroupUnconfirmed : enrollmentGroupCheck
+}
+
+// Older journals have the sent state but only a generic waiting message. Reconstruct the
+// progress label from the plan without treating it as evidence that a write succeeded.
+export function pendingEnrollmentProgress({ step, before, sent }: GuardedEntry) {
+  if (!step.enrollmentSources || !before || !sent || !addsGroupsFromOff(before, step.desired)) return
+  const { changes } = enrollmentPlan(step, before)
+  const ids = groupIds(sent).join()
+  const index = changes.findIndex(({ expected }) => expected.appliesTo === sent.appliesTo && (expected.includedGroups as string[]).join() === ids)
+  return (live?: Item) => {
+    const notice = pendingEnrollmentNotice(sent, live)
+    return index < 0 ? notice : enrollmentProgress(changes, index, notice)
+  }
+}
+
 export function enrollmentPlan(step: GuardedStep, current: Item) {
   const desired = enrollmentPayload(step.folder, step.operation, step.desired)
   const before = groupIds(current), after = groupIds(desired)

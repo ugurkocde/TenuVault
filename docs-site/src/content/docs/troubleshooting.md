@@ -162,7 +162,7 @@ For a backup access problem, open **Settings > Services and permissions** for th
 
 ## Shared Windows service access
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 * **Access denied by the Windows service.** Check the Windows account, group membership and assigned workload. Sign out of Windows and back in after a group change.
 * **Cannot verify Windows service access.** Check that the tenant service is running and that both versions support roles. Reconnect in **Settings > Storage and recovery > Shared administration**.

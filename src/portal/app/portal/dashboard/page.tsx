@@ -318,6 +318,10 @@ function DashboardContent() {
   const policyItems = protectedBackup?.policies
     ? policyTypeLabels.map(([key, label]) => ({ label: ui(label), value: protectedBackup.policies?.[key] ?? 0 }))
     : null
+  if (protectedBackup && policyItems) {
+    const other = protectedBackup.policiesBackedUp - policyItems.reduce((sum, item) => sum + item.value, 0)
+    if (other > 0) policyItems.push({ label: ui("backupCoverage.otherTypes"), value: other })
+  }
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">

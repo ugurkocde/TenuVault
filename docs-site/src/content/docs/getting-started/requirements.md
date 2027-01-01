@@ -17,7 +17,7 @@ TenuVault encrypts its saved data (sign-ins, license and backup key) with the op
 
 ### Optional shared Windows service
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 [Individual roles](/getting-started/service-roles/) require Pro or Enterprise, an all-users installation under Program Files and a compatible service for each tenant. A Windows administrator enables roles. Each colleague uses their own Windows and Microsoft accounts. Service roles grant no Microsoft permissions. See the [host prerequisites](/getting-started/multiple-admins/#1-check-prerequisites).
 

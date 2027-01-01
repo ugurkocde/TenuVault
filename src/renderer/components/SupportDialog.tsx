@@ -1,12 +1,13 @@
 import { useUiText } from "@desktop/lib/i18n"
 import type { RefObject } from "react"
 import { returnFocusTo } from "../lib/return-focus"
-import { BookOpen, Github, Mail } from "lucide-react"
+import { BookOpen, Mail } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { DOCS_HOME_URL, GITHUB_ISSUES_URL, SUPPORT_EMAIL } from "../../shared/constants"
 import { bridge } from "../lib/bridge"
 import { hasPaidLicense, useLicense } from "../lib/license"
+import { GithubMark } from "./GithubMark"
 import { SetupCallLink } from "./SetupCallLink"
 
 /** Docs and the free setup call for everyone; email support for Pro and MSP, a GitHub issue for Community. */
@@ -42,7 +43,7 @@ export function SupportDialog({ open, onOpenChange, returnFocus }: { open: boole
             </Button>
           ) : (
             <Button className="justify-start" onClick={() => openLink(GITHUB_ISSUES_URL)}>
-              <Github className="mr-2 h-4 w-4" />
+              <GithubMark className="mr-2 h-4 w-4" />
               {ui("supportDialog.openGithubIssue")}
             </Button>
           )}

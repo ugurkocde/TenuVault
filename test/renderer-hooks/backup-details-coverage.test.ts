@@ -1,6 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { BACKUP_SERVICE_AREAS } from "@desktop/lib/backup-service"
 import { manifestCoverage } from "../../src/shared/backup-outcomes"
 import { backupReadCoverage, recordedBackupTypes } from "../../src/shared/intune/backup-read-coverage"
 import type { BackupSummary } from "../../src/portal/components/backup/types"
@@ -9,7 +10,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const state = vi.hoisted(() => ({ backups: [] as unknown[], plan: null as "pro" | "msp" | "community" | null, auditLog: undefined as false | undefined }))
+const state = vi.hoisted(() => ({ backups: [] as unknown[], plan: null as "pro" | "msp" | "community" | null, auditLog: undefined as false | undefined, readable: ["intune", "entra"] }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams("tab=history"), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenant = vi.hoisted(() => ({ id: 1, name: "Contoso", status: "healthy", credentials: { tenantId: "11111111-1111-1111-1111-111111111111", appId: "app" }, resources: { storageAccountName: "tvlocal-11111111-1111-1111-1111-111111111111" } }))
 vi.mock("~/contexts/TenantContext", () => ({
@@ -19,6 +20,10 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => state.plan, tenantLicense: () => state, useLicense: () => ({ status: { tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
+vi.mock("@desktop/lib/tenant-access", () => ({ useTenantAccess: () => ({
+  reason: (permission: string, workloads: string[] = []) => permission === "history.read" && !workloads.every(id => state.readable.includes(id)) ? "Viewer required" : undefined,
+  forTenant: () => undefined,
+}) }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ backups: state.backups, loading: false, error: "", unresolved: 0, sealed: 0, damagedFiles: 0, damagedFileNames: [], damagedKinds: { counts: { key: 0, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: async () => "updated" }),
 }))
@@ -33,9 +38,11 @@ import BackupRestorePage from "../../src/portal/app/portal/backup/page"
 const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
+  vi.unstubAllGlobals()
   document.body.innerHTML = ""
   state.plan = null
   state.auditLog = undefined
+  state.readable = ["intune", "entra"]
 })
 
 const backup = (fields: Partial<BackupSummary>): BackupSummary => ({
@@ -80,7 +87,8 @@ describe("Backup Details and coverage", () => {
   it.each([["complete", "Complete"], ["incomplete", "Coverage incomplete"], [null, "Coverage unknown"]] as const)("labels changes and restoration for %s coverage", (coverage, label) => {
     const page = renderBackup(backup({ coverage, changes: { added: 2, modified: 3, removed: 1 }, comparedWith: "older" }))
     const row = [...page.querySelectorAll("button")].find(button => button.querySelector("h3"))!
-    for (const text of [label, "2 added", "3 modified", "1 removed", "View details and restore"]) expect(row.textContent).toContain(text)
+    for (const text of [label, "2 added", "3 modified", "1 removed", "View details"]) expect(row.textContent).toContain(text)
+    expect(row.textContent).not.toContain("and restore")
   })
 
   it("qualifies an empty comparison on the history card when some types could not be compared", () => {
@@ -90,14 +98,87 @@ describe("Backup Details and coverage", () => {
     expect(text).toContain("1 type not compared")
   })
 
-  it("offers Browse only for directory types whose saved objects can be listed", () => {
+  it("offers Browse for saved ordinary items and complete directory inventories", () => {
     const counts = { DeviceConfigurations: 12, Groups: 84, EntraDevices: 82 }
     const scope = { included: Object.keys(counts), excluded: [], description: "Selected" }
     const labels = (entry: Partial<BackupSummary>) => [...renderBackup(backup({ counts, scope, ...entry })).querySelectorAll("button")].filter(button => button.textContent === "Browse").map(button => button.getAttribute("aria-label"))
-    expect(labels({ companionId: "backup-large-1" })).toEqual(["Browse Groups", "Browse Entra devices"])
-    expect(labels({ companionId: "backup-large-1", largeProblems: [{ folder: "Groups", reason: "Stopped" }] })).toEqual(["Browse Entra devices"])
+    const ordinary = "Browse device configuration profiles"
+    expect(labels({ companionId: "backup-large-1" })).toEqual(["Browse Groups", "Browse Entra devices", ordinary])
+    expect(labels({ companionId: "backup-large-1", largeProblems: [{ folder: "Groups", reason: "Stopped" }] })).toEqual(["Browse Entra devices", ordinary])
     expect(labels({ companionId: "backup-large-1", status: "unavailable" })).toEqual([])
-    expect(labels({})).toEqual([])
+    expect(labels({})).toEqual([ordinary])
+    expect(labels({ status: "Running" })).toEqual([])
+  })
+
+  it.each([
+    ["Failed", true, false],
+    ["Cancelled", true, false],
+    ["Success", true, true],
+    ["Failed", false, true],
+    ["Cancelled", false, true],
+  ] as const)("sets ordinary and inventory Browse for %s with shared=%s", (status, shared, visible) => {
+    const counts = { DeviceConfigurations: 12, Groups: 84 }
+    const page = renderBackup(backup({ status, shared, counts, companionId: "backup-large-1" }))
+    const labels = [...page.querySelectorAll('button[aria-label^="Browse "]')].map(button => button.getAttribute("aria-label"))
+    expect(labels).toEqual(visible ? ["Browse Groups", "Browse device configuration profiles"] : [])
+  })
+
+  it("hides only ordinary Browse when the ordinary manifest stopped early in a mixed shared run", () => {
+    const mixed = { shared: true, status: "incomplete", largeProblems: [{ folder: "Groups", reason: "Missing companion" }] }
+    const browse = 'button[aria-label="Browse device configuration profiles"]'
+    expect(renderBackup(backup({ ...mixed, ordinaryStoppedEarly: true })).querySelector(browse)).toBeNull()
+    expect(renderBackup(backup(mixed)).querySelector(browse)).not.toBeNull()
+    const savedGroups = renderBackup(backup({
+      shared: true, status: "CompletedWithWarnings", ordinaryStoppedEarly: true,
+      counts: { DeviceConfigurations: 12, Groups: 84 }, companionId: "backup-large-1",
+    }))
+    expect(savedGroups.querySelector(browse)).toBeNull()
+    expect(savedGroups.querySelector('button[aria-label="Browse Groups"]')).not.toBeNull()
+  })
+
+  it("offers Browse only for the workloads whose history the role can read", () => {
+    const counts = { DeviceConfigurations: 12, ConditionalAccessPolicies: 3 }
+    const browse = () => [...renderBackup(backup({ counts, scope: { included: Object.keys(counts), excluded: [], description: "Selected" } })).querySelectorAll("button")]
+      .filter(button => button.textContent === "Browse").length
+    expect(browse()).toBe(2)
+    state.readable = ["intune"]
+    expect(browse()).toBe(1)
+    state.readable = []
+    expect(browse()).toBe(0)
+  })
+
+  it("lists ordinary items from the primary backup and reads one only on expansion, with retry", async () => {
+    const entry = backup({ companionId: "backup-large-1" })
+    const path = entry.id + "/DeviceConfigurations/Contoso.json"
+    const read = vi.fn().mockResolvedValueOnce(Response.json({ content: { groups: [{ folder: "DeviceConfigurations", policies: [{ path, displayName: "Contoso" }] }] } }))
+      .mockResolvedValueOnce(Response.json({ error: "The backup file could not be read." }, { status: 502 }))
+      .mockResolvedValueOnce(Response.json({ snapshot: { setting: true } }))
+    vi.stubGlobal("fetch", read)
+    const page = renderBackup(entry)
+    const browse = page.querySelector<HTMLButtonElement>('[aria-label^="Browse "]')!
+    expect(browse.closest("details")?.open).toBe(false)
+    await act(async () => browse.click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    const click = (name: string) => act(async () => [...dialog.querySelectorAll("button")].find(button => button.textContent === name)!.click())
+    expect(read).toHaveBeenCalledTimes(1)
+    await click("Contoso")
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("could not be read")
+    await click("Try again")
+    expect(JSON.parse(dialog.querySelector("pre")!.textContent!)).toEqual({ setting: true })
+    expect(read.mock.calls.map(([url, init]) => [url, JSON.parse(init.body).backupId, JSON.parse(init.body).itemPath]))
+      .toEqual([undefined, path, path].map(item => ["/api/list-backup-contents", entry.id, item]))
+  })
+
+  it("counts unlicensed Remote Help in the denominator without an access warning", () => {
+    const types = BACKUP_SERVICE_AREAS.find(group => group.id === "intune")!.areas.flatMap(area => area.types)
+    const remote = types.find(type => type.folder === "RemoteHelpSettings")!
+    const readableTypes = types.filter(type => type !== remote).slice(0, 58).map(type => type.folder)
+    const text = details(backup({ coverage: "complete", readableTypes, scope: { included: [...readableTypes, remote.folder], excluded: [], description: "Selected" },
+      notRead: [remote.folder], notReadCauses: { RemoteHelpSettings: "license" }, notReadReasons: { RemoteHelpSettings: remote.optionalAvailabilityReason! } }))
+    expect(text).toContain("58 of 59 readable")
+    expect(text).toContain("Remote Help settings were not read")
+    expect(text).toContain("Complete")
+    expect(text).not.toMatch(/Needs access|Add access/)
   })
 
   it("keeps unknown coverage visible and names each type in Details", () => {

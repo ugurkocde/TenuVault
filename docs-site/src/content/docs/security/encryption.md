@@ -22,7 +22,7 @@ TenuVault encrypts every backup it keeps on your device. Azure encrypts your JSO
 | Tenant profiles, license key, backup keys and settings | Your user profile | Windows DPAPI or the macOS Keychain |
 | Backup ZIP exports | Wherever you save them | Not encrypted. See [ZIP exports are not encrypted](#zip-exports-are-not-encrypted). |
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 With [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role), shared history goes through the service. Restricted readers need no key or file access. Administrators and people with key export permission can save the service key. Raw export is separate. Direct Blob access, account keys and SAS can expose unmasked backups outside the app.
 

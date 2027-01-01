@@ -261,6 +261,86 @@ it("refuses unnamed, unmapped, mixed, malformed and extra target operations even
   expect(apiRule("/api/mcp/read-backup", { operation: "unknown" })).toBeUndefined()
 })
 
+it("keeps public catalogues independent of service access and protects configured settings", async () => {
+  const { options, gate } = setup("administrator")
+  options.mode.mockRejectedValue(new Error("offline"))
+  for (const [route, actions] of [
+    ["frameworks", ["cis-sample-pdf", "load-ncsc"]],
+    ["oib", ["oib-versions", "oib-downloads", "settings-explorer-categories", "settings-explorer-get", "settings-explorer-search"]],
+  ] as const) for (const action of actions) {
+    const meta: ExecutionMetadata = {}
+    const body = { action, tenantId: tenant, configured: false }
+    expect(await gate.guard(request(route, body), undefined, meta)).toBeNull()
+    gate.bindAccess("/api/" + route, body, meta)
+    expect(meta.historyView).toBeUndefined()
+    expect(meta.recheckAccess).toBeUndefined()
+  }
+  expect(options.mode).not.toHaveBeenCalled()
+  for (const action of ["settings-explorer-search", "settings-explorer-usage"]) {
+    expect((await gate.guard(request("oib", { action, configured: true, tenantId: tenant })))?.status).toBe(403)
+  }
+})
+
+it("filters drift, pack and native job responses independently through IPC and internal dispatch", async () => {
+  const { DriftJobs, driftScanRoutes } = await import("../src/main/drift/jobs")
+  const { fakeDeps } = await import("./feature-helpers")
+  const { setNativeFrameworkAuthorization } = await import("../src/main/frameworks/native")
+  setNativeFrameworkAuthorization(async () => "community")
+  onTestFinished(() => setNativeFrameworkAuthorization(async () => { throw new Error("Unavailable") }))
+  vi.stubGlobal("fetch", async (url: string) => { throw new Error("Private failure " + new URL(url).pathname) })
+  const deps = fakeDeps({ plans: { [tenant]: "pro", [target]: "pro" },
+    api: async (_, id) => Response.json({ error: "Private failure " + id }, { status: 500 }) })
+  const drift = new DriftJobs({ ...deps, notify: undefined })
+  const { options } = setup()
+  const mode = vi.fn(async (id: string) => id === target ? "none" as const : "roles" as const)
+  const gate = new AccessGate({ ...options, tenants: () => [tenant.toUpperCase(), target], mode })
+  const host = new ApiHost({ routes: { ...driftScanRoutes(drift), "/api/frameworks": await import("../src/portal/app/api/frameworks/route") },
+    guard: (req, meta) => gate.guard(req, meta.trigger, meta),
+    bindAccess: (req, body, meta) => gate.bindAccess(new URL(req.url).pathname, JSON.parse(body), meta) })
+  const ipc = async (route: string, body: object) => {
+    const result = await host.handleIpc({ path: "/api/" + route, method: "POST", headers: {}, body: new TextEncoder().encode(JSON.stringify(body)) })
+    expect(result.status).toBe(200)
+    return JSON.parse(new TextDecoder().decode(result.body))
+  }
+  for (const tenantId of [tenant, target]) {
+    const { job } = await ipc("drift-scan", { action: "start", tenantId })
+    await drift.settled(job.jobId)
+    await ipc("frameworks", { action: "native-start", tenantId, appId: tenant, frameworkId: "nist-csf" })
+    await ipc("frameworks", { action: "assess-start", tenantId, appId: tenant, frameworkId: "microsoft", reference: tenantId,
+      policies: [{ name: "Test", platforms: "windows10", technologies: "mdm", settings: [{ settingInstance: { settingDefinitionId: "test", "@odata.type": "#test" } }] }] })
+  }
+  const polls = [["drift-scan", "jobs"], ["frameworks", "native-jobs"], ["frameworks", "assess-jobs"]] as const
+  const verify = async (expected: string[]) => {
+    for (const [route, action] of polls) {
+      const result = await ipc(route, { action, tenantId: target })
+      expect(result.jobs.map((job: { tenantId: string }) => job.tenantId).sort()).toEqual([...expected].sort())
+      if (!expected.includes(target)) expect(JSON.stringify(result)).not.toContain(target)
+    }
+  }
+  await verify([tenant, target])
+  mode.mockResolvedValue("roles")
+  await gate.effective(target, true)
+  await verify([tenant])
+  options.read.mockRejectedValueOnce(new Error("offline"))
+  await gate.effective(target, true)
+  await verify([tenant])
+  await executionMetadata.run({ historyViews: new Map([[tenant, "stale"]]) }, () => verify([]))
+  const meta: ExecutionMetadata = {}
+  await gate.guard(request("drift-scan", { action: "jobs" }), undefined, meta)
+  expect([...meta.historyViews!.keys()]).toEqual([tenant])
+  await meta.recheckAccess!()
+  const response = await host.dispatch(request("frameworks", { action: "native-jobs" }), { trigger: "mcp" })
+  expect((await response.json()).jobs).toMatchObject([{ tenantId: tenant }])
+  options.read.mockImplementation(async id => status(id === target ? "auditor" : "viewer", ["intune"]))
+  await gate.effective(tenant, true)
+  expect((await ipc("frameworks", { action: "native-jobs" })).jobs).toEqual([])
+  expect((await ipc("frameworks", { action: "assess-jobs" })).jobs).toMatchObject([{ tenantId: tenant }])
+  expect((await ipc("drift-scan", { action: "jobs" })).jobs).toEqual([]) // Saved under a different view.
+  options.read.mockResolvedValue(status("backupOperator"))
+  await expect(meta.recheckAccess!()).rejects.toThrow()
+  await verify([])
+})
+
 it("expires cached grants, refreshes high-risk requests and closes on inconclusive registration or service failure", async () => {
   const { gate, options } = setup("restoreOperator")
   const now = Date.now()
@@ -342,6 +422,24 @@ it("coalesces reads, isolates missing and invalid files, rechecks manifests and 
   expect(compareObjects(...serviceComparison(true, { password: REDACTED }, { password: "value" }))).toEqual([])
 })
 
+it.each(["Failed", "Cancelled", "Success"])("preserves the shared ordinary %s result when a missing companion makes the run incomplete", async Status => {
+  const { broker, files } = historyFixture()
+  const manifest = JSON.parse(files.get(folder + "/metadata.json")!)
+  files.set(folder + "/metadata.json", JSON.stringify({ ...manifest, Status, CompanionBackup: "backup-large-2026-04-04-010101" }))
+  const { gate } = setup()
+  const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
+  const host = new ApiHost({ routes: { "/api/list-backups": list }, guard: input => gate.guard(input),
+    beforeRoute: (_req, _body, meta) => { meta.brokerCredential = true } })
+  const network = async (): Promise<never> => { throw new Error("No direct access") }
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req), fetch: network, getDelegatedToken: network })
+  vi.stubGlobal("fetch", bridge)
+  const response = await bridge(request("list-backups", { tenantId: tenant, storageAccountName: account, appId: tenant,
+    clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", summary: true }))
+  const [row] = (await response.json()).backups
+  expect(row).toMatchObject({ id: folder, shared: true, status: "incomplete", counts: { [type]: 1 } })
+  expect(row.ordinaryStoppedEarly).toBe(Status === "Success" ? undefined : true)
+})
+
 it("serves real list, compare and restore preview routes through the bridge without Azure credentials", async () => {
   const { broker, files } = historyFixture()
   const { gate, options } = setup()
@@ -420,6 +518,14 @@ it("accepts a folder only when the trusted route really restricts its inventory 
   expect(await gate.guard(input, "mcp")).toBeNull()
 })
 
+it("scopes a saved item read to the workload of its folder", async () => {
+  const read = (gate: AccessGate, itemPath: unknown) => gate.guard(request("list-backup-contents", { tenantId: tenant, storageAccountName: account, backupId: folder, itemPath }))
+  const { gate } = setup("viewer", ["intune"])
+  expect(await read(gate, `${folder}/${type}/item.json`)).toBeNull()
+  for (const path of [`${folder}/${other}/item.json`, `${folder}/unknown/item.json`, `${folder}/${type}/../item.json`, 1]) expect((await read(gate, path))?.status).toBe(403)
+  expect((await read(setup("backupOperator").gate, `${folder}/${type}/item.json`))?.status).toBe(403)
+})
+
 it("applies global recovery checks to disconnected local backup owners", async () => {
   const { options } = setup()
   const gate = new AccessGate({ ...options, tenants: () => [], localTenants: async () => [target] })
@@ -461,7 +567,7 @@ it.each(["none", "operators"] as const)("refreshes %s before an export when role
 
 it("runs list, contents, preview and selective restore for Intune only through the service", async () => {
   const { broker, files } = historyFixture()
-  const { gate } = setup("restoreOperator", ["intune"])
+  const { gate, options } = setup("restoreOperator", ["intune"])
   const hidden = folder + "/" + other + "/two.json"
   files.set(hidden, JSON.stringify({ id: "two", displayName: "Hidden" }))
   const metadata = JSON.parse(files.get(folder + "/metadata.json")!)
@@ -472,7 +578,8 @@ it("runs list, contents, preview and selective restore for Intune only through t
   const host = new ApiHost({ routes: {
     "/api/list-backups": list, "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route"),
     "/api/restore-preview": preview, "/api/restore-backup": await import("../src/portal/app/api/restore-backup/route"),
-  }, guard: req => gate.guard(req), beforeRoute: (req, _body, meta) => {
+    "/api/restore-backup/progress": await import("../src/portal/app/api/restore-backup/progress/route"),
+  }, guard: (req, meta) => gate.guard(req, meta.trigger, meta), beforeRoute: (req, _body, meta) => {
     meta.brokerCredential = true
     meta.requiresOriginal = req.url.includes("restore")
   } })
@@ -493,12 +600,63 @@ it("runs list, contents, preview and selective restore for Intune only through t
   expect(JSON.stringify(content)).not.toContain(other)
   expect(content.groups[0].policies[0].path).toBe(path)
   expect((await (await post("restore-preview", { paths: [path] })).json()).items[0].snapshot.password).toBe("secret-" + folder)
-  const restore = (path: string) => post("restore-backup", { restoreType: "selective", selectedPolicies: [{ path }] })
+  const progressId = randomUUID()
+  const restore = (path: string) => post("restore-backup", { progressId, restoreType: "selective", selectedPolicies: [{ path }] })
   expect((await post("restore-preview", { paths: [hidden] })).status).toBe(403)
   expect((await restore(hidden)).status).toBe(403)
   const reply = await (await restore(path)).json()
   expect(reply.success, JSON.stringify(reply)).toBe(true)
   expect(writes).toHaveLength(1)
+  const poll = () => host.dispatch(request("restore-backup/progress", { progressId }))
+  options.tenants = () => [tenant, target]
+  expect((await (await poll()).json()).results).toMatchObject([{ path }])
+  options.read.mockResolvedValue(status("viewer"))
+  expect((await poll()).status).toBe(404)
+})
+
+it("keeps early copy IDs visible to a drill using the legacy compliance folder", async () => {
+  const { startProgress, readProgress } = await import("../src/portal/lib/policies/restore-progress")
+  const { gate, options } = setup("restoreOperator")
+  const progressId = randomUUID()
+  const legacy = folder + "/DeviceCompliancePolicies/legacy.json"
+  const drill: ExecutionMetadata = {}, restore: ExecutionMetadata = {}
+  const body = { tenantId: tenant, backupId: folder, progressId }
+  expect(await gate.guard(request("recovery-drill", { ...body, action: "run", paths: [legacy] }), undefined, drill)).toBeNull()
+  const inner = request("restore-backup", { ...body, restoreType: "selective", selectedPolicies: [{ path: legacy }] })
+  expect(await executionMetadata.run(drill, () => gate.guard(inner, undefined, restore))).toBeNull()
+  const created = { path: legacy, policyId: randomUUID() }
+  executionMetadata.run(restore, () => startProgress(progressId, 1)).created.push(created)
+  expect(executionMetadata.run(drill, () => readProgress(progressId))?.created).toEqual([created])
+  options.read.mockResolvedValue(status("restoreOperator", ["intune"]))
+  const poll: ExecutionMetadata = {}
+  await gate.guard(request("restore-backup/progress", { progressId }), undefined, poll)
+  expect(executionMetadata.run(poll, () => readProgress(progressId))).toBeUndefined()
+})
+
+it("hides unowned, reused and cross-tenant progress unless every participant is authorized", async () => {
+  const { startProgress, readProgress } = await import("../src/portal/lib/policies/restore-progress")
+  const { gate, options } = setup("restoreOperator", ["intune"])
+  const progressId = randomUUID()
+  const host = new ApiHost({ routes: { "/api/restore-backup/progress": await import("../src/portal/app/api/restore-backup/progress/route") },
+    guard: (req, meta) => gate.guard(req, meta.trigger, meta) })
+  const poll = () => host.dispatch(request("restore-backup/progress", { progressId, tenantId: tenant, paths: [path] }))
+  startProgress(progressId, 1)
+  expect((await poll()).status).toBe(404)
+  const body = { tenantId: tenant, restoreType: "selective", selectedPolicies: [{ path }], targetTenants: [{ tenantId: target }] }
+  const meta: ExecutionMetadata = {}
+  options.read.mockResolvedValue(status("restoreOperator", ["intune"]))
+  expect(await gate.guard(request("restore-backup", body), undefined, meta)).toBeNull()
+  executionMetadata.run(meta, () => startProgress(progressId, 1)).current = "Private file"
+  expect((await (await poll()).json()).current).toBe("Private file")
+  const drill: ExecutionMetadata = {}
+  await gate.guard(request("recovery-drill", { tenantId: tenant, targetTenants: body.targetTenants, paths: [path], action: "run" }), undefined, drill)
+  expect(executionMetadata.run(drill, () => readProgress(progressId))?.current).toBe("Private file")
+  options.read.mockImplementation(async id => status("restoreOperator", [id === target ? "entra" : "intune"]))
+  expect((await poll()).status).toBe(404)
+  options.read.mockRejectedValue(new Error("offline"))
+  expect((await poll()).status).toBe(404)
+  startProgress(progressId, 1)
+  expect(executionMetadata.run(drill, () => readProgress(progressId))).toBeUndefined()
 })
 
 it("admits brokered readers, scoped documentation, Intune workflows and the internal safety backup only", async () => {

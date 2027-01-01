@@ -173,7 +173,7 @@ export function BarList({ items }: { items: { label: string; value: number }[] }
           </div>
           <div className="tv-bar-track h-2.5 overflow-hidden rounded-full bg-gray-100">
             <div
-              className={cn("h-full rounded-full", tints[index % tints.length])}
+              className={cn("h-full rounded-full", tints[Math.min(index, tints.length - 1)])}
               style={{ width: item.value > 0 ? `${Math.max(3, (item.value / max) * 100)}%` : "0%" }}
             />
           </div>
