@@ -24,9 +24,10 @@ export interface FetchBridgeOptions {
   /**
    * Throws when `tenant` may not be used (license check). Runs for every client
    * credentials token request, delegated or not, and for every request to a tenant's
-   * local backup store, so no path skips licensing.
+   * local backup store, so no path skips licensing. `use` is "backup-read" for a read of the
+   * local store and for a storage token, and absent for everything else.
    */
-  authorizeTenant?: (tenant: string) => unknown
+  authorizeTenant?: (tenant: string, use?: "backup-read") => unknown
   authorizeRequest?: (url: URL, input: RequestInfo | URL, init: RequestInit | undefined, tenant: string | null) => Promise<void | RequestAuthorization>
   authorizeResource?: (tenant: string, scope: string) => void
   bindOwnClientCredentials?: (tenant: string, clientId: string, scope: string, token: string, expiresIn?: number) => void
@@ -72,7 +73,8 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
       const localAccount = options.handleLocalBlob ? localAccountFromUrl(url) : null
       if (options.handleLocalBlob && localAccount) {
         try {
-          await options.authorizeTenant?.(localAccount.slice(LOCAL_STORAGE_PREFIX.length))
+          const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+          await options.authorizeTenant?.(localAccount.slice(LOCAL_STORAGE_PREFIX.length), method === "GET" || method === "HEAD" ? "backup-read" : undefined)
         } catch (error) {
           const message = (error instanceof Error ? error.message : String(error)).replace(/[<>&]/g, "")
           return new Response(
@@ -103,7 +105,7 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
           const tenant = decodeURIComponent(tokenPath[1])
           if (form.get("grant_type") === "client_credentials") {
             try {
-              await options.authorizeTenant?.(tenant)
+              await options.authorizeTenant?.(tenant, form.get("scope") === "https://storage.azure.com/.default" ? "backup-read" : undefined)
             } catch (error) {
               return tokenError(403, "unauthorized_client", error)
             }

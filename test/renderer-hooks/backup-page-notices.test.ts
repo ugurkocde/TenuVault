@@ -9,6 +9,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 
 const state = vi.hoisted(() => ({ warnings: [] as string[], tenant: 0, damagedFiles: 3, sealed: 0, refresh: (() => Promise.resolve("updated")) as () => Promise<string> }))
 const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "", loading: false, unread: undefined as string[] | undefined, retention: { days: 30 } as Record<string, number> }))
+const licenseState = vi.hoisted(() => ({ status: null as { tenants: never[]; backupsReadOnlyTenantIds: string[] } | null }))
 const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn() }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(downloadState.search), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenants = vi.hoisted(() => [
@@ -23,7 +24,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   },
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
+vi.mock("@desktop/lib/license", () => ({ tenantLicense: () => undefined, useTenantPlan: () => null, useLicense: () => ({ status: licenseState.status, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { ...backups, retention: async () => downloadState.retention } } }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ warnings: state.warnings, unread: downloadState.unread, backups: downloadState.rows, loading: downloadState.loading, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
@@ -47,6 +48,7 @@ afterEach(() => {
   downloadState.retention = { days: 30 }
   downloadState.unread = undefined
   state.damagedFiles = 3
+  licenseState.status = null
   vi.unstubAllGlobals()
 })
 
@@ -62,6 +64,20 @@ describe("Backup Details", () => {
     const button = (label: string) => [...container.querySelectorAll("button")].find(node => node.textContent?.trim() === label)
     return { container, button, render }
   }
+
+  it("offers only browsing and download for a tenant whose license ended", () => {
+    licenseState.status = { tenants: [], backupsReadOnlyTenantIds: [tenants[0]!.credentials.tenantId] }
+    const { container, button, render } = renderBackup()
+    expect(container.textContent).toContain("This tenant's backups are read-only because its license ended.")
+    expect(button("Download")!.disabled).toBe(false)
+    expect(button("Restore from this backup")!.disabled).toBe(true)
+    expect(button("Run Backup")!.disabled).toBe(true)
+    // Another tenant is not affected.
+    state.tenant = 1
+    render()
+    expect(container.textContent).not.toContain("read-only because its license ended")
+    expect(button("Run Backup")!.disabled).toBe(false)
+  })
 
   it("marks the monthly and yearly copies on the timeline", async () => {
     const { container, render } = renderBackup()
