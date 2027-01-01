@@ -5,6 +5,7 @@ import { POST as logsRoute } from '../src/portal/app/api/audit/logs/route'
 import { POST as statsRoute } from '../src/portal/app/api/audit/stats/route'
 import { POST as exportRoute } from '../src/portal/app/api/audit/export/route'
 import { NextRequest } from '../src/main/api/next-server-shim'
+import { HistoryTransportError } from '../src/shared/managed-access'
 const tenantId = '11111111-1111-1111-1111-111111111111'
 const dates = { startDate: new Date('2026-10-01T00:00:00Z'), endDate: new Date('2026-10-01T23:59:59.999Z') }
 const service = () => new AuditStorageService({ storageAccountName: 'bounded-store', accessToken: 'test' })
@@ -66,6 +67,54 @@ it('bounds legacy reads and reuses unchanged daily files without truncating expo
   expect(await service().queryLogs({ ...dates, limit: 20 })).toHaveLength(20)
   expect(world.stats().reads).toBe(100)
   expect(await service().queryAllLogs(dates)).toHaveLength(100)
+})
+
+it.each([false, true])('reports a malformed audit file without losing valid history or exports (indexed=%s)', async indexed => {
+  const { events } = fixture(indexed)
+  Reflect.deleteProperty(events[99]!, 'resource')
+  const request = (extra: object) => new NextRequest('http://tenuvault.internal/api/audit/test', {
+    method: 'POST', body: JSON.stringify({ tenantId, appId: 'app', clientSecret: 'test', storageAccountName: 'bounded-store', ...extra }),
+  })
+  const page = await logsRoute(request({ filter: { ...dates, limit: 1 } }))
+  expect(page.status).toBe(200)
+  expect(await page.json()).toMatchObject({ data: [{ id: events[98]!.id }], Coverage: { unreadableFiles: 1 } })
+  const exported = await exportRoute(request({ exportOptions: { format: 'json', filter: dates } }))
+  expect(exported.status).toBe(200)
+  const { logs, Coverage } = await exported.json()
+  expect(Coverage.unreadableFiles).toBe(1)
+  expect(logs.map((row: AuditLogEntry) => row.id)).toEqual(events.slice(0, 99).reverse().map(row => row.id))
+})
+
+it.each(['event', 'details', 'unassigned'])('propagates a service transport failure reading %s even with gap reporting enabled', async path => {
+  const failure = new Error('Fetch failed', { cause: new HistoryTransportError('Service unavailable') })
+  const storage = new AuditStorageService({ storageAccountName: 'shared', accessToken: 'test', fetch: async input => {
+    const url = new URL(String(input))
+    if (url.searchParams.get('comp') === 'list') return new Response('<Blob><Name>day.json</Name></Blob>')
+    if (path === 'details' && url.pathname.endsWith('/day.json')) return Response.json({ entries: [{ ...entry(0), job: { detailPages: 1 } }] })
+    throw failure
+  } })
+  storage.reportReadGaps = true
+  const query = path === 'unassigned' ? storage.unassignedHistory(0, 10) : storage.queryAllLogs({ ...dates, tenantId }, new Set())
+  await expect(query).rejects.toBe(failure)
+  expect(storage.auditRead.unreadable).toBe(0)
+})
+
+it('checks indexed event metadata even if the unassigned inventory cached the file first', async () => {
+  const event = entry(0)
+  let reads = 0
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.searchParams.get('comp') === 'list') return new Response(
+      `<Blob><Name>2026/10/01/audit-log-20261001-event-other.json</Name><Etag>v1</Etag><Metadata><audit_timestamp>${event.timestamp}</audit_timestamp><audit_entries>1</audit_entries></Metadata></Blob>`)
+    reads++
+    return Response.json({ entries: [event] })
+  })
+  expect(await service().unassignedHistory(0, 10)).toMatchObject({ rows: [], unreadable: 0 })
+  const storage = service()
+  storage.reportReadGaps = true
+  expect(await storage.queryAllLogs({ ...dates, tenantId }, new Set())).toEqual([])
+  expect(storage.auditRead.unreadable).toBe(1)
+  expect(reads).toBe(1)
 })
 
 it.each([

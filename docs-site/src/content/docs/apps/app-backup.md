@@ -7,7 +7,7 @@ faq:
   - question: "Do I need to choose an installer from my computer?"
     answer: "No. App Backup is intended to retrieve installer content from Intune. Selecting an existing local file is not an Intune backup. The manual attachment action has been removed."
   - question: "Can this build retrieve Windows or macOS installers from Intune?"
-    answer: "The Windows preview retrieves system-context Win32 installer content on a PC enrolled in the selected tenant. It requires Windows approval and an active Intune Administrator or Global Administrator session. The macOS preview requires a signed build and an enabled macOS capture policy. It waits for the Intune agent to deliver the selected file."
+    answer: "The Windows preview retrieves system-context Win32 installer content on a PC enrolled in the selected tenant. It requires Windows approval and an active Intune Administrator or Global Administrator session. The macOS preview requires a signed build that meets the capture policy's minimum version of 0.7.0. It waits for the Intune agent to deliver the selected file."
   - question: "Can I still export a file saved by an earlier version?"
     answer: "Yes. Earlier administrator-selected files remain available as legacy local archives. You can export them offline with the matching recovery key, but they are not captured Intune backups and cannot be used for restore."
   - question: "Can App Backup restore apps?"
@@ -62,9 +62,9 @@ For macOS apps, **Details** shows the committed content version and installer si
 
 ## Back up a macOS installer
 
-The macOS preview is pending activation of the signed capture policy. While the service cannot issue a macOS approval, **Start backup** reports that capture is unavailable. Browsing, script downloads and export stay available.
+The [signed capture policy](/security/data-flows/#capture-check) requires **TenuVault 0.7.0 or later** for the macOS preview. A `0.7.0-nightly` build is earlier than 0.7.0. On those builds, **Start backup** asks you to update before it checks the Mac or requests administrator approval. You can still browse apps, download scripts and export existing backups.
 
-When enabled, use a signed TenuVault build on macOS 13 or later with the Microsoft Intune agent installed. Connect your own app registration with delegated `DeviceManagementApps.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All` and `User.Read`. Sign in as an active Intune Administrator or Global Administrator. TenuVault checks the local enrollment and matches the Mac to one managed device in the selected tenant.
+Use a signed TenuVault build on macOS 13 or later with the Microsoft Intune agent installed. Connect your own app registration with delegated `DeviceManagementApps.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All` and `User.Read`. Sign in as an active Intune Administrator or Global Administrator. TenuVault checks the local enrollment and matches the Mac to one managed device in the selected tenant.
 
 1. Choose a PKG or DMG app with one committed installer up to 2 GiB. Start backup **before** the next download.
 2. Review the selected app and tenant. Allow TenuVault to register its signed helper on first use. If macOS requests approval, enable TenuVault in **System Settings → General → Login Items & Extensions** and retry. Each job requires local administrator authorization.

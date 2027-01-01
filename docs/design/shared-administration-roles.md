@@ -1,17 +1,17 @@
 # Roles and shared configuration for the Windows Backup Service
 
-Status: accepted design for the release after 0.7.0. It extends [shared administration](shared-administration-and-backup-destinations.md). There is one service per tenant and Windows computer. No settings leave the computer and nobody shares an interactive account.
+TenuVault 0.7.0 includes role-based access for [shared administration](shared-administration-and-backup-destinations.md). There is one service per tenant and Windows computer. Role assignments stay on the computer and each operator uses their own account.
 
 ## Two access modes
 
 | Mode | Who can connect | Rights |
 | --- | --- | --- |
-| `operators` (0.7.0 behavior) | Members of the one operator group | Everything, including recovery key export |
+| `operators` | Members of the one operator group | Everything, including recovery key export |
 | `roles` | Principals with at least one assignment | Only what their assignments allow |
 
 An update never changes the mode. An elevated host administrator turns roles on with the installer script. No desktop action can turn them on or off.
 
-The service command line is the only record of the mode. The host requires the exact argument count, so a 0.7.0 host refuses a `roles` command line. `TenuVault.Service.exe mode <tenant>` prints `none`, `operators` or `roles` from the service registration and works for every local user.
+The service command line is the only record of the mode. Older nightly hosts that predate role support refuse the extra `roles` argument. `TenuVault.Service.exe mode <tenant>` prints `none`, `operators` or `roles` from the service registration and works for every local user.
 
 ## Database compatibility
 
@@ -94,7 +94,7 @@ In `roles` mode the main process checks each request for that tenant before it s
 - Rights come from the service and are cached for at most 15 seconds. Restores, exports and access edits always ask again. If the service is unavailable, governed actions stop with a clear message. **Disconnect does not lift enforcement.**
 - Existing Microsoft permission checks, restore safeguards, license gates and tenant isolation run as before. A role only ever removes rights.
 - Backup reads for the service's account go through the service. One readable workload is sufficient for brokered history. The service omits other folders from inventory and comparison coverage. Personal local backups of the profile stay available beside shared history with the same workload filtering. A different Azure account still needs both workloads for whole-backup reads because it bypasses the broker. The shared retention value applies to the service's account, and no cleanup runs while it is unknown.
-- `operators` and `none` keep the 0.7.0 behavior. macOS, lab builds and standalone profiles never call the service.
+- Role checks apply only in `roles` mode. macOS, lab builds and standalone profiles never call the service.
 
 The main process binds a change set’s mandatory safety backup to the authorized tenant and workloads. It checks restore rights again at engine start, limits the selected services and disables retention cleanup for that backup. A storage write failure stops the change. Neither the renderer nor manual backup requests can grant this permission.
 
@@ -106,7 +106,7 @@ A temporary outage disables open shared settings forms while keeping their draft
 | --- | --- |
 | `-EnableRoles -AdministratorGroup <group>` with install options | New installation in `roles` mode. Reinstallation over saved roles adds the named Administrator group as an audited reset and retains existing assignments |
 | `-EnableRoles -AdministratorGroup <group>` on an existing service | Shows the change, asks for confirmation, then switches |
-| add `-KeepOperatorAccess` | Also gives the previous operator group all five roles, both workloads and both sensitive permissions, which equals its 0.7.0 rights |
+| add `-KeepOperatorAccess` | Preserves the previous operator group's access by granting all five roles, both workloads and both sensitive permissions |
 | `-ResetAccess -AdministratorGroup <group>` | Break glass: adds the group as Administrator, keeps other assignments and records the reset |
 
 Without `-KeepOperatorAccess` the previous group loses access until an Administrator assigns roles. The switch removes the group's read right on the local backup folder. It stops the service, changes the registration, starts it and runs the health check. A failure restores the previous registration, access rules and database. Before a switch or reinstall, the installer verifies copies of the deployment, service key, encrypted state and SQLite database including its sidecars. It checks the restored files again on rollback. A worker started in `operators` mode refuses a database that has roles.

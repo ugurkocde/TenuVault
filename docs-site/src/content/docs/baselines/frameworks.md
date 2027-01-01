@@ -62,6 +62,8 @@ Inactivity checks accept a positive configured timeout. They cannot establish wh
 
 ## What your plan includes
 
+<!-- nightly-0.7 -->
+
 | | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Compare with the UK NCSC Device Security Guidance Windows pack | Yes | Yes | Yes |
@@ -76,7 +78,7 @@ Inactivity checks accept a positive configured timeout. They cannot establish wh
 | Read saved CIS results and roll back applied changes | Yes | Yes | Yes |
 | Create missing settings from a policy-pack comparison | Yes | Yes | Yes |
 
-The ten Community native comparisons listed above, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS reports require Pro or Enterprise. Enterprise includes fixes and assignment management. Existing Pro terms with remediation retain it until renewal. CIS Controls is not available yet on any plan.
+The ten Community native comparisons listed above, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS reports require Pro or Enterprise. Enterprise includes fixes and assignment management. See [existing Pro terms](/licensing/#existing-pro-and-msp-subscriptions) for earlier licenses. CIS Controls is not available yet on any plan.
 
 Every report and export is built on this device from the saved comparison or assessment, without reading the tenant again. It names the tenant, framework, version and profile, the assessed scope, the collection date, the supported coverage, what stayed unknown and the limitations, and states that it does not certify the tenant and does not prove device enforcement. Secrets, tokens and credentials are redacted. You choose where the file is saved; nothing is uploaded.
 

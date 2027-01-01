@@ -52,8 +52,8 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Intune.** Back up policies, scripts and enrollment settings, including Defender settings you manage in Intune, with their assignments where supported. Restore eligible policies and review dependencies before copying them to another tenant. See [Intune coverage](https://docs.tenuvault.com/backups/intune/).
 - **[CIS Benchmarks](https://docs.tenuvault.com/baselines/cis-benchmarks/).** Community shows a preview and a sample report. Pro and Enterprise include assessments at all available Levels, evidence, manual steps, exports, trends, owners, due dates and exceptions. Enterprise adds reviewed fixes, assignments, automatic re-checks and portfolio results. Existing Pro subscriptions with remediation retain it through the current term. Saved results and rollback remain available on every plan.
 - **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and Enterprise.
-- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and Enterprise, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
-- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and Enterprise, keep a recovery copy in a separate folder, on a network share or in Amazon S3. Folder copies use TenuVault encryption. New S3 destinations default to readable JSON with optional TenuVault encryption.
+- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and Enterprise, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out. Choose a trusted operator group or [assign roles](https://docs.tenuvault.com/getting-started/service-roles/) per tenant and workload.
+- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and Enterprise, keep a recovery copy in a separate folder, on a network share or in Amazon S3. TenuVault encrypts folder and network copies and defaults to encryption for new S3 destinations. Readable JSON is optional for S3.
 - **[Tenant documentation](https://docs.tenuvault.com/tenant-documentation/).** Create a PDF or editable Word document from live Microsoft Intune and Microsoft Entra ID settings on Community, Pro and Enterprise, even before your first backup. Pro and Enterprise include branding, [backup comparisons and scheduled local reports](https://docs.tenuvault.com/reports/). Enterprise adds a separate evidence ZIP per tenant for a selected period.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
@@ -83,8 +83,8 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
   protected by Windows DPAPI or the macOS Keychain), or in your own Azure storage account, where
   Azure encrypts them at rest and your role assignments decide which admins share them.
   Admins who share backups in that account can also read the shared audit history if their
-  tenant has audit trail access. They can hand over settings with an
-  [exported settings file](https://docs.tenuvault.com/settings/#import-and-export).
+  tenant has audit trail access. They can opt in to [Azure settings sync](https://docs.tenuvault.com/getting-started/multiple-admins/#sync-backup-choices-between-computers)
+  to share backup choices or hand over an [exported settings file](https://docs.tenuvault.com/settings/#import-and-export).
 
 ## Frequently asked questions
 
@@ -286,7 +286,8 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
 subscribed quantity. Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
 Enterprise includes the [audit trail and Intune audit archive](https://docs.tenuvault.com/audit-log/).
-Existing Pro keys retain both features unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Every plan records operations. Without trail access, Recent activity shows up to five recent backups.
+[Earlier Pro licenses](https://docs.tenuvault.com/licensing/#existing-pro-and-msp-subscriptions) retain audit access and CIS fixes through the qualifying subscription term or, for one-time and manually issued licenses, for 12 months from issue. Every plan records operations. Without trail access, Recent activity shows up to five recent backups.
+Paid access can continue offline for up to 14 days after the last successful license check.
 The features each plan includes are defined in
 `src/shared/plans.ts`. Pro and Enterprise are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
 (Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
