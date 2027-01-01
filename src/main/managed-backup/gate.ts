@@ -5,7 +5,7 @@ import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { ACCESS_ERRORS, can, assignableSid, entraSid, entraObjectId, WORKLOADS, workloadsForFolder, workloadsForSelection,
+import { ACCESS_ERRORS, can, assignableSid, entraSid, entraObjectId, safeHistoryPath, WORKLOADS, workloadsForFolder, workloadsForSelection,
   type EffectiveAccess, type Permission, type Principal, type Workload } from "../../shared/managed-access"
 import { compatibleService, type ManagedStatus } from "../../shared/managed-backup"
 import type { ServiceSelection } from "../../shared/services/modules"
@@ -64,7 +64,7 @@ interface Options {
 const scoped = new Set<Permission>(["history.read", "raw.export", "restore", "backup.run", "schedule.edit"])
 const freshRules = new Set<Rule>(["restore", "restore+config.edit", "raw.export", "recovery.key", "access.manage"])
 const pathFolder = (path: unknown) => {
-  if (typeof path !== "string" || /[%\\?#]/.test(path)) return ""
+  if (typeof path !== "string" || !safeHistoryPath(path, !isLargeBackup(path))) return ""
   const [backup, folder, file, extra] = path.split("/")
   return isBackupName(backup) && file?.endsWith(".json") && extra === undefined ? folder ?? "" : ""
 }

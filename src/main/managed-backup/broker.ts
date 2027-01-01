@@ -11,7 +11,7 @@ import { backupBlobName, backupContainer, LARGE_BACKUP_CONTAINER, logicalBackupN
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
 import { blobPath } from "../../shared/security"
-import { can, WORKLOADS, workloadsForFolder, type HistoryFile, type HistoryPage, type HistoryRequest, type Rights } from "../../shared/managed-access"
+import { can, safeHistoryPath, WORKLOADS, workloadsForFolder, type HistoryFile, type HistoryPage, type HistoryRequest, type Rights } from "../../shared/managed-access"
 import { MAX_WORKER_REPLY_BYTES } from "../../shared/managed-backup"
 import { fingerprint, indexEntry, projectSnapshot } from "./projection"
 import { LEGACY_FOLDERS } from "../../shared/intune/scope"
@@ -21,8 +21,6 @@ const audit = "audit-logs"
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex")
 const deny = (): never => { throw new ServiceError("denied") }
 const invalid = (): never => { throw new ServiceError("unverified") }
-const safe = (path: string) => typeof path === "string" && path.length <= 1024 && !/[\\%?#:]/.test(path) &&
-  path.split("/").every(part => !!part && part !== "." && part !== ".." && !/[. ]$/.test(part) && ![...part].some(c => c.charCodeAt(0) < 32))
 // Only decoding and validation failures are file damage. Keep transport errors outside this boundary.
 function decode<T>(work: () => T): T {
   try { return work() } catch { return invalid() }
@@ -321,7 +319,9 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         if (!id.includes("/") || !type || type.startsWith("_") || typeof item?.file !== "string" ||
           item.file.includes("/") || !item.file.endsWith(".json") || !item.sha256) return invalid()
         const path = type + "/" + item.file
-        if (!safe(path) || paths.has(path)) return invalid()
+        const name = record.BackupFolder + "/" + path
+        // The length limit applies to the path inside the backup folder.
+        if (!safeHistoryPath(name, container === BACKUP_CONTAINER, 1024 + name.length - path.length) || paths.has(path)) return invalid()
         paths.add(path)
       }
       const indexes = decode(() => largeIndexes(record))
@@ -352,7 +352,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
     try {
       if (operation === "list") {
         const { prefix = "", delimiter, marker } = query
-        if (typeof prefix !== "string" || (prefix && !safe(prefix.replace(/\/$/, ""))) || (delimiter !== undefined && delimiter !== "/")) deny()
+        if (typeof prefix !== "string" || (prefix && !safeHistoryPath(prefix.replace(/\/$/, ""))) || (delimiter !== undefined && delimiter !== "/")) deny()
         const key = JSON.stringify([actor, container, prefix, delimiter, rightsKey(rights)])
         const cursor = marker ? markers.get(marker) : undefined
         if (marker && (!cursor || cursor.actor !== actor)) return { retry: "expired" }
@@ -422,7 +422,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
           const group = await Promise.all(rows.splice(0, 4).map(async row => {
             const { name, prefix: directory } = row
             const path = directory ? name.slice(0, -1) : name
-            if (!safe(path) || !name.startsWith(prefix)) return
+            if (!safeHistoryPath(path, !directory && container === BACKUP_CONTAINER) || !name.startsWith(prefix)) return
             if (container === audit) {
               if (directory || !auditName(name)) return
               try { return await auditFile(name, true) ? row : undefined }
@@ -467,7 +467,7 @@ export function historyBroker(tenant: string, account: string, fetcher: typeof f
         markers.set(id, { actor, key, marker: next, remaining: rows, lastUnresolved })
         return { ...result, marker: id }
       }
-      if (operation !== "get" || !safe(query.name)) return deny()
+      if (operation !== "get" || !safeHistoryPath(query.name, container === BACKUP_CONTAINER)) return deny()
       const { name, offset = 0 } = query
       const transferKey = (digest: string) => JSON.stringify([account, container, actor, rightsKey(rights), name, digest])
       const chunk = (bytes: Buffer, digest: string, redacted: boolean) => {

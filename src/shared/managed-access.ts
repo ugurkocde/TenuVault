@@ -46,6 +46,19 @@ export function workloadsForFolder(folder: string): readonly Workload[] {
   return id ? [id === "intune" ? "intune" : "entra"] : WORKLOADS
 }
 
+// Only ordinary item filenames come from display names. Treat them as literal
+// blob names: every URL caller encodes "%" and "#" per segment and decodes once.
+export function safeHistoryPath(path: string, allowItemFile = false, maxLength = 1024) {
+  if (typeof path !== "string" || path.length > maxLength || /[\\?:]/.test(path) || [...path].some(c => c.charCodeAt(0) < 32)) return false
+  const parts = path.split("/")
+  return parts.every((part, index) => {
+    if (!part || /[. ]$/.test(part)) return false
+    if (!/[%#]/.test(part)) return true
+    return allowItemFile && parts.length === 3 && index === 2 && !parts[1]!.startsWith("_") &&
+      parts[1] !== "AuditEvents" && part.endsWith(".json")
+  })
+}
+
 export function workloadsForSelection(selection: ServiceSelection = DEFAULT_SELECTION): readonly Workload[] {
   if (!selection.services.length || selection.services.some(id => !["intune", "entra", "conditionalAccess"].includes(id))) return WORKLOADS
   return WORKLOADS.filter(id => selection.services.some(module => (module === "conditionalAccess" ? "entra" : module) === id))
