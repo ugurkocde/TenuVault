@@ -342,6 +342,24 @@ it("coalesces reads, isolates missing and invalid files, rechecks manifests and 
   expect(compareObjects(...serviceComparison(true, { password: REDACTED }, { password: "value" }))).toEqual([])
 })
 
+it.each(["Failed", "Cancelled", "Success"])("preserves the shared ordinary %s result when a missing companion makes the run incomplete", async Status => {
+  const { broker, files } = historyFixture()
+  const manifest = JSON.parse(files.get(folder + "/metadata.json")!)
+  files.set(folder + "/metadata.json", JSON.stringify({ ...manifest, Status, CompanionBackup: "backup-large-2026-04-04-010101" }))
+  const { gate } = setup()
+  const history = sharedHistory(gate, () => async query => broker(query, (await gate.status(tenant))!.rights!, tenant))
+  const host = new ApiHost({ routes: { "/api/list-backups": list }, guard: input => gate.guard(input),
+    beforeRoute: (_req, _body, meta) => { meta.brokerCredential = true } })
+  const network = async (): Promise<never> => { throw new Error("No direct access") }
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req), fetch: network, getDelegatedToken: network })
+  vi.stubGlobal("fetch", bridge)
+  const response = await bridge(request("list-backups", { tenantId: tenant, storageAccountName: account, appId: tenant,
+    clientSecret: DELEGATED_CLIENT_SECRET, subscriptionId: "local", resourceGroupName: "local", summary: true }))
+  const [row] = (await response.json()).backups
+  expect(row).toMatchObject({ id: folder, shared: true, status: "incomplete", counts: { [type]: 1 } })
+  expect(row.ordinaryStoppedEarly).toBe(Status === "Success" ? undefined : true)
+})
+
 it("serves real list, compare and restore preview routes through the bridge without Azure credentials", async () => {
   const { broker, files } = historyFixture()
   const { gate, options } = setup()

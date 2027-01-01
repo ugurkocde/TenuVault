@@ -110,6 +110,32 @@ describe("Backup Details and coverage", () => {
     expect(labels({ status: "Running" })).toEqual([])
   })
 
+  it.each([
+    ["Failed", true, false],
+    ["Cancelled", true, false],
+    ["Success", true, true],
+    ["Failed", false, true],
+    ["Cancelled", false, true],
+  ] as const)("sets ordinary and inventory Browse for %s with shared=%s", (status, shared, visible) => {
+    const counts = { DeviceConfigurations: 12, Groups: 84 }
+    const page = renderBackup(backup({ status, shared, counts, companionId: "backup-large-1" }))
+    const labels = [...page.querySelectorAll('button[aria-label^="Browse "]')].map(button => button.getAttribute("aria-label"))
+    expect(labels).toEqual(visible ? ["Browse Groups", "Browse device configuration profiles"] : [])
+  })
+
+  it("hides only ordinary Browse when the ordinary manifest stopped early in a mixed shared run", () => {
+    const mixed = { shared: true, status: "incomplete", largeProblems: [{ folder: "Groups", reason: "Missing companion" }] }
+    const browse = 'button[aria-label="Browse device configuration profiles"]'
+    expect(renderBackup(backup({ ...mixed, ordinaryStoppedEarly: true })).querySelector(browse)).toBeNull()
+    expect(renderBackup(backup(mixed)).querySelector(browse)).not.toBeNull()
+    const savedGroups = renderBackup(backup({
+      shared: true, status: "CompletedWithWarnings", ordinaryStoppedEarly: true,
+      counts: { DeviceConfigurations: 12, Groups: 84 }, companionId: "backup-large-1",
+    }))
+    expect(savedGroups.querySelector(browse)).toBeNull()
+    expect(savedGroups.querySelector('button[aria-label="Browse Groups"]')).not.toBeNull()
+  })
+
   it("offers Browse only for the workloads whose history the role can read", () => {
     const counts = { DeviceConfigurations: 12, ConditionalAccessPolicies: 3 }
     const browse = () => [...renderBackup(backup({ counts, scope: { included: Object.keys(counts), excluded: [], description: "Selected" } })).querySelectorAll("button")]

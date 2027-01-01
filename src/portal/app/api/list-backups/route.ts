@@ -17,7 +17,7 @@ import { backupChangeSearch, comparable, summarize, type BackupFingerprint, type
 import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { mapLimit } from "../../../../shared/map-limit"
 import { MetadataCache } from "~/lib/storage/metadata-cache"
-import { manifestStatus } from "../../../../shared/intune/backup-status"
+import { manifestStatus, stoppedEarly } from "../../../../shared/intune/backup-status"
 import { manifestCoverage } from "../../../../shared/backup-outcomes"
 import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
 import { isLegacyOtherTenantError, isLegacySealedError } from "../../../../shared/legacy-sealed"
@@ -205,6 +205,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   return {
     id: name,
     ...(metadataResult.shared && { shared: true }),
+    ...(metadataResult.shared && !isLargeBackup(name) && metadata && stoppedEarly(manifestStatus(metadata)) && { ordinaryStoppedEarly: true }),
     redacted: undefined as boolean | undefined,
     name,
     timestamp,

@@ -6,6 +6,7 @@ import { toast } from "@desktop/lib/toast"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { LEGACY_COMPARISON_NOTICE } from "../../../../shared/intune/backup-read-coverage"
+import { stoppedEarly } from "../../../../shared/intune/backup-status"
 
 import { BackupCoverage, BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { COVERAGE_ISSUE_TEXT, groupBackupCoverage } from "../../../../shared/services/backup-coverage"
@@ -806,12 +807,14 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       }
     }),
   }))
+  const canBrowseBackup = !unavailable && !(backup.shared && stoppedEarly(backup.status))
+  const canBrowseOrdinary = canBrowseBackup && !(backup.shared && backup.ordinaryStoppedEarly) && kind !== "running"
   // Directory objects are saved in their own index instead of the manifest, and only a complete index can be listed.
-  const canBrowseInventory = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && !unavailable
+  const canBrowseInventory = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && canBrowseBackup
     && Boolean(backup.largeInventory || backup.companionId) && !unread.has(type.folder) && !leftOut(type.folder)
   const { reason } = useTenantAccess(String(credentials.tenantId))
   const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => !reason("history.read", workloadsForFolder(type.folder))
-    && (type.volume === "large" ? canBrowseInventory(type) : type.count > 0 && !unavailable && kind !== "running")
+    && (type.volume === "large" ? canBrowseInventory(type) : type.count > 0 && canBrowseOrdinary)
   const browsable = groups.flatMap(group => group.areas.flatMap(area => area.rows.filter(canBrowse)))
   const savedType = browsable.find(type => type.folder === browsing && type.volume !== "large")
   const failed = new Set(backup.failedTypes ?? [])
