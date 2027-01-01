@@ -1,4 +1,4 @@
-import { enrollmentOff } from "./enrollment-scope"
+import { enrollmentEarlier, enrollmentOff, pendingEnrollmentProgress } from "./enrollment-scope"
 import { restoreTenantKey } from "./restore-tenant-key"
 import { isProxyAuthResponse } from "../api/network-error"
 import { DirectoryRetryPersistenceError, DirectoryWriteUncertainError, persistDirectoryRetry, waitForDirectoryRetry } from "./directory-retry"
@@ -254,13 +254,16 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
         if (entry.state === "uncertain") {
           // Neither absence nor repeated old values prove an unanswered write failed: Graph may be eventually consistent.
           // Only a matching read-back can settle it. Confirmed throttles never enter this path.
+          // A failed read must never repeat an earlier observation that enrollment is still off.
+          const enrollmentProgress = pendingEnrollmentProgress(entry)
+          if (enrollmentProgress) entry.reason = enrollmentProgress()
           let matches = step.operation === "create" && !(directoryCreate(step) && entry.targetId) ? await io.findCreated(step, entry.sent!, signal) : [await io.read(step, entry.targetId, signal)].filter((item): item is Item => item !== null)
           if (directoryCreate(step) && !entry.targetId && matches.length === 1 && isGuid(matches[0]!.id)) {
             entry.targetId = matches[0]!.id; journal.save(run)
             matches = [await io.read(step, entry.targetId, signal)].filter((item): item is Item => item !== null)
           }
           if (matches.length !== 1 || !matchesSent(step, matches[0]!, entry.sent!) || directoryCreate(step) && (!isGuid(entry.targetId) || String(matches[0]!.id).toLowerCase() !== entry.targetId.toLowerCase())) {
-            entry.reason = "The unanswered write could not be uniquely reconciled. Review this item before continuing."
+            entry.reason = enrollmentProgress?.(matches[0]) ?? "The unanswered write could not be uniquely reconciled. Review this item before continuing."
             journal.save(run); continue
           }
           if (io.canReconcile?.(step, entry.targetId) === false) {
@@ -290,7 +293,7 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
         requireConfigurationApproval(step, run)
         const originBlock = restoreOriginBlocker(step.folder, run.origin)
         if (originBlock) throw new RestoreSafetyError(originBlock)
-        if (journal.hasEarlierUnanswered(run, step)) throw new RestoreSafetyError("An earlier restore has an unanswered write for this object. Resume that run before starting another.")
+        if (journal.hasEarlierUnanswered(run, step)) throw new RestoreSafetyError(step.enrollmentSources ? enrollmentEarlier : "An earlier restore has an unanswered write for this object. Resume that run before starting another.")
         const current = await io.read(step, entry.targetId ?? step.targetId ?? mapped, signal)
         if (restoreFingerprint(current) !== step.preview) {
           // A reviewed principal that no longer resolves may still be replicating after our own create.

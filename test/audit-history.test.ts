@@ -24,12 +24,12 @@ function entry(id: string, overrides: Partial<AuditLogEntry> = {}): AuditLogEntr
 }
 
 /** One storage account holding entries of this tenant, another tenant and an older unstamped entry. */
-function storage(entries: AuditLogEntry[]) {
+function storage(entries: unknown[]) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input))
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'storage-token' })
     if (url.searchParams.get('comp') === 'list') return new Response((!url.searchParams.get('prefix') || url.searchParams.get('prefix')!.includes('20260924'))
-      ? '<Blobs><Blob><Name>day.json</Name></Blob></Blobs><NextMarker></NextMarker>' : '<Blobs />')
+      ? '<Blobs><Blob><Name>day.json</Name><Etag>daily</Etag></Blob></Blobs><NextMarker></NextMarker>' : '<Blobs />')
     return Response.json({ entries })
   }))
 }
@@ -83,6 +83,50 @@ describe('own-operation history exports', () => {
 })
 
 describe('own-operation history routes', () => {
+  const request = (path: string, extra: object) => new NextRequest('http://tenuvault.internal/api/audit/' + path,
+    { method: 'POST', body: body(extra) })
+
+  it('searches and exports partial legacy labels without losing the recorded tenant or actor', async () => {
+    const { executionMetadata } = await import('../src/main/api/execution-metadata')
+    storage([...history(), {
+      ...entry('partial'), action: undefined, context: undefined,
+      resource: { type: 'backup', id: 'legacy-target' }, user: { tenantId: TENANT, name: 'Earlier admin' },
+    }])
+    const scope = { ...filter, searchQuery: 'LEGACY-TARGET' }
+    const expected = [{ id: 'partial', action: 'Restore Completed', user: { tenantId: TENANT, name: 'Earlier admin', email: '' } }]
+    const page = await queryLogs(request('logs', { filter: scope }))
+    expect(await page.json()).toMatchObject({ data: expected, Coverage: { unreadableFiles: 0, unassignedExcluded: 1 } })
+    const mcp = await executionMetadata.run({ trigger: 'mcp' }, () => queryLogs(request('logs', { filter: { ...filter, action: 'restore completed' } })))
+    expect(await mcp.json()).toMatchObject({ data: expected })
+    const byIp = await queryLogs(request('logs', { filter: { ...filter, ipAddress: 'unknown' } }))
+    expect(await byIp.json()).toMatchObject({ data: [{ id: 'mine' }], Coverage: { unreadableFiles: 0 } })
+    const exported = await exportLogs(request('export', { exportOptions: { format: 'json', filter: scope } }))
+    expect(await exported.json()).toMatchObject({ logs: expected, Coverage: { unreadableFiles: 0 } })
+    const summary = await stats(request('stats', { filter: scope }))
+    expect(await summary.json()).toMatchObject({ data: { totalEvents: 1 } })
+  })
+
+  it('counts a damaged daily file once and keeps valid rows isolated across history and exports', async () => {
+    const { AuditStorageService } = await import('../src/portal/lib/audit/storage')
+    storage([
+      { ...entry('bad-item'), job: { items: [null] } },
+      { ...entry('bad-items'), job: { items: {} } },
+      { ...entry('bad-stamp'), user: { tenantId: 123 } },
+      ...history(),
+    ])
+    for (const [tenantId, id] of [[TENANT, 'mine'], [OTHER, 'theirs']]) {
+      const page = await queryLogs(request('logs', { tenantId, filter }))
+      const coverage = { unreadableFiles: 1, unassignedExcluded: 1 }
+      expect(await page.json()).toMatchObject({ data: [{ id }], Coverage: coverage })
+      const exported = await exportLogs(request('export', { tenantId, exportOptions: { format: 'json', filter } }))
+      expect(await exported.json()).toMatchObject({ logs: [{ id }], Coverage: coverage })
+    }
+    const unassigned = await queryLogs(request('logs', { unassigned: true, filter }))
+    expect(await unassigned.json()).toMatchObject({ data: [{ id: 'legacy' }], unreadable: 1 })
+    const strict = new AuditStorageService({ storageAccountName: 'store', accessToken: 'test' })
+    await expect(strict.getStats({ tenantId: TENANT, ...filter })).rejects.toThrow('unavailable')
+  })
+
   it('lets a direct export return only this tenant, redacted, with the notice', async () => {
     storage(history())
     const response = await exportLogs(new NextRequest('http://tenuvault.internal/api/audit/export', { method: 'POST', body: body({ exportOptions: { format: 'json', filter, includeDetails: true } }) }))

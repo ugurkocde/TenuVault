@@ -18,7 +18,7 @@ TenuVault has three plans: Community, which is free, and the paid Pro and Enterp
 
 Community stores backups locally and requires no TenuVault account or license key. Pro adds daily backups to your own Azure storage and in-place restore. Enterprise includes Pro and lets you manage customer tenants, run bulk actions and maintain golden standards across tenants. Enterprise covers unlimited managed devices. The five-installation limit counts computers running TenuVault for each tenant.
 
-<!-- nightly-roles -->
+<!-- nightly-0.7 -->
 
 [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role) stay in force after Pro or Enterprise expires. Existing permissions still govern history, status, activity and access removal. Renew to grant access, change shared settings or run service backups.
 
@@ -28,7 +28,9 @@ Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older ver
 
 Only the displayed name changes. Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. Annual MSP keys retain five tenants or their existing quantity. Annual Pro subscriptions retain two tenants, including subscriptions bought by invoice. The usual [offline license checks](/licensing/manage/#how-license-checks-work) apply.
 
-These existing annual subscriptions do not renew automatically when the current term ends. Contact [support@tenuvault.com](mailto:support@tenuvault.com) before then to agree on new terms.
+Starting with 0.7.0, new Pro subscriptions include CIS Benchmarks assessments and reports. The audit trail, Intune audit archive and CIS fixes require Enterprise. Pro subscriptions bought before the [plan change](https://www.tenuvault.com/pricing) keep audit access and CIS fixes until the current term ends. Earlier one-time and manually issued Pro licenses keep both features for 12 months from the issue date.
+
+Monthly and yearly subscriptions bought online by card renew automatically unless you cancel or automatic renewal is already off. Check your [customer portal](/licensing/manage/#manage-your-subscription) for your renewal status. Yearly subscriptions paid by invoice do not renew automatically. We send a renewal quote before the term ends.
 
 ## Support and SLA
 
@@ -69,15 +71,19 @@ Trial keys that were emailed before tenant trials started keep their original en
 
 ## Buy a plan
 
-Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or on the **License** page. Pro uses self-service card checkout with monthly or yearly billing. Enterprise is billed yearly only. You pay at checkout and receive your license key by email. Payments are not refundable, so start with the free trial if you want to evaluate first.
+Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or on the **License** page. Choose monthly or yearly billing for Pro. Enterprise is billed yearly only. When you pay online, you receive your license key by email. Payments are not refundable, so start with the free trial if you want to evaluate first.
 
 Use an email address at checkout that should own billing and keep the key, such as a shared IT or finance mailbox. The key, billing records and the customer portal belong to that address, and the customer portal is where you see the full key again if it is lost (the app shows only its last four characters). Who enters the key does not matter: it is tied to the Microsoft tenant signed in to TenuVault, so a different admin can activate it.
 
-For Enterprise, you can request a quote and pay by invoice or purchase order. [Get a PDF quote](https://www.tenuvault.com/quote?plan=enterprise) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
+For yearly plans, get a PDF quote for [Pro](https://www.tenuvault.com/quote?plan=pro) or [Enterprise](https://www.tenuvault.com/quote?plan=enterprise). Send your purchase order or invoice request to [support@tenuvault.com](mailto:support@tenuvault.com). Ugurlabs UG sends an invoice payable by bank transfer.
 
 Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://www.tenuvault.com/nonprofits) or email [support@tenuvault.com](mailto:support@tenuvault.com).
 
 ## Features by plan
+
+<!-- nightly-0.7 -->
+
+This table describes TenuVault 0.7.0. In 0.6.6, Pro includes both audit log access and CIS fixes.
 
 | Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
@@ -90,6 +96,8 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | [Cloud backups](/backups/cloud/): scheduled backups that run in your own Azure Automation account | | Yes | Yes |
 | Backups encrypted on this device | Yes | Yes | Yes |
 | Backups in your own Azure storage account | | Yes | Yes |
+| [Azure settings sync](/getting-started/multiple-admins/#sync-backup-choices-between-computers) across desktop profiles | | Yes | Yes |
+| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) with a trusted operator group or [individual roles](/getting-started/service-roles/) | | Yes | Yes |
 | Send or retry [secondary copies](/settings/#secondary-copies) from desktop backups | | Yes | Yes |
 | Recover existing secondary copies | Yes | Yes | Yes |
 | Backup history | Up to 30 days | 7 days to 365 days, or forever | 7 days to 365 days, or forever |
@@ -139,7 +147,7 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
 :::note
-Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and the existing free framework comparisons and exports, including NIST CSF, ISO 27001 and SOC 2. Existing Pro keys retain the audit trail and Intune audit archive unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Without audit trail access, **Recent activity** shows up to five recent backups. Existing Pro subscriptions with CIS remediation keep it through the current term. Community shows a CIS Benchmarks preview and a sample report. Benchmark content and assessments require Pro or Enterprise. CIS Controls is not available yet on any plan.
+Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and the existing free framework comparisons and exports, including NIST CSF, ISO 27001 and SOC 2. See [existing Pro terms](#existing-pro-and-msp-subscriptions) for audit access and CIS fixes. Without audit trail access, **Recent activity** shows up to five recent backups. Community shows a CIS Benchmarks preview and a sample report. Benchmark content and assessments require Pro or Enterprise. CIS Controls is not available yet on any plan.
 :::
 
 TenuVault enforces these limits in the app itself, not just in the interface. When you try a feature your plan does not include, the app shows which plan includes it, for example: "Replacing items in place: included in TenuVault Pro and Enterprise. Upgrade on the License page." Features that need a higher plan are marked with a plan badge in the app. The badges in the sidebar follow the plan of the selected tenant once you are signed in to it. With no tenant selected, or a selected tenant you are not signed in to, they follow the license key on this computer, or Community without one. While a plan is still being checked, for example right after you sign in, no badge shows.
@@ -200,8 +208,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-[Get an Enterprise quote](https://www.tenuvault.com/quote?plan=enterprise) for your purchasing team. For help or an Enterprise invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
-You can ask questions there too. The link does not send tenant or account details.
+See [Buy a plan](#buy-a-plan) for yearly Pro and Enterprise quotes. For help or an invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com). The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has
 one day left and when it ends. Clicking opens the License page. Each notice appears at most once

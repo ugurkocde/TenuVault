@@ -11,7 +11,7 @@ description: Back up each tenant automatically, run backups even after quitting 
 | [Azure Automation runbook](/backups/cloud/) | The Automation account’s managed identity | No. No desktop computer needs to be on. | **Backup & Restore > Schedule > In Azure, no computer needed** |
 | [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | The Windows service account uses its own Backup Reader certificate. | No. The Windows computer must be on. | Install the service, then open **Settings > Storage and recovery > Shared administration**. |
 
-Nightly builds after 0.7.0 support [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role). A Backup Operator can use **Run now** and change the schedule. An Administrator can edit the schedule and scope. Running needs a separate Backup Operator assignment. Cover every workload in the shared policy.
+TenuVault 0.7.0 supports [Windows service roles](/getting-started/multiple-admins/#give-each-admin-a-role). A Backup Operator can use **Run now** and change the schedule. An Administrator can edit the schedule and scope. Running needs a separate Backup Operator assignment. Cover every workload in the shared policy.
 
 The desktop and Azure schedules create separate backups if you enable both. To switch to a shared Windows schedule, pause your personal schedule for that tenant first. Follow the [multiple admins guide](/getting-started/multiple-admins/) to install the service and give other operators access.
 

@@ -4,7 +4,7 @@ The guides use lossless WebP captures from the running Electron app. The 0.7.0 r
 
 ## Capture sources
 
-- Use Windows for every `shared-*.webp` figure. The disposable runner simulates the service for Contoso in both modes. It imports the protocol, schema versions and role permissions from the app. The example service and desktop both show a sample 0.7.1 nightly for the release after 0.7.0. It never installs a service or signs in.
+- Use Windows for every `shared-*.webp` figure. The disposable runner simulates the service for Contoso in both modes. It imports the protocol, schema versions and role permissions from the app. The screenshots show a sample 0.7.1 nightly. Both access modes are available starting in 0.7.0. The runner never installs a service or signs in.
 - The Mac mini supplied the welcome and licence key screens, connection methods, sign-in, storage choices and macOS updates.
 - The other captures use the same release renderer on Linux. Disposable profiles and fixture responses supply fictional tenants, identities, policies, Windows Backup Reader capabilities, histories, approvals, errors and results.
 - OpenIntuneBaseline uses the public GitHub catalog. Settings Explorer uses bundled data. No Microsoft sign-in, tenant change, backup, restore, deployment or notification delivery was needed for these captures. An example result or an empty assessment screen provides no evidence of a live operation.

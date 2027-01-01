@@ -16,6 +16,7 @@ import {
   AuditLogFilter, 
   AuditLogStats,
   AuditEventType,
+  getEventTypeDisplay,
   AuditSeverity,
   AuditResult 
 } from './types'
@@ -32,7 +33,31 @@ export class AuditContainerMissingError extends Error {
   constructor() { super('The audit container is missing. Rerun the Azure storage setup.') }
 }
 interface AuditBlob { name: string; dayPath: string; timestamp: number | null; version: string }
-const readCaches = new WeakMap<typeof fetch, MetadataCache<AuditLogEntry[]>>()
+const readCaches = new WeakMap<typeof fetch, MetadataCache<(AuditLogEntry | null)[]>>()
+
+const isRecord = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value)
+const validItems = (items: unknown, limit = Infinity): items is AuditJobItem[] => Array.isArray(items) && items.length <= limit &&
+  items.every(item => isRecord(item) && typeof item.folder === 'string' && typeof item.outcome === 'string')
+
+/** Older writers omitted display fields. Preserve their tenant stamp and never infer a missing one. */
+function storedEntry(entry: AuditLogEntry): AuditLogEntry | null {
+  if (typeof entry?.id !== 'string' || !entry.id ||
+    typeof entry.timestamp !== 'string' || !Number.isFinite(Date.parse(entry.timestamp)) ||
+    typeof entry.eventType !== 'string' || !entry.eventType) return null
+  const { resource, user, job, context } = entry
+  if (!isRecord(resource) || typeof resource.type !== 'string' ||
+    (user != null && !isRecord(user)) || (user?.tenantId !== undefined && typeof user.tenantId !== 'string') ||
+    (job != null && (!isRecord(job) || (job.items !== undefined && !validItems(job.items)))) ||
+    (entry.tags != null && !Array.isArray(entry.tags))) return null
+  const labels = [entry.action, resource.id, resource.name, user?.id, user?.email, user?.name,
+    context?.correlationId, entry.severity, entry.result]
+  if (labels.some(label => label != null && typeof label !== 'string')) return null
+  return {
+    ...entry, action: entry.action ?? getEventTypeDisplay(entry.eventType),
+    resource: { ...resource, id: resource.id ?? '', name: resource.name ?? '' },
+    user: { ...user, id: user?.id ?? 'unknown', name: user?.name ?? 'Unknown user', email: user?.email ?? '' },
+  }
+}
 
 /** Listings, stats and exports share one budget for each storage account. */
 const readLimiters = new Map<string, { active: number; waiting: Array<() => void> }>()
@@ -332,8 +357,8 @@ export class AuditStorageService {
           const response = await this.fetch(this.blobUrl(this.detailPath(entry, index)), { headers: this.getHeaders() })
           if (!response.ok) return null
           const page = await response.json()
-          if (page.tenantId !== entry.user.tenantId || !Array.isArray(page.items) || page.items.length > DETAIL_PAGE_SIZE) return null
-          return page.items.map(projectItem) as AuditJobItem[]
+          if (page.tenantId !== entry.user.tenantId || !validItems(page.items, DETAIL_PAGE_SIZE)) return null
+          return page.items.map(projectItem)
         } catch (error) {
           if (historyTransportFailed(error)) throw error
           return null
@@ -361,8 +386,7 @@ export class AuditStorageService {
     let unreadable = sharedGaps(listing)
     await mapLimit(blobs, AUDIT_READ_CONCURRENCY, async ({ name, version }) => {
       try {
-        const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version })
-        if (entries.some(item => !item?.id || !Number.isFinite(Date.parse(item.timestamp)) || !item.resource)) throw new Error()
+        const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version }, () => { unreadable++ })
         for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
       } catch (error) { if (historyTransportFailed(error)) throw error; unreadable++ }
     })
@@ -445,11 +469,12 @@ export class AuditStorageService {
         if (!allEntries.has(entry.id) || this.getLogFilePath(new Date(entry.timestamp)) === blob.dayPath) allEntries.set(entry.id, entry)
       }
     }
+    const reportGap = unassigned && this.reportReadGaps ? () => { this.auditRead.unreadable++ } : undefined
     const read = async (blob: AuditBlob) => {
-      try { add(blob, await this.readLogBlob(blob)) }
+      try { add(blob, await this.readLogBlob(blob, reportGap)) }
       catch (error) {
-        if (historyTransportFailed(error) || !unassigned || !this.reportReadGaps) throw error
-        this.auditRead.unreadable++
+        if (historyTransportFailed(error) || !reportGap) throw error
+        reportGap()
       }
     }
     // Older daily files do not expose event timestamps. Read them with a cap and cache
@@ -478,7 +503,7 @@ export class AuditStorageService {
     return blob.name.slice(blob.name.indexOf('-event-') + '-event-'.length, -'.json'.length)
   }
 
-  private async readLogBlob(blob: AuditBlob): Promise<AuditLogEntry[]> {
+  private async readLogBlob(blob: AuditBlob, reportGap?: () => void): Promise<AuditLogEntry[]> {
     let cache = readCaches.get(this.fetch)
     if (!cache) { cache = new MetadataCache(() => true); readCaches.set(this.fetch, cache) }
     const key = JSON.stringify([this.credentials.storageAccountName.toLowerCase(), blob.name])
@@ -486,12 +511,19 @@ export class AuditStorageService {
       const response = await this.fetch(this.blobUrl(blob.name), { headers: this.getHeaders() })
       if (!response.ok) throw unreadableEvent(response.status)
       const file: AuditLogFile = await response.json()
-      if (!Array.isArray(file.entries) || (blob.timestamp !== null && (file.entries.length !== 1 || Date.parse(file.entries[0]!.timestamp) !== blob.timestamp || file.entries[0]!.id !== this.eventId(blob)))) {
-        throw new Error('Audit history is unavailable: an event file does not match its listing metadata')
-      }
-      return file.entries.map(entry => entry.user ? entry : { ...entry, user: { id: 'unknown', name: 'Unknown user', email: '' } })
+      if (!Array.isArray(file?.entries)) throw new Error('Audit history is unavailable because an event file is damaged.')
+      return file.entries.map(storedEntry)
     })
-    return blob.version ? cache.read(key, blob.version, load) : load()
+    const entries = await (blob.version ? cache.read(key, blob.version, load) : load())
+    if (blob.timestamp !== null && (entries.length !== 1 || !entries[0] || Date.parse(entries[0].timestamp) !== blob.timestamp || entries[0].id !== this.eventId(blob))) {
+      throw new Error('Audit history is unavailable: an event file does not match its listing metadata')
+    }
+    // Keep valid siblings in a daily file. Count damage once per file on every read, including cache hits.
+    if (entries.includes(null)) {
+      if (!reportGap) throw new Error('Audit history is unavailable because an event file is damaged.')
+      reportGap()
+    }
+    return entries.filter(entry => entry !== null)
   }
 
   private filterEntries(entries: AuditLogEntry[], filter: AuditLogFilter, startTime: number, endTime: number): AuditLogEntry[] {
@@ -536,7 +568,7 @@ export class AuditStorageService {
     }
     
     if (filter.ipAddress) {
-      filteredEntries = filteredEntries.filter(e => e.context.ipAddress === filter.ipAddress)
+      filteredEntries = filteredEntries.filter(e => e.context?.ipAddress === filter.ipAddress)
     }
     
     if (filter.tags?.length) {
