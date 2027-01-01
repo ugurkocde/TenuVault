@@ -14605,6 +14605,7 @@
     "recordedInTheAuditLog": "Im Überwachungsprotokoll aufgezeichnet",
     "rejectedInTheReview": "In der Prüfung abgelehnt.",
     "remediations": "Behebungen",
+    "restartWithBackup": "Der Windows-Dienst erfordert eine Sicherung. Prüfen Sie, was kopiert wurde, und wählen Sie dann „Neue Kopie starten“ und „Zuerst sichern“.",
     "retryAppliesWithoutABackup": "Die Wiederholung wird ohne Sicherung angewendet, so wie diese Kopie gestartet wurde.",
     "retryBacksUpFirst": "Bei der Wiederholung wird zuerst gesichert.",
     "retryFailed": "Fehlgeschlagene wiederholen",

@@ -1,3 +1,4 @@
+import { executionMetadata, type ExecutionMetadata } from "../../../main/api/execution-metadata"
 import type { RestoreOutcome } from "./graph-restore"
 
 /**
@@ -19,17 +20,25 @@ export interface RestoreProgress {
 }
 
 const KEEP_MS = 10 * 60 * 1000
-const progress = new Map<string, RestoreProgress>()
+const progress = new Map<string, { value: RestoreProgress; scope: ExecutionMetadata["progressScope"] }>()
 
 export const PROGRESS_ID = /^[a-zA-Z0-9-]{8,64}$/
 
 export function startProgress(id: string, total: number): RestoreProgress {
-  for (const [key, entry] of progress) if (Date.now() - entry.updatedAt > KEEP_MS) progress.delete(key)
+  for (const [key, entry] of progress) if (Date.now() - entry.value.updatedAt > KEEP_MS) progress.delete(key)
   const entry: RestoreProgress = { total, done: 0, current: null, results: [], created: [], finished: false, updatedAt: Date.now() }
-  progress.set(id, entry)
+  progress.set(id, { value: entry, scope: executionMetadata.getStore()?.progressScope })
   return entry
 }
 
+export function progressScope(id: string) {
+  return progress.get(id)?.scope
+}
+
 export function readProgress(id: string): RestoreProgress | undefined {
-  return progress.get(id)
+  const entry = progress.get(id)
+  const scope = executionMetadata.getStore()?.progressScope
+  // The ID comes from the caller and can be reused between admission and read, or during a drill.
+  if (!entry || scope === null || JSON.stringify(scope) !== JSON.stringify(entry.scope)) return
+  return entry.value
 }

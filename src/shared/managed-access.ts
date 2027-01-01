@@ -1,3 +1,5 @@
+import { isLargeBackup } from "./backup-storage"
+import { isBackupName } from "./intune/backup-names"
 import { isGuid } from "./security"
 import { DEFAULT_SELECTION, moduleForFolder, type ServiceSelection } from "./services/modules"
 
@@ -39,6 +41,13 @@ export function effectiveRights(assignments: readonly Assignment[], sids: readon
 export function can(rights: Rights | undefined, permission: Permission, workloads?: readonly Workload[]) {
   const allowed = rights?.[permission]
   return !!allowed?.length && (workloads === undefined || (workloads.length > 0 && workloads.every(id => allowed.includes(id))))
+}
+
+/** An invalid backup path must require both workloads. */
+export const pathFolder = (path: unknown) => {
+  if (typeof path !== "string" || !safeHistoryPath(path, !isLargeBackup(path))) return ""
+  const [backup, folder, file, extra] = path.split("/")
+  return isBackupName(backup) && file?.endsWith(".json") && extra === undefined ? folder ?? "" : ""
 }
 
 export function workloadsForFolder(folder: string): readonly Workload[] {

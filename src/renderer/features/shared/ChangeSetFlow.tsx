@@ -52,7 +52,10 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  */
 export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
-  const denied = useTenantAccess(changeSet.tenantId).reason("restore", ["intune"])
+  const { access: tenantAccess, reason } = useTenantAccess(changeSet.tenantId)
+  const denied = reason("restore", ["intune"])
+  // Keep the live review, rejection and rollback available for a copy started before roles were enabled.
+  const skipBlocked = backupSkipped && tenantAccess?.governed !== false && changeSet.status !== "applied"
   const actions: typeof supplied = denied ? null : supplied
   const cis = changeSet.origin?.workflow === "cis-remediation"
   const [acknowledged, setAcknowledged] = useState<string>()
@@ -132,7 +135,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, t
         </div>
         {!embedded && <Chip tone={STATUS_TONE[changeSet.status]}>{ui(statusLabel(changeSet.status))}</Chip>}
       </div>
-      {intro}
+      {skipBlocked ? <p role="status">{tenantAccess ? ui("sync.restartWithBackup") : ui("common.checking")}</p> : intro}
       {credentials && <RestoreAccess credentials={credentials} issues={issues} checking={access.checking}
         error={access.error} onCheck={() => access.refresh(true)} />}
 
@@ -219,7 +222,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, t
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("shared.reviewer")}<input className={inputClass} value={reviewer} maxLength={200} onChange={(event) => setReviewer(event.target.value)} placeholder={ui("shared.nameOfTheReviewer")} /></label>}
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("shared.decisionNote")}<input className={inputClass} value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)} placeholder={ui("shared.whyThisChangeIsApproved")} /></label>}
               <div className="flex flex-wrap gap-2 sm:col-span-2">
-                {!preview.approval.valid && preview.blockers.length === 0 && (
+                {!skipBlocked && !preview.approval.valid && preview.blockers.length === 0 && (
                   <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await reviewActions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, ui("shared.approvedTheApprovalIsBound"))}>
                     <ShieldCheck className="h-4 w-4" />
                     {ui("shared.approveThisContentAndTarget")}
@@ -239,7 +242,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, t
         </p>
       )}
 
-      {(canApply || canRetry) && (
+      {!skipBlocked && (canApply || canRetry) && (
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant={canApply ? "default" : "outline"} disabled={!!busy} onClick={() => {
             const mode = canApply ? "apply" : "retry"
@@ -314,7 +317,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions: supplied, t
       )}
 
       <ConfirmWriteDialog
-        open={!!reviewActions && confirm !== null && !!preview}
+        open={!skipBlocked && !!reviewActions && confirm !== null && !!preview}
         onOpenChange={(next) => { if (!next) setConfirm(null) }}
         title={confirm === "retry" ? ui("shared.reconcileAndRetryThisChange") : ui("shared.applyThisChangeSet")}
         tenantName={tenantName}

@@ -14605,6 +14605,7 @@
     "recordedInTheAuditLog": "Vastgelegd in het auditlogboek",
     "rejectedInTheReview": "Afgewezen bij de controle.",
     "remediations": "Herstelbewerkingen",
+    "restartWithBackup": "De Windows-service vereist een back-up. Controleer wat er is gekopieerd en kies vervolgens ‘Een nieuwe kopie starten’ en ‘Eerst een back-up maken’.",
     "retryAppliesWithoutABackup": "Bij een nieuwe poging wordt zonder back-up toegepast, zoals deze kopie is gestart.",
     "retryBacksUpFirst": "Bij een nieuwe poging wordt eerst een back-up gemaakt.",
     "retryFailed": "Mislukte opnieuw proberen",

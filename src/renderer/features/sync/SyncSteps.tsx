@@ -262,7 +262,7 @@ export function ChooseTargets({ sourceName, options, loading, error, tenantOf, l
 const NOTE_TONE = { danger: "text-red-700", warning: "text-amber-800", neutral: "text-gray-500" } as const
 
 /** Step 3: what each target gets, why a target is left out, the secret acknowledgement and the backup choice. */
-export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, onBackup, secrets, ack, onAck, onBack, onApprove, busy, restoreAccessBlocked, mappingPanel, mappingsDirty }: {
+export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, skipBlocked, onBackup, secrets, ack, onAck, onBack, onApprove, busy, restoreAccessBlocked, mappingPanel, mappingsDirty }: {
   targets: SyncTarget[]
   /** What the plan reads while it runs: the source tenant and how many targets. */
   reading: { source: string; targets: number }
@@ -271,6 +271,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
   planError: string | null
   tenantOf: (tenantId: string) => Tenant | undefined
   backup: SyncBackup
+  skipBlocked?: string
   onBackup: (backup: SyncBackup) => void
   secrets: { needed: boolean; acknowledged: boolean }
   ack: boolean
@@ -283,16 +284,16 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
   restoreAccessBlocked: boolean
 }) {
   const ui = useUiText()
-  const states = targets.map((target) => readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName))
+  const states = targets.map((target) => readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName, !!skipBlocked))
   const ready = states.filter((state) => state.state === "ready").length
   const inSync = states.filter((state) => state.state === "in-sync").length
   const checking = planning || states.some((state) => state.state === "checking")
   const gated = secrets.needed && !(ack && secrets.acknowledged)
   // Nothing is written when no target has a change to review: the backup choice does not apply.
   const writes = planning || targets.some((target) => !!target.changeSet && target.promotion?.status !== "blocked")
-  const option = (value: SyncBackup, label: string, description: ReactNode) => (
-    <label className={cn("flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-sm", backup === value ? "border-primary bg-blue-50/60" : "border-gray-200")}>
-      <input type="radio" name="sync-backup" value={value} checked={backup === value} onChange={() => onBackup(value)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
+  const option = (value: SyncBackup, label: string, description: ReactNode, disabled = false) => (
+    <label className={cn("flex items-start gap-3 rounded-2xl border p-4 text-sm", disabled ? "cursor-not-allowed bg-gray-50" : "cursor-pointer", backup === value ? "border-primary bg-blue-50/60" : "border-gray-200")}>
+      <input type="radio" name="sync-backup" disabled={disabled} value={value} checked={backup === value} onChange={() => onBackup(value)} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
       <span><span className="font-medium text-gray-900">{label}</span><span className="mt-1 block text-xs leading-5 text-gray-600">{description}</span></span>
     </label>
   )
@@ -365,7 +366,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
           <legend className="text-sm font-medium text-gray-800">{ui("common.backupBeforeChanges")}</legend>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
             {option("new", ui("sync.backUpFirst"), ui("sync.eachTargetIsBackedUpFirst"))}
-            {option("none", ui("common.skipTheBackup"), ui("sync.rollbackStillWorksFromThe"))}
+            {option("none", ui("common.skipTheBackup"), skipBlocked ?? ui("sync.rollbackStillWorksFromThe"), !!skipBlocked)}
           </div>
           {backup === "new" && targets.some((target) => !tenantOf(target.targetTenantId)?.resources?.storageAccountName) && (
             <p className="mt-2 text-xs text-gray-500"><UiText id="sync.aTenantWithoutBackupStorage" components={{ a: <Link to={settingsHref("signin")} className="text-blue-700 underline" /> }} /></p>

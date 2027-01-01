@@ -1,3 +1,4 @@
+import { progressScope } from "../../portal/lib/policies/restore-progress"
 import { storedWorkloads } from "./restore-access"
 import { safetyWorkloads } from "./safety"
 import { executionMetadata, type ExecutionMetadata } from "../api/execution-metadata"
@@ -5,7 +6,7 @@ import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
-import { ACCESS_ERRORS, can, assignableSid, entraSid, entraObjectId, safeHistoryPath, WORKLOADS, workloadsForFolder, workloadsForSelection,
+import { ACCESS_ERRORS, can, assignableSid, entraSid, entraObjectId, pathFolder, WORKLOADS, workloadsForFolder, workloadsForSelection,
   type EffectiveAccess, type Permission, type Principal, type Workload } from "../../shared/managed-access"
 import { compatibleService, type ManagedStatus } from "../../shared/managed-backup"
 import type { ServiceSelection } from "../../shared/services/modules"
@@ -63,11 +64,6 @@ interface Options {
 }
 const scoped = new Set<Permission>(["history.read", "raw.export", "restore", "backup.run", "schedule.edit"])
 const freshRules = new Set<Rule>(["restore", "restore+config.edit", "raw.export", "recovery.key", "access.manage"])
-const pathFolder = (path: unknown) => {
-  if (typeof path !== "string" || !safeHistoryPath(path, !isLargeBackup(path))) return ""
-  const [backup, folder, file, extra] = path.split("/")
-  return isBackupName(backup) && file?.endsWith(".json") && extra === undefined ? folder ?? "" : ""
-}
 export function requestWorkloads(body: Body): readonly Workload[] {
   const folders: string[] = []
   if (Array.isArray(body.groupResolutions) && body.groupResolutions.some(choice => choice?.action !== "skip")) folders.push("Groups")
@@ -122,6 +118,7 @@ function readableScopes(status: ManagedStatus | undefined, account: unknown) {
 export function apiRule(path: string, body: Body) {
   const action = path === "/api/mcp/read-backup" ? body.operation : path === "/api/mcp/action-tools" ? body.mcpOp :
     path === "/api/restore-backup" ? body.approvalAction : body.action
+  if (path === "/api/oib" && action === "settings-explorer-search" && body.configured !== true) return "personal"
   if (action !== undefined) {
     if (typeof action !== "string" || !/^[\w-]+$/.test(action)) return
     return rules.get(path + "/" + action)
@@ -318,22 +315,71 @@ export class AccessGate {
     metadata.brokerCredential = metadata.requiresOriginal || rule === "history.read" || rule === "history.list" || rule === "audit.read"
   }
 
+  // A poll skips unavailable tenants and stale inherited views. Undefined still means direct access.
+  private async pollStatus(id: string, fresh = false) {
+    const status = await this.status(id, fresh).catch(() => null)
+    const inherited = executionMetadata.getStore()?.historyViews?.get(id)
+    return inherited && (!status || historyView(status) !== inherited) ? null : status
+  }
+
+  private async bindJobs(path: string, body: Body, metadata: ExecutionMetadata) {
+    metadata.jobTenants = new Set()
+    for (const tenant of this.options.tenants()) {
+      if (!isGuid(tenant)) continue
+      const id = tenant.toLowerCase()
+      const status = await this.pollStatus(id)
+      if (status === null) continue
+      if (status) {
+        const scope = path === "/api/drift-scan" ? readableScopes(status, this.options.account?.(id)) :
+          intuneRoute(path, body) ? ["intune"] as const : WORKLOADS
+        if (!can(status.rights, "history.read", scope)) continue
+        this.bindView(metadata, id, status, false, "history.read", scope)
+      }
+      metadata.jobTenants.add(id)
+    }
+  }
+
   async guard(request: Request, trigger?: "mcp", metadata?: ExecutionMetadata) {
     if (!this.options.enabled) return null
     try {
       const path = new URL(request.url).pathname.replace(/\/$/, "")
       const body: Body = await request.clone().json().catch(() => null) ?? {}
       const rule = apiRule(path, body)
+      if (rule === "personal") return null
+      const jobs = path === "/api/drift-scan" && body.action === "jobs" ||
+        path === "/api/frameworks" && (body.action === "assess-jobs" || body.action === "native-jobs")
+      if (jobs) {
+        if (!metadata || rule !== "history.read") throw new Error(ACCESS_ERRORS.denied)
+        await this.bindJobs(path, body, metadata)
+        return null
+      }
+      if (path === "/api/restore-backup/progress") {
+        // A single result can describe both the source and several destinations. Hide the
+        // entire entry unless the original restore is still allowed for every participant.
+        const scope = typeof body.progressId === "string" ? progressScope(body.progressId) : undefined
+        if (!metadata) throw new Error(ACCESS_ERRORS.denied)
+        metadata.progressScope = null
+        if (!scope || rule !== "restore") return null
+        for (const id of scope.tenants) {
+          const status = await this.pollStatus(id, true)
+          if (status === null || status && !can(status.rights, rule, scope.workloads)) return null
+        }
+        metadata.progressScope = scope
+        return null
+      }
       const ids = namedTenants(body)
       const job = path === "/api/backup/status" ? this.options.jobTenant(String(body.jobId)) : undefined
       if (job) ids.add(job)
-      const global = ["/api/restore-backup/progress", "/api/drift-scan/jobs", "/api/frameworks/assess-jobs",
-        "/api/frameworks/native-jobs", "/api/frameworks/cis-sample-pdf", "/api/frameworks/load-ncsc",
-        "/api/oib/oib-versions", "/api/oib/oib-downloads", "/api/oib/settings-explorer-categories",
-        "/api/oib/settings-explorer-get"].includes(body.action ? path + "/" + body.action : path) ||
-        path === "/api/oib" && body.action === "settings-explorer-search" && body.configured !== true
-      if (!isGuid(body.tenantId) && !job || global) {
-        for (const id of this.options.tenants()) if (isGuid(id)) ids.add(id)
+      if (!isGuid(body.tenantId) && !job) {
+        for (const id of this.options.tenants()) if (isGuid(id)) ids.add(id.toLowerCase())
+      }
+      if (metadata && isGuid(body.tenantId) && (path === "/api/restore-backup" && !body.approvalAction ||
+        path === "/api/recovery-drill" && body.action === "run")) {
+        const source = body.tenantId.toLowerCase()
+        const targets = Array.isArray(body.targetTenants) ? body.targetTenants.map(target => target?.tenantId).filter(isGuid) : []
+        metadata.progressScope = { tenants: [...new Set([source, ...targets.map(id => id.toLowerCase())])],
+          workloads: path === "/api/recovery-drill" ? requestWorkloads({ paths: body.paths }) :
+            body.restoreType === "selective" ? requestWorkloads(body) : WORKLOADS }
       }
       for (const id of ids) {
         const safety = path === "/api/backup/start" ? safetyWorkloads(id) : undefined
@@ -372,7 +418,7 @@ export class AccessGate {
           ["/api/history-snapshots", "/api/restore-preview", "/api/restore-configuration", "/api/restore-backup", "/api/restore-directory",
             "/api/large-backup-page", "/api/mcp/read-backup", "/api/mcp/action-tools"].includes(path)
             ? requestWorkloads(body) : history)
-        this.authorize(status, id, isGuid(body.tenantId) || job || global ? permission : undefined, scope,
+        this.authorize(status, id, isGuid(body.tenantId) || job ? permission : undefined, scope,
           !safety && !executionMetadata.getStore())
         if (metadata) this.bindView(metadata, id, status, id === String(body.tenantId).toLowerCase(), permission, scope)
       }

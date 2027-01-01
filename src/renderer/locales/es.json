@@ -14605,6 +14605,7 @@
     "recordedInTheAuditLog": "Registrado en el registro de auditoría",
     "rejectedInTheReview": "Rechazado en la revisión.",
     "remediations": "Correcciones",
+    "restartWithBackup": "El servicio de Windows requiere una copia de seguridad. Comprueba qué se ha copiado y selecciona «Iniciar una nueva copia» y «Hacer antes una copia de seguridad».",
     "retryAppliesWithoutABackup": "El reintento se aplica sin copia de seguridad, tal como se inició esta copia.",
     "retryBacksUpFirst": "El reintento hace antes una copia de seguridad.",
     "retryFailed": "Reintentar los fallidos",

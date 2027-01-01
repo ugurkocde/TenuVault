@@ -1,4 +1,4 @@
-import { executionMetadata } from "../api/execution-metadata"
+import { visibleJob, executionMetadata } from "../api/execution-metadata"
 import { approvalSignal, approvalMessage } from "../../shared/intune/approval"
 import { assignmentEvidence, type AssignmentEvidence } from "../../shared/frameworks/evidence"
 import { validWork, workKey } from "../../shared/frameworks/cis-work"
@@ -356,7 +356,7 @@ function pruneJobs(): void {
 /** Every running and recently finished assessment job, newest first, without findings payloads. */
 export function listAssessJobs(): AssessJobSummary[] {
   pruneJobs()
-  return [...jobs.values()]
+  return [...jobs.values()].filter(visibleJob)
     .map((job) => ({
       jobId: job.id, tenantId: job.tenantId, frameworkId: job.frameworkId, reference: job.reference,
       phase: job.phase, status: job.phase === "done" ? "done" as const : job.phase === "failed" ? "failed" as const : "running" as const,

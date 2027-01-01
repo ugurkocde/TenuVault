@@ -106,7 +106,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setBlockedTargets(prev => prev[tenantId] === blocked ? prev : { ...prev, [tenantId]: blocked }), [])
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState<string | null>(null)
-  const [backup, setBackup] = useState<SyncBackup>("new")
+  const [backupChoice, setBackup] = useState<SyncBackup>("new")
   const [ack, setAck] = useState(false)
   const [includeAssignments, setIncludeAssignments] = useState(false)
   const [mappings, setMappings] = useState<Record<string, Mapping[]>>({})
@@ -162,10 +162,14 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     refetchInterval: (query) => (pending(runId) || query.state.data?.targets.some((target) => target.changeSet?.status === "applying") ? 1500 : false),
   })
   const runTargets = run.data?.targets ?? []
+  // Check every selected target, including ones left out because they cannot back up.
+  const { access, accessFor, forTenant } = useTenantAccess([sourceId, ...targets])
+  const skipBlocked = !access ? ui("common.checking") : targets.some(id => accessFor(id)?.governed) ? ui("known.changeSets.theWindowsServiceRequiresA") : undefined
+  const backup = skipBlocked ? "new" : backupChoice
   const readyTargets = runTargets.filter(target =>
-    readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName).state === "ready")
-  const denied = useTenantAccess([sourceId, ...readyTargets.map(t => t.targetTenantId)]).reason("restore", ["intune"])
-  const restoreAccessBlocked = !!denied || readyTargets.some(({ targetTenantId }) =>
+    readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName, !!skipBlocked).state === "ready")
+  const denied = [sourceId, ...readyTargets.map(t => t.targetTenantId)].map(id => forTenant(id, "restore", ["intune"])).find(Boolean)
+  const restoreAccessBlocked = !access || !!denied || readyTargets.some(({ targetTenantId }) =>
     tenantOf(targetTenantId)?.credentials && blockedTargets[targetTenantId] !== false)
   // This screen's requests and their errors for the run shown, by target tenant.
   const requestOf = (target: SyncTarget) => (runId && target.promotionId ? `${runId}:${target.promotionId}` : "")
@@ -386,7 +390,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     const forRun = runId
     const left: Record<string, string> = {}
     const ready = runTargets.filter((target) => {
-      const state = readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName)
+      const state = readiness(target, reviews[target.targetTenantId], backup, !!tenantOf(target.targetTenantId)?.resources?.storageAccountName, !!skipBlocked)
       if (state.state !== "ready" && state.reason) left[target.targetTenantId] = state.reason
       return state.state === "ready"
     })
@@ -420,6 +424,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
 
   const restart = () => {
     setStep(1)
+    setBackup("new")
     setChosen({})
     setTargets([])
     setRunId(null)
@@ -504,6 +509,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           reading={{ source: source.name, targets: targets.length }}
           tenantOf={tenantOf}
           backup={backup}
+          skipBlocked={skipBlocked}
           onBackup={setBackup}
           secrets={{ needed: needsSecretAck(runTargets), acknowledged: run.data?.run.options.acknowledgeRedacted === true }}
           ack={ack}
