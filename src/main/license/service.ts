@@ -1830,6 +1830,29 @@ export class LicenseService {
     }
   }
 
+  /**
+   * For reading existing backups only: like requireEntitlement, but resolves null for a connected
+   * tenant whose coverage ended and that Community does not cover.
+   */
+  async requireBackupRead(tenantId: string): Promise<Plan | null> {
+    try {
+      return await this.requireEntitlement(tenantId)
+    } catch (error) {
+      if (this.backupsReadOnly(tenantId)) return null
+      throw error
+    }
+  }
+
+  /** Whether the tenant lost its coverage and only its existing backups can still be read. */
+  backupsReadOnly(tenantId: string): boolean {
+    this.load()
+    const tenant = tenantId.toLowerCase()
+    const connected = this.options.connectedTenantIds?.().some((id) => id.toLowerCase() === tenant) ?? false
+    if (!connected || !this.tenantPresent(tenant) || this.valid(tenant) || !this.coverageEnded(tenant)) return false
+    const owner = this.options.store.get(COMMUNITY_KEY)
+    return owner ? owner !== tenant : this.communityPendingTenants().includes(tenant)
+  }
+
   /** Checks explicit tenant use or a new sign-in after an earlier removal. */
   async checkNewTenant(tenantId: string, options: { retry?: boolean } = { retry: true }): Promise<Plan> {
     this.load()
@@ -2357,6 +2380,7 @@ export class LicenseService {
       communityTenantId: communityTenant ?? null,
       communityChoiceTenantIds: this.communityChoices(),
       communityChoicePendingTenantIds: this.communityPendingTenants(),
+      backupsReadOnlyTenantIds: this.uncoveredTenants().filter((id) => this.backupsReadOnly(id)),
       tenants,
     }
   }

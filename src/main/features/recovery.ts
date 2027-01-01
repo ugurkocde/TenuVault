@@ -9,6 +9,7 @@ import type { ChangeSetRecord } from "./change-sets/model"
 import { asAdministrator } from "../api/execution-metadata"
 import { apiBody, type FeatureDeps, type RecoveryScope, type TenantProfile } from "./deps"
 import { DOMAINS } from "./domains"
+import { inBackupRead } from "../license/backup-reads"
 import type { TenantRecords } from "./records"
 import { FeatureError } from "./route"
 
@@ -47,14 +48,24 @@ export interface RecoveryLicense {
   requireEntitlement: (tenantId: string) => Promise<Plan>
   /** Like requireEntitlement, but resolves null instead of refusing a tenant whose license ended. */
   requireRecovery: (tenantId: string) => Promise<Plan | null>
+  /** Like requireEntitlement, but resolves null for a tenant whose existing backups stay readable. */
+  requireBackupRead?: (tenantId: string) => Promise<Plan | null>
 }
+
+/** What a request does with the tenant; only a read of its backup storage names itself. */
+export type TenantUse = "backup-read"
 
 /**
  * The license check of the fetch bridge and the backup engine: requireEntitlement, except for
- * the tenant of a recovery in progress in this async context.
+ * the tenant of a recovery in progress in this async context, and except for storage reads of a
+ * window request that lists, opens or downloads the tenant's backups (license/backup-reads.ts).
  */
-export function tenantAuthorizer(license: RecoveryLicense): (tenantId: string) => Promise<Plan | null> {
-  return (tenantId) => (inRecovery(tenantId) ? license.requireRecovery(tenantId) : license.requireEntitlement(tenantId))
+export function tenantAuthorizer(license: RecoveryLicense): (tenantId: string, use?: TenantUse) => Promise<Plan | null> {
+  return (tenantId, use) => {
+    if (inRecovery(tenantId)) return license.requireRecovery(tenantId)
+    if (use === "backup-read" && license.requireBackupRead && inBackupRead(tenantId)) return license.requireBackupRead(tenantId)
+    return license.requireEntitlement(tenantId)
+  }
 }
 
 /** A request to a recovery backup path for the tenant of the recovery in progress; the plan guard lets it pass. */

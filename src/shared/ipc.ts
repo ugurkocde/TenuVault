@@ -245,6 +245,8 @@ export interface LicenseStatus {
   /** The one tenant the free Community plan covers, once a tenant has used it. */
   communityChoiceTenantIds?: string[]
   communityChoicePendingTenantIds?: string[]
+  /** Connected tenants whose coverage ended: their existing backups can be read and downloaded, nothing else. */
+  backupsReadOnlyTenantIds?: string[]
   communityTenantId: string | null
   /** Signed-in tenants and tenants with a stored activation. */
   tenants: TenantLicenseStatus[]

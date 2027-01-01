@@ -151,7 +151,7 @@ describe("createBridgedFetch", () => {
     const denied = await bridged(`https://tvlocal-${other}.blob.core.windows.net/intune-backups?restype=container`)
     expect(denied.status).toBe(403)
     expect(await denied.text()).toContain("A TenuVault license is required")
-    expect(authorizeTenant.mock.calls).toEqual([[TENANT], [other]])
+    expect(authorizeTenant.mock.calls).toEqual([[TENANT, "backup-read"], [other, "backup-read"]])
     expect(handleLocalBlob).toHaveBeenCalledTimes(1)
   })
 

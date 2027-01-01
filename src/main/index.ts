@@ -91,6 +91,7 @@ import { trialBackupObserver } from "./license/usage-actions"
 import { cachedTrialUsage, trialWorkflowsConfigured } from "./license/usage"
 import { notifyTenantTrial, runTrialNotificationCheck } from "./license/notifications"
 import { licenseStatusHandler } from "./license/status"
+import { withBackupRead } from "./license/backup-reads"
 import { proPair } from "./license/same-license"
 import { otherTenantOfLicense } from "../shared/other-tenant-restore"
 import { CommunityChoicePendingError, CommunityLimitError, withPlanError } from "../shared/plan-errors"
@@ -2383,7 +2384,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("updates:whatsNew", () => whatsNew?.state())
   handleTrusted("updates:markWhatsNewSeen", () => whatsNew?.markSeen())
 
-  handleTrusted("api", (_event, request: ApiRequest) => host.handleIpc(request))
+  handleTrusted("api", (_event, request: ApiRequest) => withBackupRead(request, () => host.handleIpc(request)))
   handleTrusted("disclaimer:accept", (_event, tenantIds: unknown) => {
     if (!Array.isArray(tenantIds) || !tenantIds.length || tenantIds.length > 500 || !tenantIds.every(isGuid)) throw new Error("Unknown tenant.")
     disclaimer.accept(tenantIds, (tenantId) => accounts.get(tenantId)?.username ?? null)

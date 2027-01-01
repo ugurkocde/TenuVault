@@ -228,6 +228,9 @@ export default function BackupRestorePage() {
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
   // Pro restores into the other tenant of its license, by the rule the main process enforces.
   const licenseStatus = useLicense().status
+  // Coverage ended and Community covers another tenant: backups can be read and downloaded, nothing else.
+  const readOnly = Boolean(sharedTenant && licenseStatus?.backupsReadOnlyTenantIds?.includes(sharedTenant.toLowerCase()))
+  const readOnlyReason = readOnly ? ui("backup.readOnlyNeedsLicense") : undefined
   const auditLog = licenseStatus ? tenantLicense(licenseStatus, sharedTenant)?.auditLog : undefined
   const sourceTenantId = selectedTenant?.credentials?.tenantId
   const otherTenant = plan !== "pro" ? undefined : sourceTenantId && licenseStatus
@@ -415,7 +418,7 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" title={reason("backup.run")} disabled={!tenant || !!reason("backup.run")} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" title={reason("backup.run") ?? readOnlyReason} disabled={!tenant || readOnly || !!reason("backup.run")} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
             {ui("common.runBackup")}
           </Button>
@@ -460,7 +463,11 @@ export default function BackupRestorePage() {
 
       {tenants.length === 0 && <TenantPrompt />}
 
-      {activeTab === "backup" && tenant && <BackupGuide key={listIdentity} tenantId={tenant.credentials.tenantId}
+      {readOnly && <NoticeCard tone="warning" summary={ui("backup.readOnlySummary")}
+        details={<p>{ui("backup.readOnlyDetails")}</p>}
+        action={<Link className={noticeActionClass} to="/license">{ui("backup.readOnlyAddLicense")}</Link>} />}
+
+      {activeTab === "backup" && tenant && !readOnly && <BackupGuide key={listIdentity} tenantId={tenant.credentials.tenantId}
         captures={blockingError ? null : backupList.backups} run={() => setRunOpen(true)} />}
 
       {activeTab !== "schedule" && selectedTenant && isLoading && (
@@ -618,6 +625,7 @@ export default function BackupRestorePage() {
               onDownloadOrdinary={offerOrdinary ? () => void download(selected, true) : undefined}
               onExportDevices={() => void exportDevices(selected)}
               onRestore={() => restore(selected)}
+              readOnlyReason={readOnlyReason}
               auditTenant={allowsAuditLog(plan, auditLog) ? tenant : null}
             />
           )}
@@ -629,7 +637,7 @@ export default function BackupRestorePage() {
         <div hidden={activeTab !== "restore"} className="space-y-6">
           {restoreDenied && !restoreRunning ? <p role="status">{restoreDenied}</p> : <>
           {!reason("restore", ["entra"]) && <PendingDirectoryRestores key={`${tenant.credentials.tenantId}:${tenant.credentials.appId}`} tenant={tenant} active={activeTab === "restore"} />}
-          {!isLoading && !blockingError && <RestoreWizard
+          {readOnly && !restoreRunning ? <p role="status">{readOnlyReason}</p> : !isLoading && !blockingError && <RestoreWizard
             key={`${selectedTenant?.id}:${restoreFrom ?? ""}`}
             service={service}
             active={activeTab === "restore"}
@@ -648,7 +656,7 @@ export default function BackupRestorePage() {
       )}
 
       {tenant && !isLoading && !blockingError && activeTab === "drill" && (
-        reason("restore", ["intune"]) ? <p>{reason("restore", ["intune"])}</p> : <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
+        readOnly ? <p role="status">{readOnlyReason}</p> : reason("restore", ["intune"]) ? <p>{reason("restore", ["intune"])}</p> : <RecoveryDrill key={tenant.credentials.tenantId} tenant={tenant} backups={backups} plan={plan} active={activeTab === "drill"} copyTargets={copyCandidates.map(({ tenantId, appId, name }) => ({ tenantId, appId, name }))} />
       )}
 
       {activeTab === "schedule" && selectedTenant?.credentials && <BackupSchedulePanel tenantId={selectedTenant.credentials.tenantId} tenantName={selectedTenant.name} tenant={selectedTenant} onStorageChange={changeStorage} openCloudSetup={searchParams.get("runner") === "azure"} />}
@@ -751,12 +759,14 @@ interface BackupDetailsProps {
   onDownloadOrdinary?: () => void
   onExportDevices: () => void
   onRestore: () => void
+  /** Why this tenant's backups can only be read and downloaded. */
+  readOnlyReason?: string
   auditTenant: BackupTenant | null
   ref: React.Ref<HTMLDivElement>
 }
 
 /** Everything known about one backup, from its metadata and file listing. */
-function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, auditTenant, ref }: BackupDetailsProps) {
+function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, readOnlyReason, auditTenant, ref }: BackupDetailsProps) {
   const ui = useUiText()
   const [browsing, setBrowsing] = useState<string | null>(null)
   const kind = statusKind(backup.status)
@@ -879,7 +889,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
               {ui("backup.downloadOrdinaryOnly")}
             </Button>
           )}
-          <Button size="sm" className="bg-coral-600 text-white hover:bg-coral-700" onClick={onRestore} title={reason("restore")} disabled={!!reason("restore") || kind === "running" || backup.totalPolicies === 0 || unavailable}>
+          <Button size="sm" className="bg-coral-600 text-white hover:bg-coral-700" onClick={onRestore} title={reason("restore") ?? readOnlyReason} disabled={!!reason("restore") || !!readOnlyReason || kind === "running" || backup.totalPolicies === 0 || unavailable}>
             <RefreshCw className="mr-1 h-4 w-4" />
             {ui("backup.restoreFromThisBackup")}
           </Button>
@@ -972,7 +982,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
                             <span>{capitalize(uiKnown(type.label))}</span>
                             <span className="min-w-0 text-right">
                               {type.folder === "AutopilotDevices" && type.count > 0 && !unavailable && (
-                                <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" title={raw} disabled={!!raw || exportingDevices} onClick={onExportDevices}>
+                                <button type="button" className="font-medium text-coral-700 underline disabled:text-gray-400" title={raw ?? readOnlyReason} disabled={!!raw || !!readOnlyReason || exportingDevices} onClick={onExportDevices}>
                                   {exportingDevices ? ui("backup.exporting") : ui("common.exportCsv")}
                                 </button>
                               )}

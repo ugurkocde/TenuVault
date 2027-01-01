@@ -171,6 +171,14 @@ If you lower the number of tenants on an Enterprise subscription, the tenants th
 
 When a subscription ends or a license is revoked, the licensing service refuses the next check. An affected tenant can continue on Community if the free plan is available on that machine. When several connected tenants lack coverage and no Community tenant has been chosen, backups pause until the admin chooses which tenant continues on the free plan. You can decide later or add a license instead. Your backups are kept.
 
+On Community, automatic cleanup keeps at most 30 days of backups, plus the [monthly and yearly copies](/backups/storage/#monthly-and-yearly-copies) you already set. The next complete backup can remove older ones. Before a plan ends, [download](/backups/storage/#export-a-backup-as-a-zip-file) any older backup you need.
+
+### Read backups without a license
+
+A connected tenant whose license ended and that Community does not cover becomes read-only. In **Backup & Restore** you can still browse its existing backups, compare them and download them. This works for backups on this computer and, when you are signed in with access to the storage account, for backups in Azure. New backups, restores, recovery drills and exporting Autopilot devices as CSV need a license.
+
+Keep the tenant connected in TenuVault. A tenant you remove cannot be added again without a license while Community covers another tenant.
+
 If the licensing service is only unreachable, nothing changes: active tenants keep their plan offline for up to 14 days after their last successful check.
 
 ## Organization licenses
@@ -197,7 +205,7 @@ Desktop alerts, scheduled health reviews and automatic change reports pause on C
 
 After coverage is known to have ended, if more than one connected tenant lacks coverage and Community has no tenant yet, choose which tenant continues on Community. Backups pause while the choice is pending. Tenants whose coverage cannot be checked are shown but cannot be chosen yet. Use **Retry** in the picker to check them again.
 
-The Community choice is final. Other tenants stay locked, and their backups are kept. Add a license to use them again. Fresh installations without coverage history still assign Community to the first tenant used.
+The Community choice is final. Backups of the other tenants are kept and stay [readable](#read-backups-without-a-license). Add a license to use those tenants again. Fresh installations without coverage history still assign Community to the first tenant used.
 
 You can close the picker with **Decide later** without choosing. A notice and **Choose tenant** buttons let you return during the same session. The picker opens again after restarting the app. **Add a license instead** opens License so you can buy Pro or enter a key.
 
