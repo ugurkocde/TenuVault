@@ -1,3 +1,4 @@
+import { isLargeBackup } from "./backup-storage"
 import { isBackupName } from "./intune/backup-names"
 import { isGuid } from "./security"
 import { DEFAULT_SELECTION, moduleForFolder, type ServiceSelection } from "./services/modules"
@@ -44,7 +45,7 @@ export function can(rights: Rights | undefined, permission: Permission, workload
 
 /** An invalid backup path must require both workloads. */
 export const pathFolder = (path: unknown) => {
-  if (typeof path !== "string" || /[%\\?#]/.test(path)) return ""
+  if (typeof path !== "string" || !safeHistoryPath(path, !isLargeBackup(path))) return ""
   const [backup, folder, file, extra] = path.split("/")
   return isBackupName(backup) && file?.endsWith(".json") && extra === undefined ? folder ?? "" : ""
 }
@@ -52,6 +53,19 @@ export const pathFolder = (path: unknown) => {
 export function workloadsForFolder(folder: string): readonly Workload[] {
   const id = moduleForFolder(folder)?.module.id
   return id ? [id === "intune" ? "intune" : "entra"] : WORKLOADS
+}
+
+// Only ordinary item filenames come from display names. Treat them as literal
+// blob names: every URL caller encodes "%" and "#" per segment and decodes once.
+export function safeHistoryPath(path: string, allowItemFile = false, maxLength = 1024) {
+  if (typeof path !== "string" || path.length > maxLength || /[\\?:]/.test(path) || [...path].some(c => c.charCodeAt(0) < 32)) return false
+  const parts = path.split("/")
+  return parts.every((part, index) => {
+    if (!part || /[. ]$/.test(part)) return false
+    if (!/[%#]/.test(part)) return true
+    return allowItemFile && parts.length === 3 && index === 2 && !parts[1]!.startsWith("_") &&
+      parts[1] !== "AuditEvents" && part.endsWith(".json")
+  })
 }
 
 export function workloadsForSelection(selection: ServiceSelection = DEFAULT_SELECTION): readonly Workload[] {

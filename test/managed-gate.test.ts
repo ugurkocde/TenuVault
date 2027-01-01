@@ -13,6 +13,8 @@ import { projectDetails, projectEntry } from "../src/portal/lib/audit/projection
 import { pendingEvents, setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
 import { rules } from "../src/main/managed-backup/rules"
 import { historyBroker } from "../src/main/managed-backup/broker"
+import { safeFileName } from "../src/main/backup/engine"
+import { LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
 import { HistoryReader, sharedHistory } from "../src/main/managed-backup/history"
 import { ApiHost } from "../src/main/api/host"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
@@ -404,6 +406,90 @@ function historyFixture() {
   const broker = historyBroker(tenant, account, storage, async () => "")
   return { files, storage, broker }
 }
+
+it("lists and reads shared items with percent and hash in their saved filenames", async () => {
+  const root = mkdtempSync(join(tmpdir(), "shared-names-"))
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }))
+  const local = localStorageAccountName(tenant)
+  const store = new LocalBlobStore(root, [randomBytes(32)])
+  await store.createContainer(local, BACKUP_CONTAINER)
+  const put = (name: string, text: string) => store.put(local, BACKUP_CONTAINER, folder + "/" + name, Buffer.from(text), "application/json")
+  const items = ["100% compliance", "Kiosk #1", "Kiosk %231", "Owner\u0092s kiosk", "A%2FB", "A%5CB", "Policy%2Example", "%2E%2E"].map((displayName, i) => {
+    const snapshot = { id: String(i), displayName }
+    const file = safeFileName(displayName) + ".json"
+    const text = JSON.stringify(snapshot)
+    return { snapshot, file, text, sha256: createHash("sha256").update(text).digest("hex") }
+  })
+  for (const item of items) await put(type + "/" + item.file, item.text)
+  await put("metadata.json", JSON.stringify({ TenantId: tenant, BackupFolder: folder, Status: "Success",
+    Items: Object.fromEntries(items.map(({ snapshot, file, sha256 }) => [type + "/" + snapshot.id, { file, sha256 }])) }))
+  const { gate, options } = setup()
+  const viewer = { ...status("viewer", ["intune"]), account: local }
+  options.read.mockResolvedValue(viewer)
+  const broker = historyBroker(tenant, local, async (input, init) => handleLocalBlobRequest(store, new Request(input, init)), async () => "")
+  const history = sharedHistory(gate, () => query => broker(query, viewer.rights!, tenant))
+  const host = new ApiHost({ routes: { "/api/list-backup-contents": await import("../src/portal/app/api/list-backup-contents/route") },
+    guard: req => gate.guard(req) })
+  const network = async () => { throw new Error("No direct access") }
+  const bridge = createBridgedFetch({ history, dispatch: req => host.dispatch(req), fetch: network, getDelegatedToken: network,
+    handleLocalBlob: async () => new Response(null, { status: 404 }) })
+  vi.stubGlobal("fetch", bridge)
+  const contents = (itemPath?: string) => bridge(request("list-backup-contents", { tenantId: tenant, storageAccountName: local,
+    subscriptionId: "local", resourceGroupName: "local", backupId: folder, itemPath }))
+  const prefix = folder + "/" + type + "/"
+  const listing = await broker({ operation: "list", container: BACKUP_CONTAINER, prefix }, viewer.rights!, tenant)
+  const result = await contents()
+  expect(result.status).toBe(200)
+  const policies = (await result.json()).content.groups[0].policies
+  for (const { file, snapshot } of items) {
+    const name = prefix + file
+    expect(listing).toMatchObject({ entries: expect.arrayContaining([expect.objectContaining({ name })]) })
+    expect(policies).toContainEqual(expect.objectContaining({ path: name }))
+    expect(await (await contents(name)).json()).toMatchObject({ snapshot })
+  }
+  expect((await contents(folder + "/" + other + "/Kiosk #1.json")).status).toBe(403)
+})
+
+it.each(["100% compliance.json", "Kiosk #1.json"])("scopes shared item %s to its own workload", file => {
+  expect(requestWorkloads({ path: folder + "/" + type + "/" + file })).toEqual(["intune"])
+  expect(requestWorkloads({ path: folder + "/" + other + "/" + file })).toEqual(["entra"])
+})
+
+it("keeps unsafe item paths and directory prefixes out of shared history", async () => {
+  const { broker, storage } = historyFixture()
+  const rights = status("viewer").rights!
+  const unsafeFiles = [
+    "../one.json", "./one.json", "../../one.json",
+    "a?.json", "a\\b.json", "a:b.json", "a\n.json", "one.json.", "one.json ",
+  ]
+  for (const relative of [type + "%/one.json", type + "#/one.json", ...unsafeFiles.map(file => type + "/" + file)]) {
+    const name = folder + "/" + relative
+    await expect(broker({ operation: "get", container: BACKUP_CONTAINER, name }, rights, tenant)).rejects.toMatchObject({ code: "denied" })
+    expect(requestWorkloads({ path: name }), name).toEqual(WORKLOADS)
+  }
+  for (const prefix of [folder + "/" + type + "%/", folder + "/" + type + "/sub#.json/"]) {
+    await expect(broker({ operation: "list", container: BACKUP_CONTAINER, prefix }, rights, tenant)).rejects.toMatchObject({ code: "denied" })
+  }
+  const large = folder.replace("backup-", "backup-large-")
+  expect(requestWorkloads({ path: large + "/Groups/one#.json" })).toEqual(WORKLOADS)
+  for (const file of ["Groups/one#.json", "_index/Groups/000000#.json", "_relations/Groups/one/members/000000%.json"]) {
+    const name = "payload/" + large + "/" + file
+    await expect(broker({ operation: "get", container: LARGE_BACKUP_CONTAINER, name }, rights, tenant)).rejects.toMatchObject({ code: "denied" })
+  }
+  await expect(broker({ operation: "get", container: "audit-logs", name: "2026/04/04/audit-log-20260404-event-#.json" },
+    status("auditor").rights!, tenant)).rejects.toMatchObject({ code: "denied" })
+  // An encoded separator in a URL segment is refused before it is decoded.
+  const { gate, options } = setup()
+  options.read.mockResolvedValue({ ...status("viewer"), account: "example" })
+  const send = vi.fn()
+  const history = sharedHistory(gate, () => send)
+  for (const file of ["..%2Fone.json", "..%5Cone.json"]) {
+    const url = "https://example.blob.core.windows.net/" + BACKUP_CONTAINER + "/" + folder + "/" + type + "/" + file
+    await expect(withRouteTenant(tenant, () => history.read(new Request(url)), "example")).rejects.toMatchObject({ message: ACCESS_ERRORS.unverified })
+  }
+  expect(send).not.toHaveBeenCalled()
+  expect(storage).not.toHaveBeenCalled()
+})
 
 it("coalesces reads, isolates missing and invalid files, rechecks manifests and rejects redacted restore sources", async () => {
   const { files, broker, storage } = historyFixture()
