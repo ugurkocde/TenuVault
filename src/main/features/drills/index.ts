@@ -109,11 +109,21 @@ function view(record: Stored<DrillRecord>) {
   return { ...plain, summary: drillSummary(record) }
 }
 
+function visibleDrill(record: DrillRecord, tenantId: string) {
+  const view = historyViewFor(tenantId)
+  if (record.historyView !== undefined || view === undefined) return record.historyView === view
+  // Drills saved before roles were enabled have no workload or redaction boundary.
+  try {
+    const parts: unknown = JSON.parse(view)
+    return Array.isArray(parts) && parts.length === 3 && parts[1] === "full" && parts[2] === "full"
+  } catch { return false }
+}
+
 function drillOf(deps: FeatureDeps, tenantId: string, body: Body): Stored<DrillRecord> {
   const id = body.drillId
   if (typeof id !== "string" || !id) throw new FeatureError("drillId is required")
   const record = deps.records.get<DrillRecord>(DOMAINS.recoveryDrills, tenantId, id)
-  if (!record || record.historyView !== historyViewFor(tenantId)) throw new FeatureError("This drill was not found for this tenant.", 404)
+  if (!record || !visibleDrill(record, tenantId)) throw new FeatureError("This drill was not found for this tenant.", 404)
   return record
 }
 
@@ -418,7 +428,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       otherTenants: allows(plan, "bulkActions"),
       prefix: DRILL_PREFIX,
       maxItems: MAX_DRILL_ITEMS,
-      drills: deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, tenantId).filter(row => row.historyView === historyViewFor(tenantId)).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(listed),
+      drills: deps.records.list<DrillRecord>(DOMAINS.recoveryDrills, tenantId).filter(row => visibleDrill(row, tenantId)).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).map(listed),
     }),
     "get-drill": ({ tenantId, body }) => ({ drill: view(drillOf(deps, tenantId, body)) }),
     "get-pdf": async ({ tenantId, body }) => {

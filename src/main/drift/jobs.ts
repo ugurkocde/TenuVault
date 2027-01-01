@@ -1,4 +1,4 @@
-import { executionMetadata, historyViewFor } from "../api/execution-metadata"
+import { visibleJob, executionMetadata, historyViewFor } from "../api/execution-metadata"
 import { randomUUID } from "node:crypto"
 import type { KeyValueStore } from "../storage/secure-store"
 import type { RouteModule } from "../api/host"
@@ -103,7 +103,7 @@ export class DriftJobs {
 
   list(): DriftJobSummary[] {
     this.prune()
-    return [...this.jobs.values()].filter(job => job.historyView === historyViewFor(job.tenantId)).map(summary)
+    return [...this.jobs.values()].filter(job => visibleJob(job) && job.historyView === historyViewFor(job.tenantId)).map(summary)
   }
 
   /** Starts a scan of the tenant, or returns the one already running for the same pair. */

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import type { Workload } from "../../shared/managed-access"
 import type { SignedInAccount } from "../../shared/ipc"
 import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
@@ -6,7 +7,9 @@ import type { AuditBinding } from "./audit-sink"
 export interface ExecutionMetadata {
   intuneOnly?: boolean
   governed?: boolean
-  restoreWorkloads?: readonly import("../../shared/managed-access").Workload[]
+  restoreWorkloads?: readonly Workload[]
+  jobTenants?: Set<string>
+  progressScope?: { tenants: string[]; workloads: readonly Workload[] } | null
   historyView?: string
   historyViews?: Map<string, string>
   recheckAccess?: (fresh?: boolean) => Promise<void>
@@ -56,6 +59,11 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+
+/** An absent history view alone cannot distinguish a direct tenant from a denied one. */
+export function visibleJob(job: { tenantId: string }) {
+  return executionMetadata.getStore()?.jobTenants?.has(job.tenantId.toLowerCase()) ?? true
+}
 
 /** Portfolio queries must use each participant's view, including direct tenants. */
 export function historyViewFor(tenant: string) {
