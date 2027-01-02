@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "Le groupe est absent de cet inventaire."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Accès refusé aux sauvegardes locales",
       "invalidPage": "Page non valide",
       "auditCapacityReservedForOperations": "Capacité du journal réservée aux opérations",
       "aBackupFileCouldNot": "Un fichier de sauvegarde n'a pas pu être lu ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "L'enregistrement de propriété de cette sauvegarde est endommagé ; TenuVault ne peut donc pas déterminer à quel locataire elle appartient."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault a refusé l’accès aux sauvegardes locales (HTTP 403). Vérifiez le locataire sélectionné et sa licence.",
       "storageNotProvisionedForLarge": "Le stockage n'est pas provisionné pour les sauvegardes volumineuses, ou le stockage volumineux n'est pas disponible. {{1}}"
     },
     "backupStorageTier": {

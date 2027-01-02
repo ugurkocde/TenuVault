@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import JSZip from "jszip"
 import { backupRoutes } from "../src/main/api/desktop-routes"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { ApiHost, routesFromGlob } from "../src/main/api/host"
@@ -10,9 +11,10 @@ import { BackupEngine, verifyStorageAccess } from "../src/main/backup/engine"
 import { handleLocalBlobRequest } from "../src/main/storage/blob-emulator"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { DELEGATED_CLIENT_SECRET, localStorageAccountName } from "../src/shared/constants"
+import { azureBackupContainers } from "./helpers/azure-backup-containers"
 
 /**
- * Read-only end-to-end run of the shared API routes against a real tenant, through
+ * End-to-end run of the shared API routes against a real tenant, through
  * the same API host and token bridge the desktop main process uses.
  *
  * The renderer sends DELEGATED_CLIENT_SECRET like a desktop tenant profile does. In
@@ -25,7 +27,7 @@ import { DELEGATED_CLIENT_SECRET, localStorageAccountName } from "../src/shared/
  *   TENUVAULT_E2E_STORAGE_ACCOUNT=... npm run test:e2e
  *
  * TENUVAULT_E2E_STORAGE_WRITE=1 also backs up the tenant to that storage account and reads it back.
- * Use an empty account reserved for this test: the backup writes to its intune-backups container.
+ * Use a lab account. Each write run creates its own private containers and removes them afterwards.
  */
 
 const env = {
@@ -40,12 +42,12 @@ const env = {
 
 const configured = Boolean(env.tenantId && env.clientId && env.clientSecret)
 
-describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
+describe.skipIf(!configured)("lab tenant end-to-end", () => {
   const originalFetch = globalThis.fetch
   const tokenRequests: string[] = []
   let host: ApiHost
   let bridged: typeof fetch
-  const localStore = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-lab-backups-")), [randomBytes(32)])
+  let localRoot: string
   const localAccount = localStorageAccountName(env.tenantId)
 
   /** App-only token for the E2E app registration; stands in for the admin's MSAL token (cached like MSAL does). */
@@ -69,7 +71,14 @@ describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
     return token.access_token
   }
 
-  beforeAll(() => {
+  let containers: ReturnType<typeof azureBackupContainers> | undefined
+  beforeAll(async () => {
+    localRoot = mkdtempSync(join(tmpdir(), "tv-lab-backups-"))
+    const localStore = new LocalBlobStore(localRoot, [randomBytes(32)])
+    if (env.storageWrite && env.storageAccountName) {
+      containers = azureBackupContainers(env.storageAccountName, () => appToken("https://storage.azure.com/.default"), originalFetch)
+      await containers.create()
+    }
     const routes = routesFromGlob(
       import.meta.glob("../src/portal/app/api/**/route.ts", { eager: true }),
     )
@@ -77,7 +86,7 @@ describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
     host = new ApiHost({ routes: { ...routes, ...backupRoutes(engine) } })
     bridged = createBridgedFetch({
       dispatch: (request) => host.dispatch(request),
-      fetch: originalFetch,
+      fetch: containers?.fetch ?? originalFetch,
       handleLocalBlob: (request) => handleLocalBlobRequest(localStore, request),
       getDelegatedToken: async (tenant, clientId, scope) => {
         tokenRequests.push(scope)
@@ -87,11 +96,13 @@ describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
       },
     })
     globalThis.fetch = bridged
-  })
+  }, 60_000)
 
-  afterAll(() => {
+  afterAll(async () => {
     globalThis.fetch = originalFetch
-  })
+    try { await containers?.cleanup() }
+    finally { if (localRoot) rmSync(localRoot, { recursive: true, force: true }) }
+  }, 60_000)
 
   /** Calls a route exactly like the renderer's fetch bridge does. */
   async function call(path: string, body?: Record<string, unknown>) {
@@ -112,7 +123,7 @@ describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
     } catch {
       /* not JSON */
     }
-    console.log(`${path} -> ${response.status}`, text.slice(0, 300))
+    console.log(`${path} -> ${response.status}`)
     return { status: response.status, json }
   }
 
@@ -158,72 +169,74 @@ describe.skipIf(!configured)("lab tenant end-to-end (read-only)", () => {
       if (status.isComplete) break
       await new Promise((r) => setTimeout(r, 1000))
     }
-    console.log(status.output)
+    expect(status.isComplete).toBe(true)
     expect(status.isSuccessful).toBe(true)
+    expect(status.backupFolder).toBeTruthy()
+    return status.backupFolder as string
   }
 
   it("backs up the tenant to encrypted local storage and reads it back through the shared routes", async () => {
     const local = { subscriptionId: "local", resourceGroupName: "local", storageAccountName: localAccount }
-    await backUp(local)
+    const firstId = await backUp(local)
 
     const history = await call("/api/list-backups", local)
     expect(history.status).toBe(200)
-    expect(history.json.backups.length).toBe(1)
-    const backup = history.json.backups[0]
-    console.log("backup summary:", JSON.stringify(backup).slice(0, 400))
-
-    const contents = await call("/api/list-backup-contents", { ...local, backupId: backup.name ?? backup.id })
+    expect(history.json.backups).toMatchObject([{ id: firstId }])
+    const contents = await call("/api/list-backup-contents", { ...local, backupId: firstId })
     expect(contents.status).toBe(200)
 
+    const firstScan = await call("/api/detect-drifts", { ...local, backupLimit: 5 })
+    expect(firstScan).toMatchObject({ status: 409, json: { code: "INSUFFICIENT_BACKUPS" } })
+
+    const secondId = await backUp(local)
+    expect(secondId).not.toBe(firstId)
     const drift = await call("/api/detect-drifts", { ...local, backupLimit: 5 })
-    expect(drift.status).toBe(200)
-  }, 900_000)
+    expect(drift).toMatchObject({ status: 200, json: { backupsAnalyzed: 2, baseline: { id: firstId }, comparison: { id: secondId } } })
+  }, 1_800_000)
+
+  it.skipIf(!env.storageAccountName || !env.storageWrite)("checks storage write access in the isolated lab container", async () => {
+    await verifyStorageAccess(bridged, env.storageAccountName, () => appToken("https://storage.azure.com/.default"))
+  })
 
   it.skipIf(!env.storageAccountName || !env.storageWrite)("backs up the tenant to Azure storage and reads it back through the shared routes", async () => {
-    await verifyStorageAccess(bridged, env.storageAccountName, () => appToken("https://storage.azure.com/.default"))
-
     // Two backups: drift detection needs a baseline and a newer backup to compare.
-    await backUp(azure())
-    await new Promise((r) => setTimeout(r, 1500)) // backup folders are named by the second
-    await backUp(azure())
+    const firstId = await backUp(azure())
+    const secondId = await backUp(azure())
+    expect(secondId).not.toBe(firstId)
 
     const history = await call("/api/list-backups", azure())
     expect(history.status).toBe(200)
-    expect(history.json.backups.length).toBeGreaterThanOrEqual(2)
-    const backup = history.json.backups[0]
-    console.log("backup summary:", JSON.stringify(backup).slice(0, 400))
+    expect(history.json.backups).toMatchObject([{ id: secondId }, { id: firstId }])
 
-    const contents = await call("/api/list-backup-contents", { ...azure(), backupId: backup.name ?? backup.id })
+    const contents = await call("/api/list-backup-contents", { ...azure(), backupId: secondId })
     expect(contents.status).toBe(200)
 
     const drift = await call("/api/detect-drifts", { ...azure(), backupLimit: 5 })
-    expect(drift.status).toBe(200)
+    expect(drift).toMatchObject({ status: 200, json: { backupsAnalyzed: 2, baseline: { id: firstId }, comparison: { id: secondId } } })
 
     const download = await host.handleIpc({
       method: "POST",
       path: "/api/download-backup",
       headers: { "content-type": "application/json" },
       body: new TextEncoder().encode(
-        JSON.stringify({ tenantId: env.tenantId, appId: env.clientId, clientSecret: DELEGATED_CLIENT_SECRET, ...azure(), backupId: backup.name ?? backup.id }),
+        JSON.stringify({ tenantId: env.tenantId, appId: env.clientId, clientSecret: DELEGATED_CLIENT_SECRET, ...azure(), backupId: secondId }),
       ),
     })
     expect(download.status).toBe(200)
-    expect(new TextDecoder().decode(download.body.slice(0, 2))).toBe("PK")
+    const zip = await JSZip.loadAsync(download.body, { checkCRC32: true })
+    expect(zip.file("metadata.json")).not.toBeNull()
+    const manifest = JSON.parse(await zip.file("tenuvault-manifest.json")!.async("string"))
+    expect(manifest.sourceTenantId === env.tenantId).toBe(true)
+    expect(manifest.backupId).toBe(secondId)
 
     const metadata = { tenantId: env.tenantId, displayName: "TenuVault E2E", savedAt: new Date().toISOString() }
     expect((await call("/api/tenant-metadata/save", { storageAccountName: env.storageAccountName, metadata })).status).toBe(200)
     const loaded = await call("/api/tenant-metadata/load", { storageAccountName: env.storageAccountName })
     expect(loaded.status).toBe(200)
-    expect(JSON.stringify(loaded.json)).toContain("TenuVault E2E")
+    expect(loaded.json.exists).toBe(true)
+    expect(loaded.json.metadata.displayName).toBe(metadata.displayName)
     expect((await call("/api/tenant-metadata/delete", { storageAccountName: env.storageAccountName })).status).toBe(200)
+    const deleted = await call("/api/tenant-metadata/load", { storageAccountName: env.storageAccountName })
+    expect(deleted).toMatchObject({ status: 200, json: { exists: false } })
   }, 1_800_000)
-
-  it.skipIf(!env.storageAccountName)("explains missing Azure storage permissions before the first backup", async () => {
-    const outcome = await verifyStorageAccess(bridged, env.storageAccountName, () => appToken("https://storage.azure.com/.default")).then(
-      () => "writable",
-      (error: Error) => error.message,
-    )
-    console.log("verify:", outcome)
-    expect(outcome === "writable" || /Storage Blob Data Contributor/.test(outcome)).toBe(true)
-  })
 })

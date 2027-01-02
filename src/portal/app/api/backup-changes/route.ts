@@ -1,7 +1,7 @@
 import { ACCESS_ERRORS, historyVerificationFailed } from "../../../../shared/managed-access"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
-import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE } from "../../../../shared/backup-storage"
+import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE, LOCAL_BACKUP_ACCESS_DENIED } from "../../../../shared/backup-storage"
 import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
 import { type NextRequest, NextResponse } from "next/server"
 import { listLargeBackupPages, listOrdinaryBackupPages } from "~/lib/storage/list"
@@ -36,6 +36,7 @@ export async function POST(request: NextRequest) {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: appId ?? "", client_secret: clientSecret ?? "", scope: "https://storage.azure.com/.default", grant_type: "client_credentials" }),
   })
+  if (local && tokenResponse.status === 403) return NextResponse.json({ error: LOCAL_BACKUP_ACCESS_DENIED }, { status: 403 })
   if (!tokenResponse.ok) return NextResponse.json({ error: "Failed to authenticate with Azure", details: await tokenResponse.text() }, { status: 401 })
   const accessToken = (await tokenResponse.json()).access_token as string
 

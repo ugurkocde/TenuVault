@@ -98,6 +98,12 @@ export function comparableCopy(type: IntuneType, snapshot: Item, live: Item, oth
     delete copy.assignments
     delete copy.roleAssignments
     for (const key of COMMON_READ_ONLY) delete copy[key]
+    // Graph records when an admin paused an update ring. A new copy cannot inherit
+    // those read-only dates. Still compare the pause flags and expiry times.
+    if (type.folder === "DeviceConfigurations" && copy["@odata.type"] === "#microsoft.graph.windowsUpdateForBusinessConfiguration") {
+      delete copy.qualityUpdatesPauseStartDate
+      delete copy.featureUpdatesPauseStartDate
+    }
     for (const key of Object.keys(copy)) if (key.endsWith("@odata.context") || key.endsWith("@odata.nextLink")) delete copy[key]
     return copy
   }

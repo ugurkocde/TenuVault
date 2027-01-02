@@ -1,5 +1,5 @@
 import type { GrantedPermissions } from "../../shared/services/modules"
-import { LARGE_STORAGE_UNAVAILABLE } from "../../shared/backup-storage"
+import { LARGE_STORAGE_UNAVAILABLE, LOCAL_BACKUP_ACCESS_DENIED } from "../../shared/backup-storage"
 import { FetchApplicationError, NetworkUnreachableError } from "../api/network-error"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { withAbort } from "../with-abort"
@@ -242,8 +242,9 @@ export async function storageError(response: Response, account: string): Promise
   if (response.status === 404 && code === "BlobNotFound") {
     return new StorageResponseError(`Storage account ${account} could not find the backup blob (${detail}). Check the configured container or backup location.`, code)
   }
-  // AuthorizationFailure is the storage firewall or network rules rejecting this computer, not a missing role.
+  // The local bridge also uses AuthorizationFailure for tenant and license checks.
   if (code === "AuthorizationFailure") {
+    if (isLocalAccount(account)) return new StorageResponseError(LOCAL_BACKUP_ACCESS_DENIED, code)
     return new StorageResponseError(`Storage account ${account} rejected the request from this network (${detail}). Allow this computer's public IP address in the storage account's networking settings, or connect through a network it allows.`, code)
   }
   if (response.status === 403 || code?.startsWith("Authorization")) {

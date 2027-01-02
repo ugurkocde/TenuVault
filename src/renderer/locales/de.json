@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "In diesem Inventar fehlt die Gruppe."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Zugriff auf lokale Sicherungen verweigert",
       "invalidPage": "Ungültige Seite",
       "auditCapacityReservedForOperations": "Protokollkapazität für Vorgänge reserviert",
       "aBackupFileCouldNot": "Eine Sicherungsdatei konnte nicht gelesen werden ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "Der Eigentumsnachweis dieser Sicherung ist beschädigt, daher kann TenuVault nicht feststellen, zu welchem Mandanten sie gehört."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault hat den Zugriff auf lokale Sicherungen verweigert (HTTP 403). Überprüfen Sie den ausgewählten Mandanten und seine Lizenz.",
       "storageNotProvisionedForLarge": "Der Speicher ist nicht für große Sicherungen bereitgestellt, oder der Speicher für große Sicherungen ist nicht verfügbar. {{1}}"
     },
     "backupStorageTier": {

@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "The group is missing from this inventory."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Local backup access denied",
       "invalidPage": "Invalid page",
       "auditCapacityReservedForOperations": "Audit capacity reserved for operations",
       "aBackupFileCouldNot": "A backup file could not be read ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "This backup's ownership record is damaged, so TenuVault cannot tell which tenant it belongs to."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault denied access to local backups (HTTP 403). Check the selected tenant and its license.",
       "storageNotProvisionedForLarge": "Storage not provisioned for large backups, or large storage is unavailable. {{1}}"
     },
     "backupStorageTier": {

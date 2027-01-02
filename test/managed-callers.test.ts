@@ -310,12 +310,8 @@ it("adding any role, workload set and sensitive grant preserves effective permis
   }
 })
 
-it.each(ROLES)("preserves admitted caller requests for %s after adding any assignment", role => {
-  return checkAdditions(role)
-})
-
-async function checkAdditions(role: Assignment["role"]) {
-  for (const workloads of scopes) {
+for (const workloads of scopes) {
+  it.each(ROLES)("preserves admitted caller requests for %s on " + workloads.join("+") + " after adding any assignment", async role => {
     const base = { ...assignment(workloads), role }
     const gate = gateFor([base])
     const admitted = []
@@ -327,7 +323,7 @@ async function checkAdditions(role: Assignment["role"]) {
       for (const row of admitted) expect(await expanded.guard(req(row), undefined, {}), row.route).toBeNull()
       for (const { channel, args } of channels) await expanded.ipc(channel, args)
     }
-  }
+  })
 }
 it("covers every mapped change action from these workflows", () => {
   const sent = new Set(rows.map(({ route, body }) => [route, body.approvalAction ?? body.action].filter(Boolean).join("/")))

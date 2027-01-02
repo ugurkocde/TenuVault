@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { version } from "../package.json"
 import { backupRoutes } from "../src/main/api/desktop-routes"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { ApiHost, routesFromGlob } from "../src/main/api/host"
@@ -45,7 +46,7 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
   const out = process.env.TENUVAULT_LAB_DRILL_OUT ?? ""
   const ledger = join(out, "ledger.jsonl")
   const originalFetch = globalThis.fetch
-  const localStore = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-drill-lab-")), [randomBytes(32)])
+  let localRoot: string
   const localAccount = localStorageAccountName(env.tenantId)
   const tokens = new Map<string, Promise<string>>()
   let host: ApiHost
@@ -80,6 +81,8 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
   beforeAll(() => {
     if (env.tenantId !== LAB_TENANT) throw new Error("This drill runs only in the lab tenant.")
     mkdirSync(out, { recursive: true, mode: 0o700 })
+    localRoot = mkdtempSync(join(tmpdir(), "tv-drill-lab-"))
+    const localStore = new LocalBlobStore(localRoot, [randomBytes(32)])
     const routes = routesFromGlob(import.meta.glob("../src/portal/app/api/**/route.ts", { eager: true }))
     const engine = new BackupEngine({ fetch: (...args) => bridged(...args), getToken: (_t, _c, scope) => appToken(scope) })
     host = new ApiHost({ routes: { ...routes, ...backupRoutes(engine) } })
@@ -97,7 +100,7 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
       graph: () => undefined as never,
       tenant: (id) => (id.toLowerCase() === env.tenantId ? { tenantId: env.tenantId, name: "Lab", ...profile } : null),
       actor: () => ({ id: "lab-drill", name: "Lab drill (app-only)" }),
-      appVersion: () => "0.6.0",
+      appVersion: () => version,
       api: (path, tenant, body) => host.dispatch(new Request(`${INTERNAL_API_ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(apiBody(tenant, profile, body)) })),
     })
     deps.graph = async () => graph()
@@ -112,6 +115,7 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
       if (pendingCopies(record.items).length) await call(api, "/api/recovery-drill", { tenantId: env.tenantId, action: "delete-copies", drillId: record.id, confirm: record.id }).catch(() => undefined)
     }
     globalThis.fetch = originalFetch
+    if (localRoot) rmSync(localRoot, { recursive: true, force: true })
   })
 
   it("backs up, drills, compares, logs and cleans up", async () => {
@@ -140,7 +144,9 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
 
     // The sources before the drill, to prove they are untouched afterwards.
     const preview = await post("/api/restore-preview", { backupId, paths })
-    const sources = (preview.items as Array<{ path: string; snapshot: { id: string } }>).map((item) => ({ path: item.path, id: item.snapshot.id }))
+    const snapshots = preview.items as Array<{ path: string; snapshot: { id: string; omaSettings?: Array<{ isEncrypted?: boolean; value?: unknown }> } }>
+    const sources = snapshots.map((item) => ({ path: item.path, id: item.snapshot.id }))
+    const masked = new Set(snapshots.filter(item => item.snapshot.omaSettings?.some(setting => setting.isEncrypted && setting.value === "****")).map(item => item.path))
     const client = await graph()
     const before = await Promise.all(sources.map(async (source) => readLive(client, typeForFolder(source.path.split("/")[1]!)!, source.id)))
 
@@ -162,6 +168,8 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
     // 4. The ledger holds only the drill's own writes: creates of new copies, steps on those copies and
     // their deletes. Reads sent as a batch are not writes and are left out.
     const copyIds = cleaned.items.flatMap((item) => (item.newId ? [item.newId.toLowerCase()] : []))
+    expect(copyIds.length).toBeGreaterThan(0)
+    expect(pendingCopies(cleaned.items)).toHaveLength(0)
     const collections = new Set(FOLDERS.map((folder) => `/beta/${typeForFolder(folder)!.path}`.toLowerCase()))
     const writes = ledgerLines().slice(ledgerStart).map((line) => JSON.parse(line) as { method: string; path: string })
     const own = (entry: { method: string; path: string }) => {
@@ -189,5 +197,17 @@ describe.skipIf(!approved)("recovery drill in the lab tenant", () => {
     }
     writeFileSync(join(out, "drill-result.json"), JSON.stringify(result, null, 2), { mode: 0o600 })
     console.log(JSON.stringify({ ...result, perItem: undefined }, null, 2))
+    // A masked snapshot cannot be restored. Every copy we created must still match.
+    expect(cleaned.items.length).toBe(paths.length)
+    for (const item of cleaned.items) {
+      if (masked.has(item.path)) {
+        expect(item.restoreOutcome).toBe("skipped")
+        expect(item.restoreError).toContain("masked OMA-URI")
+        expect(item.newId).toBeNull()
+        continue
+      }
+      expect(item.restoreOutcome, item.folder).toBe("created")
+      expect(item.verifyOutcome, item.folder).toBe("match")
+    }
   }, 1_800_000)
 })

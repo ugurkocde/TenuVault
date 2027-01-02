@@ -15,6 +15,8 @@ test("scripts share the DevTools WebSocket client", () => {
   const problems: string[] = []
   for (const path of readdirSync("scripts", { recursive: true, encoding: "utf8" })) {
     const file = path.split(sep).join("/")
+    // The sign-in and nightly verification scripts install their own copies of Playwright.
+    if (file.split("/").includes("node_modules")) continue
     if (file === "devtools-client.mjs" || !/\.[cm]?[jt]sx?$/.test(file)) continue
     if (!/\bnew\s+(?:globalThis\.)?WebSocket\s*\(/.test(readFileSync(`scripts/${file}`, "utf8"))) continue
     if (!stale.delete(file)) problems.push(`scripts/${file} opens a WebSocket. Import from scripts/devtools-client.mjs instead.`)

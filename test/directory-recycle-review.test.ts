@@ -17,7 +17,9 @@ const actor = { tenantId: uuid(1), userId: uuid(2), clientId: uuid(3), applicati
 const token = `header.${Buffer.from(JSON.stringify({ tid: actor.tenantId, oid: actor.userId, appid: actor.clientId, scp: "User.DeleteRestore.All RoleManagement.Read.Directory User.Read.All" })).toString("base64url")}.signature`
 const upn = "avery.chen@contoso.com"
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
-const deletedUser = (extra: Item = {}): Item => ({ "@odata.type": "#microsoft.graph.user", id: uuid(10), displayName: "Avery Chen", userPrincipalName: upn, mailNickname: "avery.chen", userType: "Member", accountEnabled: true, deletedDateTime: "2026-12-03T08:00:00Z", ...extra })
+const deletedDateTime = daysAgo(6)
+const deletionNotice = `Deleted on ${deletedDateTime.slice(0, 10)}. 24 days left in the recycle bin.`
+const deletedUser = (extra: Item = {}): Item => ({ "@odata.type": "#microsoft.graph.user", id: uuid(10), displayName: "Avery Chen", userPrincipalName: upn, mailNickname: "avery.chen", userType: "Member", accountEnabled: true, deletedDateTime, ...extra })
 const step: GuardedStep = { key: "recycle", folder: "Users", sourceId: uuid(10), targetId: uuid(10), operation: "update", directory: { action: "recycle" }, desired: { restored: true }, properties: ["restored"], requires: [], preview: restoreFingerprint(null) }
 const refs = async () => ({ complete: true, principals: [], applications: [], remainingAdministrators: { global: [uuid(100)], privilegedRole: [uuid(101)] } })
 
@@ -58,8 +60,8 @@ async function withEvidence<T>(fn: () => Promise<T>): Promise<T> {
 
 describe("recycle safety review of a deleted user", () => {
   it("shows the deletion date and the days left in the 30 day window", async () => {
-    const result = await review({ deleted: deletedUser({ deletedDateTime: daysAgo(6) }) })
-    expect(result.notices).toContain(`Deleted on ${daysAgo(6).slice(0, 10)}. 24 days left in the recycle bin.`)
+    const result = await review()
+    expect(result.notices).toContain(deletionNotice)
     expect(result.blocker).toBeUndefined()
   })
 
@@ -155,11 +157,11 @@ describe("admission of the recycle step", () => {
 
   it("is admitted with injected evidence, shows the new review and sends an empty body", async () => withEvidence(async () => {
     expect(directoryAdmission(step)).toBeUndefined()
-    const { io, requests } = graph({ deleted: deletedUser({ deletedDateTime: "2026-12-03T08:00:00Z" }) })
+    const { io, requests } = graph()
     const target = { ...step, preview: restoreFingerprint(await io.read(step, step.targetId)) }
     const reviewed = await io.review(target)
     expect(reviewed.blocker).toBeUndefined()
-    expect(reviewed.notices.some(notice => notice.startsWith("Deleted on 2026-12-03."))).toBe(true)
+    expect(reviewed.notices).toContain(deletionNotice)
     expect(reviewed.notices).toContain("The account comes back enabled.")
     const active = run(target)
     for (const kind of reviewed.approvals) approveDirectory(target, active, kind)
@@ -200,7 +202,7 @@ describe("locating a deleted user", () => {
     const located = await io.read(step, step.targetId)
     expect(located).toMatchObject({ restored: false, userPrincipalName: upn })
     const target = { ...step, preview: restoreFingerprint(located) }
-    expect((await io.review(target)).notices.some(notice => notice.startsWith("Deleted on 2026-12-03."))).toBe(true)
+    expect((await io.review(target)).notices).toContain(deletionNotice)
     expect((await io.review(step)).blocker).toBeUndefined()
     const active = run(target)
     for (const kind of (await io.review(target)).approvals) approveDirectory(target, active, kind)

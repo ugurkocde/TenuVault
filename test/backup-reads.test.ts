@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { ApiHost } from "../src/main/api/host"
 import { planGuard } from "../src/main/api/plan-gates"
+import { BackupEngine } from "../src/main/backup/engine"
 import { backupAuthorization } from "../src/main/features/recovery"
 import { inBackupRead, withBackupRead } from "../src/main/license/backup-reads"
 import { LicenseService } from "../src/main/license/service"
@@ -131,6 +132,21 @@ describe("existing backups after paid coverage ended", () => {
     expect(license.status([]).communityTenantId).toBeNull()
   })
 
+  it("explains a refused local backup without suggesting Azure network changes", async () => {
+    const { license, access, expire, blobs } = await setup()
+    await expire()
+    license.chooseCommunity(TENANT_A)
+    const storageAccountName = localStorageAccountName(TENANT_B)
+    const inventory = () => blobs.list(storageAccountName, "intune-backups")
+    const before = await inventory()
+    const engine = new BackupEngine({ fetch, getToken: access.getToken })
+    const job = await engine.waitForJob(engine.start({ tenantId: TENANT_B, clientId: APP_ID, storageAccountName }))
+    expect(job.status).toBe("Failed")
+    expect(job.log.join("\n")).toContain("Check the selected tenant and its license")
+    expect(job.log.join("\n")).not.toMatch(/public IP|networking settings|tvlocal-/)
+    expect(await inventory()).toEqual(before)
+  })
+
   it("keeps everything else refused", async () => {
     const { license, access, call, expire, writing, tokens, delegated, blobs, host, bodyOf } = await setup()
     await expire()
@@ -153,10 +169,26 @@ describe("existing backups after paid coverage ended", () => {
     expect(internal.status).not.toBe(200)
   })
 
+  it("refuses a different tenant's local store before requesting an Azure token", async () => {
+    const { call, delegated } = await setup()
+    for (const path of ["/api/list-backups", "/api/list-backup-contents", "/api/backup-changes", "/api/download-backup"]) {
+      const denied = await call(path, TENANT_A, { backupId: BACKUP, storageAccountName: localStorageAccountName(TENANT_B) })
+      expect(denied.status, path).toBe(403)
+      expect(denied.text).not.toContain(TENANT_B)
+    }
+    expect(delegated).not.toHaveBeenCalled()
+  })
+
   it("gives nothing to a second tenant that never had a license", async () => {
     const { license, call } = await setup(false)
     await expect(license.requireEntitlement(TENANT_A)).resolves.toBe("community")
-    expect((await call("/api/list-backups", TENANT_B)).status).not.toBe(200)
+    for (const path of ["/api/list-backups", "/api/list-backup-contents", "/api/backup-changes", "/api/download-backup"]) {
+      const denied = await call(path, TENANT_B, { backupId: BACKUP })
+      expect(denied.status, path).toBe(403)
+      expect(denied.text).toContain("Check the selected tenant and its license")
+      expect(denied.text).not.toContain(TENANT_A)
+      expect(denied.text).not.toMatch(/Azure|unauthorized_client/)
+    }
     expect(license.status([]).backupsReadOnlyTenantIds).toEqual([])
   })
 

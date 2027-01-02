@@ -2,7 +2,9 @@ import { evidenceAudit, operationAudit } from "./operation-audit"
 import { executionMetadata, type ExecutionMetadata } from "./execution-metadata"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import type { ApiRequest, ApiResponse } from "../../shared/ipc"
-import { INTERNAL_API_ORIGIN } from "../../shared/constants"
+import { INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, localStorageAccountName } from "../../shared/constants"
+import { LOCAL_BACKUP_ACCESS_DENIED } from "../../shared/backup-storage"
+import { BACKUP_READ_PATHS } from "../license/backup-reads"
 import { NextRequest } from "./next-server-shim"
 import { withRouteTenant } from "../storage/blob-emulator"
 import { isFeatureRoute } from "../../shared/feature-routes"
@@ -118,6 +120,14 @@ export class ApiHost {
       if (blocked) {
         auditOutcome(blocked)
         return blocked
+      }
+
+      // A local account for a different tenant must never fall through to an Azure token request.
+      if (BACKUP_READ_PATHS.has(path) && typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+        && (!isGuid(tenantId) || storageAccountName !== localStorageAccountName(tenantId))) {
+        const denied = Response.json({ error: LOCAL_BACKUP_ACCESS_DENIED }, { status: 403 })
+        auditOutcome(denied)
+        return denied
       }
 
       const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
