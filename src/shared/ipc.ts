@@ -488,10 +488,15 @@ export interface WhatsNewState {
   currentVersion: string
   /** The newest version whose notes the admin has seen. Seeded to the installed version on first run. */
   lastSeenVersion: string | null
-  /** Recent releases of the channel the installed build follows, newest first. */
+  /**
+   * Recent releases of the channel the installed build follows, newest first.
+   * Installed releases without any notes are left out.
+   */
   entries: WhatsNewEntry[]
   /** Any unseen entry: the What's new entry point shows its dot. */
   hasUnseen: boolean
+  /** Installed releases were found, but none of them has notes to show. */
+  maintenanceOnly: boolean
   /** An unseen stable release on a stable build: the one-time dialog applies. */
   announceStable: boolean
   /** Why the notes could not be loaded, when there is nothing cached either. */
