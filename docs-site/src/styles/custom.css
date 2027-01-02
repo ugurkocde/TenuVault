@@ -443,6 +443,17 @@ main > .content-panel:first-of-type,
 .sl-markdown-content .table-wrap {
 	overflow-x: auto;
 	border-radius: var(--tv-radius-md);
+	/* Covers scroll with the table to hide each shadow at its edge. */
+	--table-cover: var(--sl-color-bg);
+	--table-shadow: color-mix(in srgb, var(--sl-color-white) 24%, transparent);
+	background:
+		linear-gradient(to right, var(--table-cover) 50%, transparent) left / 2rem 100% no-repeat local,
+		linear-gradient(to left, var(--table-cover) 50%, transparent) right / 2rem 100% no-repeat local,
+		linear-gradient(to right, var(--table-shadow), transparent) left / 1rem 100% no-repeat scroll,
+		linear-gradient(to left, var(--table-shadow), transparent) right / 1rem 100% no-repeat scroll;
+}
+.sl-markdown-content starlight-tabs .table-wrap {
+	--table-cover: var(--tv-surface);
 }
 .sl-markdown-content .table-wrap > table {
 	display: table;

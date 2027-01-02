@@ -351,7 +351,8 @@
       "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-37-update-channels/40b4ab4d49a62eaf/fv-37-update-channels.vtt",
       "transcriptMarkdown": "# Check for app updates\n\n**00:00:02.400** In Settings, open Updates.\n\n**00:00:05.367** Check the stable release channel.\n\n**00:00:08.633** Read the update status.\n\n**00:00:11.567** For preview releases, enable nightly builds.\n\n**00:00:15.567** Check the nightly channel.\n\n**00:00:18.733** Confirm which build is available.\n\n**00:00:22.000** Show the release notes.\n\n**00:00:25.167** Review the changes before installing.\n",
       "videoSha256": "40b4ab4d49a62eafb80a3309d12ca2ef34fb84eb41846d1d0eb3135b63ce382e",
-      "publishedAt": "2026-12-27T22:15:53.109Z"
+      "publishedAt": "2026-12-27T22:15:53.109Z",
+      "docsSection": "updates"
     },
     {
       "id": "FV-38",
@@ -489,7 +490,8 @@
       "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/74b928a6e0518446/fv-50-proxy-sign-in.vtt",
       "transcriptMarkdown": "# Forget proxy credentials\n\n**00:00:02.400** In Settings, open Sign-in.\n\n**00:00:05.567** Find Proxy sign-in below Tenants.\n\n**00:00:08.833** Check the two proxy addresses.\n\n**00:00:11.900** Saved credentials survive a restart.\n\n**00:00:15.367** This one lasts until TenuVault quits.\n\n**00:00:18.900** Forget both proxy sign-ins.\n\n**00:00:22.033** Your tenant account stays signed in.\n",
       "videoSha256": "74b928a6e0518446ff60ac0a67445059520a16fe9d8a6caaaa62f5d6c7c40adf",
-      "publishedAt": "2026-12-27T22:15:17.199Z"
+      "publishedAt": "2026-12-27T22:15:17.199Z",
+      "docsSection": "proxies-that-require-authentication"
     },
     {
       "id": "FV-51",
