@@ -349,8 +349,12 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
     requireCisBenchmarksEnabled(tenantId)
     changeSet = await createChangeSet(deps, tenant, { title: input.title, dialog: input.dialog, origin: { workflow: "cis-remediation", recordId: record.id }, sourceVersion: input.reference.slice(0, 2000), operations }, actor)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, record.id, (current) => ({ ...current, status: "blocked", summary: `The change set could not be frozen: ${message}` }), { actor, reason: "Blocked: change set could not be created" })
+    if (input.dialog) {
+      deps.records.remove(DOMAINS.cisRemediations, tenant, record.id)
+    } else {
+      const message = error instanceof Error ? error.message : String(error)
+      deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, record.id, (current) => ({ ...current, status: "blocked", summary: `The change set could not be frozen: ${message}` }), { actor, reason: "Blocked: change set could not be created" })
+    }
     throw error
   }
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, record.id, (current) => ({ ...current, changeSetId: changeSet.id }), { actor, reason: "Froze the benchmark deployment into a change set" })!

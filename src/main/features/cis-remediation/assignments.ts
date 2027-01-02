@@ -95,7 +95,10 @@ export async function planAssignments(context: ActionContext, spec: OibAssignmen
   const record = deps.records.create<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, {
     ...source, tenantId, title, status: "in-review", summary: title, changeSetId: null, rollbackChangeSetId: null, items,
   }, { actor, reason: "Planned a benchmark deployment" })
-  const set = await createChangeSet(deps, tenantId, { title, origin: { workflow: "cis-remediation", recordId: record.id }, operations }, actor)
+  const set = await createChangeSet(deps, tenantId, { title, origin: { workflow: "cis-remediation", recordId: record.id }, operations }, actor).catch(error => {
+    deps.records.remove(DOMAINS.cisRemediations, tenantId, record.id)
+    throw error
+  })
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, record.id, row => ({ ...row, changeSetId: set.id }), { actor, reason: "Froze the benchmark deployment into a change set" })!
 }
 
