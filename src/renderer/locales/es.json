@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "El grupo no figura en este inventario."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Acceso denegado a las copias de seguridad locales",
       "invalidPage": "Página no válida",
       "auditCapacityReservedForOperations": "Capacidad de auditoría reservada para operaciones",
       "aBackupFileCouldNot": "No se pudo leer un archivo de la copia de seguridad ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "El registro de propiedad de esta copia de seguridad está dañado, por lo que TenuVault no puede determinar a qué inquilino pertenece."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault ha denegado el acceso a las copias de seguridad locales (HTTP 403). Compruebe el inquilino seleccionado y su licencia.",
       "storageNotProvisionedForLarge": "El almacenamiento no está aprovisionado para copias de seguridad grandes o el almacenamiento para copias grandes no está disponible. {{1}}"
     },
     "backupStorageTier": {

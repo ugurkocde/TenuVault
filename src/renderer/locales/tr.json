@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "Bu envanterde grup bulunamadı."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Yerel yedeklere erişim reddedildi",
       "invalidPage": "Geçersiz sayfa",
       "auditCapacityReservedForOperations": "Denetim kapasitesi işlemler için ayrıldı",
       "aBackupFileCouldNot": "Bir yedek dosyası okunamadı ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "Bu yedeğin sahiplik kaydı hasarlı olduğu için TenuVault yedeğin hangi kiracıya ait olduğunu belirleyemiyor."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault yerel yedeklere erişimi reddetti (HTTP 403). Seçili kiracıyı ve lisansını kontrol edin.",
       "storageNotProvisionedForLarge": "Depolama büyük yedekler için hazırlanmamış veya büyük yedek depolaması kullanılamıyor. {{1}}"
     },
     "backupStorageTier": {

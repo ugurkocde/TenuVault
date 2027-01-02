@@ -5,7 +5,7 @@ import { McpRequestError } from "../../../../main/mcp/route-adapter"
 import { LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
-import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
+import { backupStoragePath, isLargeBackup, LOCAL_BACKUP_ACCESS_DENIED } from "../../../../shared/backup-storage"
 import { browseLargeFolder, largeContents } from "../../../../main/backup/large-page"
 import { largeIndexes } from "../../../../shared/large-backup"
 import { readJsonCapped } from "../../../../shared/capped-body"
@@ -78,6 +78,7 @@ export async function POST(request: NextRequest) {
     )
 
     if (!tokenResponse.ok) {
+      if (local && tokenResponse.status === 403) return NextResponse.json({ error: LOCAL_BACKUP_ACCESS_DENIED }, { status: 403 })
       const errorData = await tokenResponse.text()
       console.error("Azure auth error:", signInLogCode(errorData) ?? "token_request_failed")
       return NextResponse.json(

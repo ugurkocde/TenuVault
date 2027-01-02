@@ -50,6 +50,24 @@ describe("drill scope", () => {
 })
 
 describe("drill comparison shape", () => {
+  it("ignores update ring pause timestamps but still checks the pause settings", () => {
+    const type = typeForFolder("DeviceConfigurations")!
+    const snapshot = {
+      "@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration",
+      qualityUpdatesPaused: true, featureUpdatesPaused: true,
+      qualityUpdatesPauseStartDate: "2024-11-26", featureUpdatesPauseStartDate: "2024-11-25",
+    }
+    const live = { ...snapshot, qualityUpdatesPauseStartDate: null, featureUpdatesPauseStartDate: null }
+    const { backup, copy } = comparableCopy(type, snapshot, live, false)
+    expect(copy).toEqual(backup)
+    expect(backup).toMatchObject({ qualityUpdatesPaused: true, featureUpdatesPaused: true })
+    const changed = comparableCopy(type, snapshot, { ...live, qualityUpdatesPaused: false }, false)
+    expect(changed.copy).not.toEqual(changed.backup)
+    expect(snapshot.qualityUpdatesPauseStartDate).toBe("2024-11-26")
+    const other = comparableCopy(type, { ...snapshot, "@odata.type": "#microsoft.graph.windows10CustomConfiguration" }, {}, false)
+    expect(other.backup.qualityUpdatesPauseStartDate).toBe("2024-11-26")
+  })
+
   it("drops assignments, Graph managed properties and the prefix, and reads other-tenant scope tags as Default", () => {
     const type = typeForFolder("ConfigurationPolicies")!
     const snapshot = { id: "a", name: "Baseline", roleScopeTagIds: ["7"], assignments: [{}], createdDateTime: "x", settingCount: 4, "settings@odata.context": "ctx", settings: [] }

@@ -4346,6 +4346,7 @@
       "theGroupIsMissingFrom": "De groep ontbreekt in deze inventaris."
     },
     "backupApi": {
+      "localBackupAccessDenied": "Toegang tot lokale back-ups geweigerd",
       "invalidPage": "Ongeldige pagina",
       "auditCapacityReservedForOperations": "Auditcapaciteit gereserveerd voor bewerkingen",
       "aBackupFileCouldNot": "Een back-upbestand kon niet worden gelezen ({{1}})",
@@ -4816,6 +4817,7 @@
       "thisBackupsOwnershipRecordIs": "De eigendomsrecord van deze back-up is beschadigd. Daarom kan TenuVault niet bepalen bij welke tenant de back-up hoort."
     },
     "backupStorage": {
+      "tenuvaultDeniedAccessToLocal": "TenuVault heeft de toegang tot lokale back-ups geweigerd (HTTP 403). Controleer de geselecteerde tenant en de bijbehorende licentie.",
       "storageNotProvisionedForLarge": "De opslag is niet ingericht voor grote back-ups, of de opslag voor grote back-ups is niet beschikbaar. {{1}}"
     },
     "backupStorageTier": {

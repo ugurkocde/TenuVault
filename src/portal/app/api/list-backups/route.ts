@@ -6,7 +6,7 @@ import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, largeRunProblems, matchingCompanions, withRunRecord } from "../../../../shared/backup-companion"
-import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE, untrustedTimeFolder } from "../../../../shared/backup-storage"
+import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE, LOCAL_BACKUP_ACCESS_DENIED, untrustedTimeFolder } from "../../../../shared/backup-storage"
 import { backupTypeUse } from "../../../../shared/services/backup-use"
 import { BlobListError, decodeXml, listBlobPages, listLargeBackupPages } from "~/lib/storage/list"
 import { datedInFuture, retentionBackupTime, retentionQuality, runRetentionQuality } from "../../../../shared/backup-retention"
@@ -36,6 +36,10 @@ function formatBytes(bytes: number): string {
 }
 
 const storageHeaders = (token: string) => ({ 'x-ms-version': '2021-12-02', 'x-ms-date': new Date().toUTCString(), Authorization: `Bearer ${token}` })
+
+function localAccessDenied() {
+  return NextResponse.json({ error: "Local backup access denied", details: LOCAL_BACKUP_ACCESS_DENIED, backups: [] }, { status: 403 })
+}
 
 // At most eight missing-discovery companion lookups per history request.
 export const COMPANION_LOOKUP_BUDGET = 8
@@ -313,6 +317,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
 
     if (!tokenResponse.ok) {
       const errorData = await tokenResponse.text()
+      if (isLocalStorage && tokenResponse.status === 403) return localAccessDenied()
       console.error("Azure auth error:", signInLogCode(errorData) ?? "token_request_failed")
       return NextResponse.json(
         { error: "Failed to authenticate with Azure", details: errorData },
@@ -348,8 +353,8 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       if (error.status === 404) {
         blobsText = ""
       } else {
-        // AuthorizationFailure is the storage firewall rejecting this network, not a missing role
         if (error.body.includes("<Code>AuthorizationFailure</Code>")) {
+          if (isLocalStorage) return localAccessDenied()
           return NextResponse.json({
             error: "Storage network access denied",
             details: `Storage account ${storageAccountName} rejected the request from this network. Allow this computer's public IP address in the storage account's networking settings, or connect through a network it allows.`,

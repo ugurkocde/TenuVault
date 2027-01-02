@@ -276,10 +276,12 @@ Use `node scripts/mcp-shots.mjs` after a build to capture the Local MCP screen a
 boundary (no Microsoft or licensing calls, no source changes). The README screenshots in
 `docs/screenshots/` come from it.
 
-`npm run test:e2e` runs read-only calls and a full backup into a temporary encrypted store against
+`npm run test:e2e` runs read-only calls and compares two backups in a temporary encrypted store against
 a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 `TENUVAULT_E2E_CLIENT_SECRET` (an app registration with read access to Intune), and optionally
-`TENUVAULT_E2E_STORAGE_ACCOUNT` to check Azure storage access.
+`TENUVAULT_E2E_STORAGE_ACCOUNT` to check Azure storage access. Set `TENUVAULT_E2E_STORAGE_WRITE=1`
+only with a lab storage account. The test creates private containers for that run, checks the
+backups, download and tenant metadata, then verifies that it removed the containers.
 
 ## Licensing
 

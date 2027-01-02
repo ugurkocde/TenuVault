@@ -7,6 +7,7 @@ import { POST as loadMetadata } from "../src/portal/app/api/tenant-metadata/load
 import { POST as saveMetadata } from "../src/portal/app/api/tenant-metadata/save/route"
 import { POST as deleteMetadata } from "../src/portal/app/api/tenant-metadata/delete/route"
 import { POST as detectDrifts } from "../src/portal/app/api/detect-drifts/route"
+import { localStorageAccountName } from "../src/shared/constants"
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -52,6 +53,19 @@ it.each(routes)("rejects an invalid bearer in a JSON token response before build
   expect(await response.text()).not.toContain("admin@example.test")
   expect(log.mock.calls).toEqual([[`${label} auth error:`, "token_invalid_response"]])
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it("keeps local backup authorization failures separate from Azure firewall errors", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => new URL(input).hostname === "login.microsoftonline.com"
+    ? Response.json({ access_token: "fixture" })
+    : new Response("<Error><Code>AuthorizationFailure</Code><Message>private@example.test</Message></Error>", { status: 403 })))
+  const body = { ...requestBody, storageAccountName: localStorageAccountName(requestBody.tenantId) }
+  const response = await backups(new Request("https://desktop.test/api", { method: "POST", body: JSON.stringify(body) }) as never)
+  expect(response.status).toBe(403)
+  const result = await response.json()
+  expect(result).toMatchObject({ backups: [], details: expect.stringContaining("Check the selected tenant and its license") })
+  expect(JSON.stringify([result, log.mock.calls])).not.toMatch(/public IP|networking settings|private@example.test|tvlocal-/)
 })
 
 it.each([

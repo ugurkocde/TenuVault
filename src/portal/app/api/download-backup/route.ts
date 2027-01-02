@@ -1,6 +1,6 @@
 import { fromService } from "../../../../shared/history-response"
 import { completeHalf, largeRunProblems, matchingCompanions, ordinaryOnlyManifest, withRunRecord } from "../../../../shared/backup-companion"
-import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
+import { backupStoragePath, isLargeBackup, LOCAL_BACKUP_ACCESS_DENIED } from "../../../../shared/backup-storage"
 import { maskBackupAccountIdentifiers } from "../../../../shared/backup-log"
 import { manifestStatus } from "../../../../shared/intune/backup-status"
 import { verifiedAuditArchive } from "../../../../main/backup/audit-archive"
@@ -42,8 +42,8 @@ function metadataForZip(content: Uint8Array, ordinaryExport: Record<string, unkn
   return ordinaryExport ? JSON.stringify(ordinaryExport) : content
 }
 
-async function getAccessToken(tenantId: string, appId: string, clientSecret: string) {
-  const tokenResponse = await fetch(
+async function requestAccessToken(tenantId: string, appId: string, clientSecret: string) {
+  return fetch(
     `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`,
     {
       method: "POST",
@@ -58,13 +58,6 @@ async function getAccessToken(tenantId: string, appId: string, clientSecret: str
       }),
     }
   )
-
-  if (!tokenResponse.ok) {
-    throw new Error("Failed to get access token")
-  }
-
-  const tokenData = await tokenResponse.json()
-  return tokenData.access_token
 }
 
 /** How long a split run's record may take before the early manifest stands. */
@@ -98,7 +91,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Get access token for Azure Storage
-    const accessToken = await getAccessToken(tenantId, appId, clientSecret)
+    const tokenResponse = await requestAccessToken(tenantId, appId, clientSecret)
+    if (local && tokenResponse.status === 403) return NextResponse.json({ error: LOCAL_BACKUP_ACCESS_DENIED }, { status: 403 })
+    if (!tokenResponse.ok) throw new Error("Failed to get access token")
+    const accessToken = (await tokenResponse.json()).access_token
 
     const readFile = (name: string, signal?: AbortSignal) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
       headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${accessToken}` },
